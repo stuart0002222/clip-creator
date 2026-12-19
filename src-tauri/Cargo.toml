@@ -1,6 +1,6 @@
 [package]
 name = "clip-creator"
-version = "1.1.0"
+version = "1.2.0"
 description = "Clip Creator: cut, rename and upload game recordings losslessly"
 edition = "2021"
 license = "MIT"

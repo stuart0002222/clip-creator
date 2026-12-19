@@ -74,8 +74,12 @@ impl Stamp {
     /// Worth a second look before renaming: the date came from the file system, not the
     /// recording itself (a copied file gets a new Created date, an edited one a new Modified).
     pub fn check(&self) -> bool {
-        matches!(self.source, "modified" | "created" | "now")
+        needs_check(self.source)
     }
+}
+
+fn needs_check(source: &str) -> bool {
+    matches!(source, "modified" | "created" | "now")
 }
 
 /// Dates before 2000 or more than a day ahead are treated as missing (empty QuickTime dates
@@ -154,10 +158,8 @@ pub fn date_from_name(name: &str) -> Option<NaiveDateTime> {
 /// The recording date stored in the file (MP4 / MOV / MKV), as an absolute time. Cached per
 /// file (path, size, modified time), since this starts ffprobe.
 pub fn media_date(path: &str) -> Option<DateTime<Utc>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<DateTime<Utc>>>>> = OnceLock::new();
-    let m = std::fs::metadata(path).ok()?;
-    let key = format!("{path}|{}|{}", m.len(), ticks(m.modified().ok()?));
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = media_key(path)?;
+    let cache = media_cache();
     if let Some(v) = lock(cache).get(&key) {
         return *v;
     }
@@ -168,6 +170,85 @@ pub fn media_date(path: &str) -> Option<DateTime<Utc>> {
     }
     c.insert(key, v);
     v
+}
+
+/// Whether a recording's date needs a second look (see `Stamp::check`), without starting
+/// ffprobe: `None` when that depends on a date inside the file that hasn't been read yet.
+/// Those files are read in the background, so a later call gives the answer.
+pub fn date_check_quick(path: &str, r: &Rules) -> Option<bool> {
+    for s in &r.order {
+        let found = match s.as_str() {
+            "name" => date_from_name(&file_name(path)).map(|d| (d, "name")),
+            "media" => match media_date_cached(path) {
+                Some(v) => v.map(|d| (d.with_timezone(&r.tz).naive_local(), "media")),
+                None => {
+                    warm_media_date(path);
+                    return None;
+                }
+            },
+            "modified" => file_time(path, false).map(|d| (d.with_timezone(&r.tz).naive_local(), "modified")),
+            "created" => file_time(path, true).map(|d| (d.with_timezone(&r.tz).naive_local(), "created")),
+            _ => None,
+        };
+        if let Some((_, source)) = found.filter(|(d, _)| believable(d)) {
+            return Some(needs_check(source));
+        }
+    }
+    // the fallback in recording_stamp: Modified, or today's date
+    Some(true)
+}
+
+fn media_cache() -> &'static Mutex<HashMap<String, Option<DateTime<Utc>>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<DateTime<Utc>>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn media_key(path: &str) -> Option<String> {
+    let m = std::fs::metadata(path).ok()?;
+    Some(format!("{path}|{}|{}", m.len(), ticks(m.modified().ok()?)))
+}
+
+/// The cached date inside the file: `None` when it hasn't been read yet.
+fn media_date_cached(path: &str) -> Option<Option<DateTime<Utc>>> {
+    let key = media_key(path)?;
+    lock(media_cache()).get(&key).copied()
+}
+
+#[derive(Default)]
+struct Waiting {
+    queue: std::collections::VecDeque<String>,
+    known: std::collections::HashSet<String>,
+    running: bool,
+}
+
+/// Reads the date inside these files one at a time on a background thread.
+fn warm_media_date(path: &str) {
+    static WAITING: OnceLock<Mutex<Waiting>> = OnceLock::new();
+    let w = WAITING.get_or_init(Default::default);
+    let mut g = lock(w);
+    if !g.known.insert(path.to_string()) {
+        return;
+    }
+    g.queue.push_back(path.to_string());
+    if g.running {
+        return;
+    }
+    g.running = true;
+    drop(g);
+    std::thread::spawn(move || loop {
+        let next = {
+            let mut g = lock(w);
+            match g.queue.pop_front() {
+                Some(p) => p,
+                None => {
+                    g.running = false;
+                    return;
+                }
+            }
+        };
+        let _ = media_date(&next);
+        lock(w).known.remove(&next);
+    });
 }
 
 fn read_media_date(path: &str) -> Option<DateTime<Utc>> {

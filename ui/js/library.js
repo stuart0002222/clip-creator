@@ -10,7 +10,7 @@ function shortPath(p, max) {
   return p.slice(0, 3) + '\u2026' + p.slice(p.length - (max - 4));
 }
 function baseName(p) { return String(p).split(/[\\/]/).pop(); }
-// What the library shows, in order: search, the "To do" / "Not in Immich" filter, then the sort.
+// What the library shows, in order: search, the "Show" filter, then the sort.
 // Recordings just deleted (still undoable) are left out.
 const SORTS = {
   new: (a, b) => (b.mtime || 0) - (a.mtime || 0),
@@ -21,12 +21,18 @@ const SORTS = {
   short: (a, b) => (a.duration || 0) - (b.duration || 0),
   name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
 };
+// The "Show" filters. Unknown names (from earlier versions) show everything.
+const SHOWS = {
+  all: () => true,
+  sections: f => f.sections > 0 && !f.queued,
+  unprepared: f => !f.prepared && !f.thumbFailed,
+  datecheck: f => f.dateCheck === true,
+};
 function visibleFiles() {
   const q = L.filter.trim().toLowerCase();
   let a = L.files.filter(f => !L.hidden.has(f.path));
   if (q) a = a.filter(f => f.name.toLowerCase().includes(q));
-  if (L.show === 'todo') a = a.filter(f => !isDone(f));
-  else if (L.show === 'notup') a = a.filter(f => !f.uploaded);
+  a = a.filter(SHOWS[L.show] || SHOWS.all);
   if (L.sort !== 'new') a = a.slice().sort(SORTS[L.sort] || SORTS.new);
   return a;
 }
@@ -60,8 +66,9 @@ function renderLibrary(animate) {
   $('#viewList').classList.toggle('on', L.view === 'list');
   const files = visibleFiles();
   const why = L.filter.trim() ? 'No recordings match your search.'
-    : L.show === 'todo' ? 'Nothing left to do here. Every recording is clipped, exported or in the queue.'
-    : L.show === 'notup' ? 'Everything here is already in Immich.' : 'No recordings match.';
+    : L.show === 'sections' ? 'No recordings have saved sections waiting to be exported.'
+    : L.show === 'unprepared' ? 'Every recording is ready for the editor.'
+    : L.show === 'datecheck' ? 'Every recording has a date from its file name or from inside the file.' : 'No recordings match.';
   lib.innerHTML = files.length ? files.map(itemHTML).join('')
     : `<div class="empty">${L.files.length ? why : (L.error ? esc(L.error) : 'No .mkv or .mp4 recordings in this folder.')}</div>`;
   if (animate) {
@@ -74,6 +81,7 @@ function renderLibrary(animate) {
 function updateLibInfo() {
   const n = L.files.length - L.hidden.size, shown = visibleFiles().length, s = L.sel.size;
   $('#libcount').textContent = n ? `${shown < n ? shown + ' of ' : ''}${n} recording${n === 1 ? '' : 's'}` : '';
+  updateShowCounts();
   updateSelBar();
   updateExportUI();
 }
@@ -97,6 +105,7 @@ async function loadFiles(quiet) {
   const files = toArr(r.files);
   const samePaths = quiet && files.length === L.files.length && files.every((f, i) => f.path === L.files[i].path);
   if (samePaths) {
+    const before = visibleFiles().map(f => f.path).join('\n');
     // only update items whose thumbnail or details changed, so hover previews are not interrupted
     files.forEach((f, i) => {
       const o = L.files[i];
@@ -106,6 +115,8 @@ async function loadFiles(quiet) {
       }
     });
     L.files = files;
+    // a recording joined or left the chosen "Show" filter (it got prepared, its date was read...)
+    if (visibleFiles().map(f => f.path).join('\n') !== before) renderLibrary();
   } else {
     const first = !L.files.length && !L.loadedOnce;
     const changed = files.length !== L.files.length || files.some((f, i) => f.path !== L.files[i].path);
@@ -115,14 +126,14 @@ async function loadFiles(quiet) {
     renderLibrary(changed);
     if (first && cfg.libScroll) requestAnimationFrame(() => { $('#lib').scrollTop = cfg.libScroll; });
   }
-  const pending = r.pending || 0, prepLeft = r.prepLeft || 0;
+  const pending = r.pending || 0, prepLeft = r.prepLeft || 0, datesLeft = r.datesLeft || 0;
   const tp = $('#thumbProgress');
   tp.textContent = pending ? `Making previews… ${pending} left`
     : prepLeft ? `Getting recordings ready for the editor… ${prepLeft} left` : '';
   tp.classList.toggle('working', !!(pending || prepLeft));
   tp.dataset.tip = !pending && prepLeft ? 'Keyframes, timeline thumbnails and the waveform are worked out in the background when nothing else is running, so recordings open instantly.' + (r.prepNow ? ' Now: ' + r.prepNow : '') : '';
   clearTimeout(thumbTimer);
-  if (pending) thumbTimer = setTimeout(waitThenRefresh, 2000);
+  if (pending || datesLeft) thumbTimer = setTimeout(waitThenRefresh, 2000);
   else if (prepLeft) thumbTimer = setTimeout(waitThenRefresh, 6000);
   updateLibInfo();
 }
@@ -179,7 +190,17 @@ function clearSel() { L.sel.clear(); applySel(); }
 $('#selAll').onclick = selectAll;
 $('#selNone').onclick = clearSel;
 // sort and filter (remembered between sessions)
+// how many recordings each "Show" filter has (search not applied)
+function updateShowCounts() {
+  const files = L.files.filter(f => !L.hidden.has(f.path));
+  document.querySelectorAll('#showSeg button').forEach(b => {
+    const c = b.querySelector('.cnt'); if (!c) return;
+    const n = files.filter(SHOWS[b.dataset.show] || SHOWS.all).length;
+    c.textContent = b.dataset.show === 'all' || files.length ? ' ' + n : '';
+  });
+}
 function showSortFilter() {
+  if (!SHOWS[L.show]) L.show = 'all';
   $('#sortSel').value = L.sort;
   document.querySelectorAll('#showSeg button').forEach(b => b.classList.toggle('on', b.dataset.show === L.show));
 }
