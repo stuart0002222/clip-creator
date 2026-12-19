@@ -4,6 +4,24 @@ A Windows app for game recordings: browse them with thumbnails, cut clips withou
 re-encoding, rename them by recording date, and upload them to Immich, with a background
 queue.
 
+## Screenshots
+
+**Library**
+
+![The library: recordings as a grid with thumbnails](docs/screenshots/library.png)
+
+**Editor**
+
+![The editor: sections on the timeline with frame thumbnails and the waveform](docs/screenshots/editor.png)
+
+**Queue**
+
+![The queue: exports and Immich uploads running in the background](docs/screenshots/queue.png)
+
+**Settings**
+
+![The settings window](docs/screenshots/settings.png)
+
 ## What it does
 
 **Library**
@@ -140,3 +158,13 @@ Sections start on a keyframe and end just before the next one, so every frame is
 as it is. Each section is cut into its own file, then the sections are joined with exact
 start points and lengths, so joins are seamless (no gaps or repeated frame times). MKV
 recordings are first copied to MP4 (also lossless), because cutting MP4 is exact.
+
+## Licence
+
+Clip Creator is released under the [MIT licence](LICENSE).
+
+The portable zip also contains `ffmpeg.exe` and `ffprobe.exe` from
+[gyan.dev](https://www.gyan.dev/ffmpeg/builds/). They are separate programs licensed under the
+GNU GPL version 3, not part of Clip Creator. `build-portable.cmd` puts the GPL text
+([`licenses/GPL-3.0.txt`](licenses/GPL-3.0.txt)) and a notice with the exact ffmpeg version,
+build options and where to get its source into the zip's `licenses` folder.

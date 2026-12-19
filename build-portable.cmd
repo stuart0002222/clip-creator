@@ -49,11 +49,49 @@ copy /y "target\release\clip-creator.exe" "%OUT%\Clip Creator.exe" >nul
 copy /y "tools\ffmpeg.exe" "%OUT%\" >nul
 copy /y "tools\ffprobe.exe" "%OUT%\" >nul
 copy /y "README-portable.txt" "%OUT%\README.txt" >nul
+
+rem --- licences: Clip Creator is MIT; the bundled ffmpeg/ffprobe builds are GPLv3 ---
+mkdir "%OUT%\licenses"
+copy /y "LICENSE" "%OUT%\licenses\Clip Creator LICENSE.txt" >nul
+copy /y "licenses\GPL-3.0.txt" "%OUT%\licenses\ffmpeg GPL-3.0.txt" >nul
+call :ffmpegnotice > "%OUT%\licenses\ffmpeg NOTICE.txt"
+if errorlevel 1 goto :failed
+"tools\ffmpeg.exe" -hide_banner -version | findstr /i /c:"gyan.dev" >nul
+if errorlevel 1 (
+  echo.
+  echo WARNING: tools\ffmpeg.exe does not look like a gyan.dev build.
+  echo Check that "licenses\ffmpeg NOTICE.txt" says where its source code can be found.
+)
 if exist "dist\Clip Creator.zip" del /q "dist\Clip Creator.zip"
 powershell -NoProfile -Command "Compress-Archive -Path 'dist\Clip Creator' -DestinationPath 'dist\Clip Creator.zip'"
 echo.
 echo Done: dist\Clip Creator  (and dist\Clip Creator.zip to share)
 exit /b 0
+
+:ffmpegnotice
+echo ffmpeg and ffprobe
+echo ==================
+echo.
+echo ffmpeg.exe and ffprobe.exe in this folder are FFmpeg, https://ffmpeg.org
+echo They are separate programs that Clip Creator runs. They are not part of
+echo Clip Creator and are not covered by its MIT licence.
+echo.
+echo These are the Windows builds made by Gyan Doshi, https://www.gyan.dev/ffmpeg/builds/
+echo They are licensed under the GNU General Public License version 3. The full
+echo licence is in "ffmpeg GPL-3.0.txt" next to this file.
+echo.
+echo Source code
+echo -----------
+echo The source code for these builds is available from:
+echo   - https://www.gyan.dev/ffmpeg/builds/  (build details and source links)
+echo   - https://ffmpeg.org/download.html#get-sources  (FFmpeg source releases)
+echo   - https://github.com/FFmpeg/FFmpeg  (FFmpeg source, all versions)
+echo The exact version and build options of the copies in this folder are below.
+echo.
+echo Version and build
+echo -----------------
+"tools\ffmpeg.exe" -hide_banner -version
+exit /b %errorlevel%
 
 :failed
 echo.

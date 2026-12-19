@@ -23,5 +23,9 @@ Settings, history and the queue are saved in %APPDATA%\ClipCreator, so replacing
 folder with a newer version keeps them. Thumbnails are cached in
 %LOCALAPPDATA%\ClipCreator\thumbs.
 
+Licences are in the "licenses" folder: Clip Creator is MIT. ffmpeg.exe and ffprobe.exe are
+separate programs under the GNU GPL version 3; "ffmpeg NOTICE.txt" says which version they
+are and where to get their source code.
+
 Windows may say "Windows protected your PC" the first time (the app isn't signed):
 click "More info", then "Run anyway".
