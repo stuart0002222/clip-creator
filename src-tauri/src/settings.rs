@@ -6,6 +6,9 @@ use crate::app::*;
 use crate::tools::*;
 use crate::util::*;
 
+/// The Library's "Show" filters.
+pub const LIB_FILTERS: [&str; 4] = ["all", "sections", "unprepared", "datecheck"];
+
 #[derive(Clone, Debug)]
 pub struct Cfg {
     pub game_names: Vec<String>,
@@ -142,7 +145,8 @@ impl Cfg {
         if let Some(x) = vstr(&v["LibSort"]) {
             c.lib_sort = x;
         }
-        if let Some(x) = vstr(&v["LibFilter"]) {
+        // filters from earlier versions ("todo", "notup") were removed: back to All
+        if let Some(x) = vstr(&v["LibFilter"]).filter(|x| LIB_FILTERS.contains(&x.as_str())) {
             c.lib_filter = x;
         }
         if let Some(x) = vbool(&v["PrepBg"]) {

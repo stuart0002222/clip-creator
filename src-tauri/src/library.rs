@@ -133,6 +133,8 @@ pub fn file_list(folder: &str) -> Value {
     let mut out = vec![];
     let mut pending = 0;
     let mut prep_left = 0;
+    let mut dates_left = 0;
+    let rules = crate::naming::rules();
     for (p, m) in files {
         let path = p.display().to_string();
         let tk = m.modified().map(ticks).unwrap_or(0);
@@ -179,6 +181,14 @@ pub fn file_list(folder: &str) -> Value {
         if !prepared && !failed && crate::bgprep::settled(&m) && !in_queue.contains(&path.to_lowercase()) {
             prep_left += 1;
         }
+        let date_check = crate::naming::date_check_quick(&path, &rules);
+        if date_check.is_none() {
+            dates_left += 1;
+        }
+        // saved sections from the editor (cleared when the recording is clipped)
+        let sections = read_json(&thumb_file(&format!("{id}.marks.json")))
+            .map(|v| arr(&v["segs"]).len())
+            .unwrap_or(0);
         out.push(json!({
             "id": id, "name": file_name(&path), "path": path, "size": m.len(), "ext": ext_lower(&path),
             "modified": modified.format("%d %b %Y, %H:%M").to_string(),
@@ -189,11 +199,14 @@ pub fn file_list(folder: &str) -> Value {
             "clips": h.0, "whole": h.1, "uploaded": h.2,
             "queued": in_queue.contains(&path.to_lowercase()),
             "prepared": prepared,
+            "sections": sections,
+            "dateCheck": date_check,
         }));
     }
     let prep_on = lock(&st().cfg).prep_bg;
     json!({ "folder": folder, "files": out, "pending": pending,
-            "prepLeft": if prep_on { prep_left } else { 0 }, "prepNow": crate::bgprep::current() })
+            "prepLeft": if prep_on { prep_left } else { 0 }, "prepNow": crate::bgprep::current(),
+            "datesLeft": dates_left })
 }
 
 /// Removes everything cached for a recording (after it was deleted).

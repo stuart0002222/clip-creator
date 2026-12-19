@@ -251,7 +251,7 @@ pub fn handle(mut req: Request) {
             }
             if let Some(x) = b["libFilter"]
                 .as_str()
-                .filter(|v| ["all", "todo", "notup"].contains(v))
+                .filter(|v| crate::settings::LIB_FILTERS.contains(v))
             {
                 c.lib_filter = x.into();
             }

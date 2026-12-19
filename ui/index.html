@@ -30,7 +30,7 @@
       <span class="sep"></span>
       <input type="search" class="search" id="search" placeholder="Search recordings" title="Search (Ctrl + F)">
       <span class="sep"></span>
-      <div class="segctl" id="showSeg" title="Which recordings to show"><button data-show="all" class="on">All</button><button data-show="todo" title="Not clipped, exported or in the queue yet">To do</button><button data-show="notup" title="Not uploaded to Immich yet">Not in Immich</button></div>
+      <div class="segctl" id="showSeg" title="Which recordings to show"><button data-show="all" class="on">All<span class="cnt"></span></button><button data-show="sections" title="You've marked sections in the editor but haven't exported them yet">Has sections<span class="cnt"></span></button><button data-show="unprepared" title="Not yet got ready in the background, so they take longer to open in the editor">Not prepared<span class="cnt"></span></button><button data-show="datecheck" title="The date came from the file's Modified or Created date, not the file name or the recording itself. Worth checking before exporting.">Needs date check<span class="cnt"></span></button></div>
       <select id="sortSel" title="Sort order">
         <option value="new">Newest first</option><option value="old">Oldest first</option>
         <option value="big">Largest first</option><option value="small">Smallest first</option>
