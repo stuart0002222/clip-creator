@@ -1,0 +1,142 @@
+# Clip Creator (Rust + Tauri)
+
+A Windows app for game recordings: browse them with thumbnails, cut clips without
+re-encoding, rename them by recording date, and upload them to Immich, with a background
+queue.
+
+## What it does
+
+**Library**
+- Your recordings as a grid or list with thumbnails. Move the mouse across one to preview it.
+- Sort and filter, select with a drag box or the keyboard, and drop videos onto the window.
+- Right-click to play, show in folder, copy the path or delete to the Recycle Bin, with Undo.
+- Export whole recordings: renamed by recording date, optionally converted from MKV to MP4
+  without re-encoding, optionally uploaded to Immich.
+- The recording date comes from the file name, the date stored inside the file, or the
+  file's Modified or Created date, in the order you choose (Settings > Names & dates). Dates
+  from the file system are marked Check, and any date can be changed before export. The name
+  template and time zone (default Europe/London) are set there too.
+
+**Editor**
+- Mark sections and drag them on the timeline, with frame thumbnails and the audio waveform.
+- Nothing is re-encoded: sections snap to keyframes and join seamlessly.
+- Markers, J/K/L speed, undo/redo, volume, separate audio tracks, full screen and auto-next.
+- Every shortcut key can be changed. Press F1 or ? to see them all.
+
+**Background preparation**
+- When it's switched on in Settings, the app works out keyframes, timeline thumbnails and the
+  waveform for every recording while nothing else is running. Recordings that are ready get
+  a green dot next to their length and open in the editor straight away.
+
+**Queue**
+- Exports and Immich uploads run in two separate lanes in the background while you keep
+  working, with a Windows notification if they finish while the window is in the background. The queue carries on next time
+  if you close the app.
+
+**Feel**
+- Smooth animations for screens, menus, dialogs, toasts and the library. They switch off
+  when Windows' "Animation effects" setting is off.
+
+## One-time setup
+
+Run these in PowerShell or Windows Terminal.
+
+1. Microsoft C++ build tools (Rust needs them on Windows):
+
+   ```
+   winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   ```
+
+2. Rust:
+
+   ```
+   winget install --id Rustlang.Rustup
+   ```
+
+3. Close and reopen the terminal, then install Tauri's build command (takes a few minutes):
+
+   ```
+   cargo install tauri-cli --version "^2" --locked
+   ```
+
+4. Copy `ffmpeg.exe` and `ffprobe.exe` into the `tools` folder of this project.
+
+## Working on it in Zed
+
+Open this folder in Zed (File > Open Folder). Open Zed's terminal with Ctrl+` .
+
+Run the app while developing (opens the window; the first build takes a few minutes):
+
+```
+cargo tauri dev
+```
+
+Make the portable version to use and share (`dist\Clip Creator` and `dist\Clip Creator.zip`):
+
+```
+.\build-portable.cmd
+```
+
+## Bringing over your settings from the PowerShell version
+
+Before the first start, copy `ClipCreator.settings.json` and `ClipCreator.history.jsonl` from
+your old Clip Creator folder next to `Clip Creator.exe` (or into
+`%APPDATA%\ClipCreator`). Game names, folders, shortcut keys and the Immich key come across.
+Thumbnails and keyframe lists are already shared (`%LOCALAPPDATA%\ClipCreator\thumbs`).
+
+## Where things are
+
+**Interface** (`ui/`, built into the exe; the scripts load in this order and share one scope)
+
+| File | What it does |
+|---|---|
+| `ui/index.html` | The page layout: library, editor, queue, settings |
+| `ui/css/app.css` | All the styling (dark theme) |
+| `ui/js/core.js` | Shared helpers, keyframe maths, the timeline view |
+| `ui/js/toasts.js` | Toasts (with Undo), quick tooltips, the shortcut key list (F1 / ?), keys that work everywhere |
+| `ui/js/timeline.js` | Drawing the timeline and sections, playback, dragging on the timeline |
+| `ui/js/keys.js` | Buttons, configurable shortcut keys, undo/redo, markers, J/K/L |
+| `ui/js/screens.js` | Saved sections, timeline thumbnails and waveform, status messages, screens |
+| `ui/js/library.js` | The library: grid/list, sort and filter, hover previews, selection |
+| `ui/js/select.js` | Library selection: drag a box, keyboard, the selection bar, files dropped onto the window |
+| `ui/js/editor.js` | Opening a recording and playing it |
+| `ui/js/export.js` | The export panel: game name, output folder, add to queue |
+| `ui/js/queue.js` | The queue screen |
+| `ui/js/settings.js` | The settings window |
+| `ui/js/player.js` | Auto-next, volume and audio tracks, full screen |
+| `ui/js/menus.js` | Deleting (with Undo), right-click menus, window behaviour |
+| `ui/js/main.js` | Start-up |
+
+A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`.
+
+**App** (`src-tauri/src/`)
+
+| File | What it does |
+|---|---|
+| `main.rs` | The window, single instance, starting up and closing cleanly |
+| `server.rs` | Local web server the window talks to, the interface files, video/audio streaming |
+| `api.rs` | Every request the window makes (`/api/...`) and what it does |
+| `app.rs` | Shared app state |
+| `settings.rs` | Loading and saving settings |
+| `editor.rs` | Opening a recording, the lossless working copy, preview copies, saved sections |
+| `extras.rs` | Timeline thumbnails, waveform, separate audio tracks |
+| `library.rs` | Listing recordings, library thumbnails, history |
+| `bgprep.rs` | Getting recordings ready for the editor in the background (keyframes, timeline thumbnails, waveform) |
+| `queue.rs` | The export / upload queue and its two lanes |
+| `export.rs` | Lossless clip cutting and joining, whole-recording exports |
+| `immich.rs` | Immich uploads and albums |
+| `media.rs` | Reading video details: length, tracks, keyframes, frame grabs |
+| `tools.rs` | Running ffmpeg / ffprobe |
+| `naming.rs` | Recording dates (file name, inside the file, Modified, Created), time zone, name template |
+| `util.rs` | Folders, JSON files, file ids, moving files, history |
+| `platform.rs` | Windows bits: API key encryption, Recycle Bin, Explorer, shortcuts, notifications |
+
+Settings, history and the queue: `%APPDATA%\ClipCreator`. Temporary working copies:
+`%TEMP%\ClipCreatorApp` (cleared on start and exit).
+
+## How the lossless cut works
+
+Sections start on a keyframe and end just before the next one, so every frame is copied
+as it is. Each section is cut into its own file, then the sections are joined with exact
+start points and lengths, so joins are seamless (no gaps or repeated frame times). MKV
+recordings are first copied to MP4 (also lossless), because cutting MP4 is exact.

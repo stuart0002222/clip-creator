@@ -1,0 +1,27 @@
+Clip Creator
+
+Double-click "Clip Creator.exe". Keep ffmpeg.exe and ffprobe.exe in the same folder.
+
+Library  - your recordings with thumbnails (move the mouse across one to preview it).
+           Click a recording to open it, or drop a video onto the window.
+           Right-click a recording to play it, show it in its folder, copy its path
+           or delete it (to the Recycle Bin). Delete key deletes the selection,
+           and Undo on the message brings it back.
+           Tick recordings to export them whole: renamed by recording date,
+           optionally converted .mkv -> .mp4 losslessly, optionally uploaded to Immich.
+Editor   - mark sections, drag them on the timeline, add the clip to the queue.
+           Nothing is re-encoded: sections snap to keyframes and join seamlessly.
+           M drops a marker, J/K/L change speed, Ctrl+Z undoes, Up/Down volume,
+           V mutes.
+           Change any key under Settings > Shortcut keys. F1 or ? lists them all.
+Ready    - turn on "Get recordings ready for the editor in the background" in Settings
+           and recordings with a green dot by their length open in the editor straight away.
+Queue    - exports and Immich uploads run in the background while you keep working.
+           Closing the window closes Clip Creator; the queue carries on next time.
+
+Settings, history and the queue are saved in %APPDATA%\ClipCreator, so replacing this
+folder with a newer version keeps them. Thumbnails are cached in
+%LOCALAPPDATA%\ClipCreator\thumbs.
+
+Windows may say "Windows protected your PC" the first time (the app isn't signed):
+click "More info", then "Run anyway".

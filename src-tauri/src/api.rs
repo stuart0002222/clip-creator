@@ -1,0 +1,819 @@
+//! The window's requests (/api/...): one place that says what each one does.
+
+use std::path::Path;
+
+use crate::{app, editor, extras, library, naming, queue, settings};
+use serde_json::{json, Value};
+
+use crate::app::*;
+use crate::server::*;
+use crate::tools::*;
+use crate::util::*;
+use tiny_http::Request;
+
+pub fn handle(mut req: Request) {
+    let url = req.url().to_string();
+    let path = url.split('?').next().unwrap_or("").to_string();
+
+    if let Some(rest) = path.strip_prefix("/thumb/") {
+        let id = rest.trim_end_matches(".jpg");
+        if is_hex_id(id) {
+            if let Ok(b) = std::fs::read(thumb_file(&format!("{id}.jpg"))) {
+                return send_bytes(req, b, "image/jpeg", 200, "max-age=31536000, immutable");
+            }
+        }
+        return fail(req, "not ready", 404);
+    }
+    if let Some(rest) = path.strip_prefix("/strip/") {
+        if let Some((id, k)) = rest.split_once('/') {
+            let k = k.trim_end_matches(".jpg");
+            if is_hex_id(id) && !k.is_empty() && k.bytes().all(|c| c.is_ascii_digit()) {
+                if let Ok(b) = std::fs::read(thumb_file(&format!("{id}.strip{k}.jpg"))) {
+                    return send_bytes(req, b, "image/jpeg", 200, "max-age=31536000, immutable");
+                }
+            }
+        }
+        return fail(req, "not ready", 404);
+    }
+
+    if let Some((text, mime)) = ui_file(&path) {
+        return send_bytes(req, text.as_bytes().to_vec(), mime, 200, "no-store");
+    }
+
+    match path.as_str() {
+        "/icon.png" => send_bytes(req, ICON_PNG.to_vec(), "image/png", 200, "max-age=86400"),
+        "/favicon.ico" => send_bytes(req, ICON_ICO.to_vec(), "image/x-icon", 200, "max-age=86400"),
+        "/media/preview" => {
+            let path = lock(&st().ed).preview_path.clone();
+            send_range(req, path)
+        }
+        "/media/track" => {
+            let n: usize = query(&url, "n").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let path = {
+                let x = lock(&st().extra);
+                x.tracks
+                    .iter()
+                    .find(|t| t.index == n && t.state == "done")
+                    .map(|t| t.path.clone())
+            };
+            send_range(req, path)
+        }
+
+        "/api/state" => {
+            let mut s = settings::get_state();
+            s["openPath"] = match lock(&st().pending_open).take() {
+                Some(p) => json!(p),
+                None => Value::Null,
+            };
+            s["mediaBase"] = json!(lock(&st().media_base).clone());
+            send_json(req, s, 200)
+        }
+        "/api/status" => send_json(req, editor::get_status(), 200),
+        "/api/heartbeat" | "/api/quit" => ok(req),
+        "/api/queue" => send_json(req, queue::view(), 200),
+        "/api/files" => {
+            let folder = query(&url, "folder")
+                .filter(|f| !f.is_empty())
+                .unwrap_or_else(|| lock(&st().cfg).source_folder.clone());
+            if !Path::new(&folder).is_dir() {
+                return send_json(
+                    req,
+                    json!({ "folder": folder, "files": [], "error": "Folder not found" }),
+                    200,
+                );
+            }
+            send_json(req, library::file_list(&folder), 200)
+        }
+        "/api/extras" => {
+            let x = lock(&st().extra);
+            let v = json!({
+                "id": x.id,
+                "strip": { "state": x.strip_state, "n": x.strip_n, "per": x.strip_per },
+                "tracks": x.tracks.iter().map(|t| json!({ "index": t.index, "title": t.title, "state": t.state })).collect::<Vec<_>>(),
+                "wave": { "state": x.wave_state, "rate": 20, "length": x.wave.len() },
+                "error": x.error,
+            });
+            drop(x);
+            send_json(req, v, 200)
+        }
+        "/api/wave" => {
+            use base64::Engine;
+            let from: usize = query(&url, "from")
+                .and_then(|f| f.parse().ok())
+                .unwrap_or(0);
+            let x = lock(&st().extra);
+            let len = x.wave.len();
+            let from = if from > len { len } else { from };
+            let data = base64::engine::general_purpose::STANDARD.encode(&x.wave[from..]);
+            let v = json!({ "id": x.id, "state": x.wave_state, "rate": 20, "from": from, "total": len, "data": data });
+            drop(x);
+            send_json(req, v, 200)
+        }
+        "/api/marks" => {
+            let b = body(&mut req);
+            editor::marks_save(&b);
+            ok(req)
+        }
+        "/api/queue/clip" => queue_clip(req),
+        "/api/queue/whole" => queue_whole(req),
+        "/api/names" => names(req),
+        "/api/timezones" => {
+            let zones: Vec<&str> = chrono_tz::TZ_VARIANTS.iter().map(|z| z.name()).collect();
+            send_json(req, json!({ "zones": zones }), 200)
+        }
+        "/api/queue/action" => queue_action(req),
+        "/api/queue/clear" => {
+            for (j, _) in queue::snapshot() {
+                let (a, b) = {
+                    let g = lock(&j);
+                    (
+                        g.state == "done" || g.state == "canceled",
+                        g.upload_state != "queued"
+                            && g.upload_state != "uploading"
+                            && g.upload_state != "failed",
+                    )
+                };
+                if a && b {
+                    queue::remove(&j);
+                }
+            }
+            ok(req)
+        }
+        "/api/reveal" => {
+            let b = body(&mut req);
+            crate::platform::reveal(b["path"].as_str().unwrap_or(""));
+            ok(req)
+        }
+        "/api/shortcut" => {
+            let b = body(&mut req);
+            let dir = if b["where"].as_str() == Some("start") {
+                dirs::data_dir().map(|d| d.join("Microsoft\\Windows\\Start Menu\\Programs"))
+            } else {
+                dirs::desktop_dir()
+            };
+            let Some(dir) = dir else {
+                return fail(req, "Couldn't find that folder", 500);
+            };
+            match crate::platform::create_shortcut(&dir.join("Clip Creator.lnk")) {
+                Ok(()) => send_json(
+                    req,
+                    json!({ "ok": true, "folder": dir.display().to_string() }),
+                    200,
+                ),
+                Err(e) => fail(req, format!("Couldn't create the shortcut: {e}"), 500),
+            }
+        }
+        "/api/pick-file" => {
+            let start = lock(&st().cfg).source_folder.clone();
+            let mut d = rfd::FileDialog::new()
+                .add_filter("Videos", &["mkv", "mp4"])
+                .add_filter("All files", &["*"]);
+            if Path::new(&start).is_dir() {
+                d = d.set_directory(&start);
+            }
+            let picked = with_parent(d)
+                .pick_file()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            send_json(req, json!({ "path": picked }), 200)
+        }
+        "/api/pick-folder" => {
+            let b = body(&mut req);
+            let output = b["target"].as_str() == Some("output");
+            let (cur, title) = {
+                let c = lock(&st().cfg);
+                if output {
+                    (c.output_folder.clone(), "Where should exported videos go?")
+                } else {
+                    (c.source_folder.clone(), "Folder with your recordings")
+                }
+            };
+            let mut d = rfd::FileDialog::new().set_title(title);
+            if Path::new(&cur).is_dir() {
+                d = d.set_directory(&cur);
+            }
+            let picked = with_parent(d)
+                .pick_folder()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            if !picked.is_empty() {
+                let mut c = lock(&st().cfg);
+                if output {
+                    c.output_folder = picked.clone();
+                } else {
+                    c.source_folder = picked.clone();
+                }
+                c.save();
+            }
+            send_json(req, json!({ "folder": picked }), 200)
+        }
+        "/api/save" => {
+            let b = body(&mut req);
+            let mut c = lock(&st().cfg);
+            if let Some(x) = b["replace"].as_bool() {
+                c.replace = x;
+            }
+            if let Some(x) = b["upload"].as_bool() {
+                c.upload = x;
+            }
+            if let Some(x) = b["remux"].as_bool() {
+                c.remux = x;
+            }
+            if let Some(v) = b["view"].as_str().filter(|v| *v == "grid" || *v == "list") {
+                c.view = v.into();
+            }
+            if let Some(x) = b["thumbSize"].as_f64() {
+                c.thumb_size = (x as i64).clamp(140, 720);
+            }
+            if let Some(x) = b["markerBefore"].as_f64() {
+                c.marker_before = x.clamp(0.0, 300.0);
+            }
+            if let Some(x) = b["volume"].as_f64() {
+                c.volume = x.clamp(0.0, 1.0);
+            }
+            if let Some(x) = b["muted"].as_bool() {
+                c.muted = x;
+            }
+            if let Some(x) = b["autoNext"].as_bool() {
+                c.auto_next = x;
+            }
+            if let Some(x) = b["prepBg"].as_bool() {
+                c.prep_bg = x;
+                if !x {
+                    crate::bgprep::interrupt();
+                }
+            }
+            if let Some(x) = b["libSort"]
+                .as_str()
+                .filter(|v| ["new", "old", "big", "small", "long", "short", "name"].contains(v))
+            {
+                c.lib_sort = x.into();
+            }
+            if let Some(x) = b["libFilter"]
+                .as_str()
+                .filter(|v| ["all", "todo", "notup"].contains(v))
+            {
+                c.lib_filter = x.into();
+            }
+            if let Some(x) = b["libScroll"].as_f64() {
+                c.lib_scroll = x.max(0.0);
+            }
+            // a folder dropped onto the window becomes the library folder
+            if let Some(x) = b["sourceFolder"].as_str().filter(|f| Path::new(f).is_dir()) {
+                c.source_folder = x.into();
+            }
+            if let Some(x) = b["markerAfter"].as_f64() {
+                c.marker_after = x.clamp(0.0, 300.0);
+            }
+            if b["dateOrder"].is_array() {
+                let o: Vec<String> = arr(&b["dateOrder"])
+                    .iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect();
+                c.date_order = naming::clean_order(&o);
+            }
+            if let Some(x) = b["nameTemplate"].as_str() {
+                c.name_template = if x.trim().is_empty() {
+                    naming::DEFAULT_TEMPLATE.into()
+                } else {
+                    x.trim().to_string()
+                };
+            }
+            if let Some(x) = b["timeZone"]
+                .as_str()
+                .filter(|x| x.parse::<chrono_tz::Tz>().is_ok())
+            {
+                c.time_zone = x.into();
+            }
+            if b["resetShortcuts"].as_bool() == Some(true) {
+                c.shortcuts = Value::Null;
+            } else if b["shortcuts"].is_object() {
+                c.shortcuts = b["shortcuts"].clone();
+            }
+            c.save();
+            drop(c);
+            ok(req)
+        }
+        "/api/forget-game" => {
+            let b = body(&mut req);
+            let name = b["name"].as_str().unwrap_or("").to_string();
+            let mut c = lock(&st().cfg);
+            c.game_names.retain(|g| !g.is_empty() && *g != name);
+            c.save();
+            let names = c.game_names.clone();
+            drop(c);
+            send_json(req, json!({ "ok": true, "gameNames": names }), 200)
+        }
+        "/api/settings" => {
+            let b = body(&mut req);
+            {
+                let mut c = lock(&st().cfg);
+                c.immich_url = b["url"].as_str().unwrap_or("").trim().to_string();
+                c.immich_album = b["album"].as_str().unwrap_or("").trim().to_string();
+                let new_key = b["key"].as_str().unwrap_or("").trim().to_string();
+                if b["clearKey"].as_bool() == Some(true) {
+                    c.immich_key.clear();
+                } else if !new_key.is_empty() {
+                    c.immich_key = crate::platform::protect(&new_key);
+                }
+                c.save();
+            }
+            settings::update_creds();
+            send_json(req, settings::get_state(), 200)
+        }
+        "/api/immich-test" => {
+            let b = body(&mut req);
+            let mut key = b["key"].as_str().unwrap_or("").trim().to_string();
+            if key.is_empty() {
+                key = crate::platform::unprotect(&lock(&st().cfg).immich_key);
+            }
+            let url = b["url"].as_str().unwrap_or("").to_string();
+            send_json(req, crate::immich::test(&url, &key), 200)
+        }
+        "/api/window" => {
+            let b = body(&mut req);
+            if let (Some(on), Some(w)) = (b["fullscreen"].as_bool(), crate::main_window()) {
+                let _ = w.set_fullscreen(on);
+            }
+            ok(req)
+        }
+        "/api/notify" => {
+            // the queue finished while the window was minimised or in the background
+            let b = body(&mut req);
+            let title = b["title"].as_str().unwrap_or("Clip Creator").to_string();
+            let text = b["body"].as_str().unwrap_or("").to_string();
+            if let Some(w) = crate::main_window() {
+                let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+            }
+            std::thread::spawn(move || crate::platform::notify(&title, &text));
+            ok(req)
+        }
+        "/api/open" => open(req),
+        "/api/delete" => delete(req),
+        "/api/rethumb" => {
+            let b = body(&mut req);
+            for p in arr(&b["paths"]).iter().filter_map(|x| x.as_str()) {
+                if let Some(id) = file_id_of(p) {
+                    library::remake_previews(&id);
+                }
+            }
+            ok(req)
+        }
+        "/api/open-external" => {
+            let b = body(&mut req);
+            let p = b["path"].as_str().unwrap_or("").to_string();
+            if !Path::new(&p).is_file() {
+                return fail(req, "That file no longer exists", 404);
+            }
+            crate::platform::open_default(&p);
+            ok(req)
+        }
+        "/api/close" => {
+            let mut e = lock(&st().ed);
+            if e.busy && e.kind == "open" {
+                // still reading the recording: drop its working copy now, the rest when reading ends
+                e.skip_prep = true;
+                editor::stop_editor_prep(&mut e);
+            } else {
+                drop(e);
+                extras::stop_extras();
+                let mut e = lock(&st().ed);
+                editor::stop_editor_prep(&mut e); // a copy taken over by a queued clip is left alone
+                e.preview_path = None;
+                e.source_path = None;
+                if !e.busy {
+                    editor::clear_previews();
+                }
+            }
+            ok(req)
+        }
+        "/api/preview-work" => {
+            let mut e = lock(&st().ed);
+            let v = match e.prep.clone() {
+                Some(p) => {
+                    let g = lock(&p);
+                    if g.state == "done"
+                        && !g.work_path.is_empty()
+                        && Some(&g.source) == e.source_path.as_ref()
+                    {
+                        let w = g.work_path.clone();
+                        drop(g);
+                        e.preview_path = Some(w);
+                        json!({ "ready": true })
+                    } else {
+                        json!({ "ready": false, "state": g.state, "progress": g.progress, "error": g.error })
+                    }
+                }
+                None => json!({ "ready": false, "state": "none", "progress": 0, "error": "" }),
+            };
+            drop(e);
+            send_json(req, v, 200)
+        }
+        "/api/proxy" => {
+            let (busy, src, dur) = {
+                let e = lock(&st().ed);
+                (e.busy, e.source_path.clone(), e.duration)
+            };
+            if busy {
+                return fail(req, "Still working on something else", 409);
+            }
+            let Some(src) = src else {
+                return fail(req, "Open a recording first", 400);
+            };
+            editor::start_work("proxy", move || editor::proxy_job(src, dur));
+            ok(req)
+        }
+        _ => fail(req, "not found", 404),
+    }
+}
+
+pub fn open(mut req: Request) {
+    let b = body(&mut req);
+    let p = b["path"].as_str().unwrap_or("").to_string();
+    let mut e = lock(&st().ed);
+    if e.busy {
+        drop(e);
+        return fail(req, "Still working on something else", 409);
+    }
+    if !Path::new(&p).is_file() {
+        drop(e);
+        return fail(req, format!("File not found: {p}"), 404);
+    }
+    if queue::queued_sources().contains(&p.to_lowercase()) {
+        drop(e);
+        return fail(
+            req,
+            "This recording is waiting in the export queue. Open it once its export has finished.",
+            409,
+        );
+    }
+    crate::bgprep::interrupt();
+    editor::stop_editor_prep(&mut e);
+    e.skip_prep = false;
+    e.preview_path = None;
+    e.source_path = None;
+    // claim "busy" before letting go of the lock so two opens can't overlap
+    e.busy = true;
+    e.kind = "open".into();
+    // the working copy starts now, alongside reading the keyframes
+    if ext_lower(&p) != ".mp4" && tools_ok() {
+        editor::start_editor_prep(&mut e, &p);
+    }
+    drop(e);
+    extras::stop_extras();
+    editor::clear_previews();
+    let id = file_id_of(&p).unwrap_or_default();
+    editor::start_work("open", move || editor::open_job(p, id));
+    ok(req)
+}
+
+/// Sends recordings to the Recycle Bin (never ones waiting in the queue).
+pub fn delete(mut req: Request) {
+    let b = body(&mut req);
+    let paths: Vec<String> = arr(&b["paths"])
+        .iter()
+        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+        .collect();
+    let in_queue = queue::queued_sources();
+    let mut deleted = 0;
+    let mut failed = vec![];
+    for p in paths {
+        if in_queue.contains(&p.to_lowercase()) {
+            failed.push(json!({ "path": p, "error": "it's in the export queue" }));
+            continue;
+        }
+        if !Path::new(&p).is_file() {
+            failed.push(json!({ "path": p, "error": "file not found" }));
+            continue;
+        }
+        let id = file_id_of(&p);
+        // open in the editor: let go of it first (stops its working copy and previews)
+        let (is_open, busy) = {
+            let e = lock(&st().ed);
+            (e.source_path.as_deref() == Some(p.as_str()), e.busy)
+        };
+        if is_open {
+            if busy {
+                failed.push(json!({ "path": p, "error": "it's still being opened" }));
+                continue;
+            }
+            extras::stop_extras();
+            let mut e = lock(&st().ed);
+            editor::stop_editor_prep(&mut e);
+            e.preview_path = None;
+            e.source_path = None;
+            drop(e);
+            editor::clear_previews();
+        }
+        // a program that just let go of the file may need a moment
+        let mut res = crate::platform::recycle(Path::new(&p));
+        for _ in 0..4 {
+            if res.is_ok() || !Path::new(&p).exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            res = crate::platform::recycle(Path::new(&p));
+        }
+        match res {
+            Ok(()) => {
+                deleted += 1;
+                if let Some(id) = id {
+                    library::forget_cache(&id);
+                }
+                add_history(app::map_of(&[
+                    ("action", json!("delete")),
+                    ("source", json!(p)),
+                ]));
+            }
+            Err(e) => failed.push(json!({ "path": p, "error": e })),
+        }
+    }
+    send_json(
+        req,
+        json!({ "ok": true, "deleted": deleted, "failed": failed }),
+        200,
+    )
+}
+
+pub fn export_common(b: &Value) -> Result<(String, String, bool, bool), String> {
+    let game = clean_game_name(b["game"].as_str().unwrap_or(""));
+    let out = b["outputFolder"].as_str().unwrap_or("").trim().to_string();
+    if game.is_empty() {
+        return Err("Enter a game name".into());
+    }
+    if out.is_empty() {
+        return Err("Choose an output folder".into());
+    }
+    if !Path::new(&out).is_dir() {
+        std::fs::create_dir_all(&out)
+            .map_err(|_| format!("Can't create the output folder: {out}"))?;
+    }
+    let upload = b["upload"].as_bool().unwrap_or(false);
+    let replace = b["replace"].as_bool().unwrap_or(false);
+    let creds = lock(&st().creds).clone();
+    if upload && (creds.url.is_empty() || creds.key.is_empty()) {
+        return Err(
+            "Immich is not set up yet. Open Settings and add the server and API key.".into(),
+        );
+    }
+    let mut c = lock(&st().cfg);
+    c.remember_game(&game);
+    c.output_folder = out.clone();
+    c.replace = replace;
+    c.upload = upload;
+    if let Some(r) = b["remux"].as_bool() {
+        c.remux = r;
+    }
+    c.save();
+    Ok((game, out, replace, upload))
+}
+
+pub fn queue_clip(mut req: Request) {
+    let b = body(&mut req);
+    let (src, codec, open_id) = {
+        let e = lock(&st().ed);
+        (e.source_path.clone(), e.codec.clone(), e.open_id.clone())
+    };
+    let Some(src) = src else {
+        return fail(req, "Open a recording first", 400);
+    };
+    let (game, out, replace, upload) = match export_common(&b) {
+        Ok(x) => x,
+        Err(m) => return fail(req, m, 400),
+    };
+    let segs: Vec<(f64, f64)> = arr(&b["segments"])
+        .iter()
+        .filter(|x| x.is_object())
+        .map(|x| {
+            (
+                x["start"].as_f64().unwrap_or(0.0),
+                x["end"].as_f64().unwrap_or(0.0),
+            )
+        })
+        .collect();
+    if segs.is_empty() {
+        return fail(req, "Mark at least one section", 400);
+    }
+    // the queued clip takes over the editor's working copy
+    let prep = {
+        let mut e = lock(&st().ed);
+        let p = e.prep.take();
+        p.filter(|p| {
+            let mut g = lock(p);
+            if g.source == src && g.state != "error" {
+                g.claimed = true;
+                true
+            } else {
+                false
+            }
+        })
+    };
+    let r = naming::rules();
+    let rec = naming::stamp_or_manual(&src, b["date"].as_str(), &r);
+    let len: f64 = segs.iter().map(|(a, b)| b - a).sum();
+    let mut j = queue::new_job();
+    j.kind = "clip".into();
+    j.title = naming::render_name(&r.template, &game, &rec.date, &src, ".mp4");
+    j.date = date_str(&rec.date);
+    j.source = src.clone();
+    j.source_name = file_name(&src);
+    j.game = game;
+    j.out_folder = out;
+    j.replace = replace;
+    j.upload = upload;
+    j.sections = segs.len() as i64;
+    j.segments = segs;
+    j.codec = codec;
+    j.file_id = open_id;
+    j.length = len;
+    j.prep = prep;
+    let title = j.title.clone();
+    let id = queue::add(j);
+    send_json(req, json!({ "ok": true, "id": id, "title": title }), 200)
+}
+
+pub fn queue_whole(mut req: Request) {
+    let b = body(&mut req);
+    let (game, out, replace, upload) = match export_common(&b) {
+        Ok(x) => x,
+        Err(m) => return fail(req, m, 400),
+    };
+    let files: Vec<String> = arr(&b["files"])
+        .iter()
+        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if files.is_empty() {
+        return fail(req, "Select at least one recording", 400);
+    }
+    let remux = b["remux"].as_bool().unwrap_or(false);
+    let in_queue = queue::queued_sources();
+    let r = naming::rules();
+    let mut added = 0;
+    for f in files {
+        if in_queue.contains(&f.to_lowercase()) {
+            continue;
+        }
+        let is_open = lock(&st().ed).source_path.as_deref() == Some(f.as_str());
+        if is_open {
+            extras::stop_extras();
+            let mut e = lock(&st().ed);
+            editor::stop_editor_prep(&mut e);
+            e.preview_path = None;
+            e.source_path = None;
+        }
+        let ext = Path::new(&f)
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
+        let new_ext = if remux && ext.to_lowercase() == ".mkv" {
+            ".mp4".to_string()
+        } else {
+            ext
+        };
+        let rec = naming::stamp_or_manual(&f, b["dates"][&f].as_str(), &r);
+        let mut j = queue::new_job();
+        j.kind = "whole".into();
+        j.title = naming::render_name(&r.template, &game, &rec.date, &f, &new_ext);
+        j.date = date_str(&rec.date);
+        j.source = f.clone();
+        j.source_name = file_name(&f);
+        j.game = game.clone();
+        j.out_folder = out.clone();
+        j.replace = replace;
+        j.upload = upload;
+        j.remux = remux;
+        queue::add(j);
+        added += 1;
+    }
+    send_json(req, json!({ "ok": true, "added": added }), 200)
+}
+
+pub fn queue_action(mut req: Request) {
+    use std::sync::atomic::Ordering;
+    let b = body(&mut req);
+    let Some((jr, fl)) = queue::find(b["id"].as_str().unwrap_or("")) else {
+        return fail(req, "That item is no longer in the queue", 404);
+    };
+    match b["action"].as_str().unwrap_or("") {
+        "cancel" => {
+            let mut j = lock(&jr);
+            if j.state == "queued" {
+                if let Some(p) = j.prep.take() {
+                    editor::stop_prep_object(&p);
+                }
+                j.state = "canceled".into();
+            } else if j.state == "working" {
+                fl.cancel.store(true, Ordering::SeqCst);
+                if let Some(pid) = j.pid {
+                    kill_pid(pid);
+                }
+            }
+            if j.upload_state == "queued" {
+                j.upload_state = "canceled".into();
+            } else if j.upload_state == "uploading" {
+                fl.upload_cancel.store(true, Ordering::SeqCst);
+            }
+        }
+        "retry" => {
+            let mut j = lock(&jr);
+            if j.state == "failed" || j.state == "canceled" {
+                j.state = "queued".into();
+                j.error.clear();
+                j.progress = 0.0;
+                j.note.clear();
+            }
+        }
+        "retryUpload" => {
+            let mut j = lock(&jr);
+            if j.state == "done"
+                && matches!(j.upload_state.as_str(), "failed" | "canceled" | "none")
+            {
+                j.upload = true;
+                j.upload_state = "queued".into();
+                j.upload_error.clear();
+            }
+        }
+        "remove" => {
+            let busy = {
+                let j = lock(&jr);
+                j.state == "working" || j.upload_state == "uploading"
+            };
+            if busy {
+                return fail(req, "Cancel it first", 409);
+            }
+            queue::remove(&jr);
+        }
+        _ => {}
+    }
+    queue::mark_dirty();
+    ok(req)
+}
+
+/// The names exports would get, with each file's date and where it came from. Settings not
+/// saved yet (template, order, time zone) can be passed to preview them; "sample" previews
+/// the template with an example recording.
+pub fn names(mut req: Request) {
+    let b = body(&mut req);
+    let mut r = naming::rules();
+    if let Some(x) = b["template"].as_str() {
+        r.template = x.to_string();
+    }
+    if b["order"].is_array() {
+        let o: Vec<String> = arr(&b["order"])
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect();
+        r.order = naming::clean_order(&o);
+    }
+    if let Some(x) = b["timeZone"].as_str() {
+        r.tz = naming::parse_tz(x);
+    }
+    let game = {
+        let g = clean_game_name(b["game"].as_str().unwrap_or(""));
+        if g.is_empty() { "Game".to_string() } else { g }
+    };
+    if b["sample"].as_bool() == Some(true) {
+        let d = parse_date("2024-12-19T15:30:00").unwrap();
+        let name = naming::render_name(&r.template, &game, &d, "Example recording.mkv", ".mp4");
+        return send_json(req, json!({ "name": name }), 200);
+    }
+    let clip = b["kind"].as_str() == Some("clip");
+    let remux = b["remux"].as_bool().unwrap_or(false);
+    let files: Vec<String> = arr(&b["files"])
+        .iter()
+        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+        .filter(|s| !s.is_empty())
+        .take(2000)
+        .collect();
+    let one = |f: &String| -> Value {
+        let rec = naming::stamp_or_manual(f, b["dates"][f].as_str(), &r);
+        let ext = if clip || (remux && ext_lower(f) == ".mkv") {
+            ".mp4".to_string()
+        } else {
+            Path::new(f)
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default()
+        };
+        json!({
+            "path": f, "name": naming::render_name(&r.template, &game, &rec.date, f, &ext),
+            "date": date_str(&rec.date), "source": rec.source, "label": naming::source_label(rec.source),
+            "check": rec.check(),
+        })
+    };
+    // reading the date inside a file starts ffprobe, so a few files are done at once
+    let mut out: Vec<Value> = vec![Value::Null; files.len()];
+    let per = files.len().div_ceil(6).max(1);
+    std::thread::scope(|sc| {
+        for (fs, os) in files.chunks(per).zip(out.chunks_mut(per)) {
+            let one = &one;
+            sc.spawn(move || {
+                for (f, o) in fs.iter().zip(os.iter_mut()) {
+                    *o = one(f);
+                }
+            });
+        }
+    });
+    send_json(req, json!({ "names": out }), 200)
+}

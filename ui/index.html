@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clip Creator</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand"><img src="/icon.png" width="28" height="28" alt=""><h1>Clip Creator</h1></div>
+    <button class="tab active" id="tabLib" title="Library (Ctrl + 1)">Library</button>
+    <button class="tab" id="tabEd" disabled title="Editor (Ctrl + 2)">Editor</button>
+    <button class="tab" id="tabQueue" title="Queue (Ctrl + 3)">Queue <span class="tcount hidden" id="qcount"></span></button>
+    <span class="sp"></span>
+    <span class="banner hidden" id="toolsBanner">ffmpeg.exe / ffprobe.exe not found next to Clip Creator.exe</span>
+    <span class="chip hidden" id="jobChip"></span>
+    <button class="chip qchip hidden" id="queueChip" title="Open the queue"></button>
+    <button class="icon ghost helpbtn" id="helpBtn" title="Shortcut keys (F1 / ?)">?</button>
+    <button class="icon" id="openSettings" title="Settings (Ctrl + ,)">&#9881; Settings</button>
+  </header>
+
+  <!-- ================= LIBRARY ================= -->
+  <section class="screen" id="library">
+    <div class="libbar">
+      <div class="folder"><div class="path" id="srcpath"></div>
+        <button class="icon" id="chgSrc" title="Choose the folder with your recordings (or drag a folder onto the window)">Change</button>
+        <button class="icon ghost" id="refresh" title="Refresh (F5)">&#x21bb;</button></div>
+      <span class="sep"></span>
+      <input type="search" class="search" id="search" placeholder="Search recordings" title="Search (Ctrl + F)">
+      <span class="sep"></span>
+      <div class="segctl" id="showSeg" title="Which recordings to show"><button data-show="all" class="on">All</button><button data-show="todo" title="Not clipped, exported or in the queue yet">To do</button><button data-show="notup" title="Not uploaded to Immich yet">Not in Immich</button></div>
+      <select id="sortSel" title="Sort order">
+        <option value="new">Newest first</option><option value="old">Oldest first</option>
+        <option value="big">Largest first</option><option value="small">Smallest first</option>
+        <option value="long">Longest first</option><option value="short">Shortest first</option>
+        <option value="name">Name</option>
+      </select>
+      <span class="sep"></span>
+      <div class="grp"><button class="icon" id="selAll" title="Select all (Ctrl + A)">Select all</button></div>
+      <span class="sep"></span>
+      <div class="grp"><button class="icon" id="viewGrid" title="Grid">&#9638; Grid</button><button class="icon" id="viewList" title="List">&#9776; List</button></div>
+      <div class="grp" title="Thumbnail size"><span class="muted small">Size</span><input type="range" id="tsize" min="160" max="640" step="20"></div>
+      <button class="icon" id="openOther">Open file&hellip;</button>
+    </div>
+    <div class="libinfo"><span id="libcount"></span><span id="thumbProgress"></span></div>
+    <div id="lib" class="grid"></div>
+    <div class="selbar" id="selbar">
+      <b id="selCount"></b><span class="muted small" id="selSize"></span>
+      <span class="sep"></span>
+      <button class="primary" id="selExport" title="Rename and export the selected recordings whole, using the game name and folder on the right">Export whole&hellip;</button>
+      <button id="selRethumb" title="Make the previews again">Remake previews</button>
+      <button class="danger" id="selDelete" title="Send to the Recycle Bin (Delete). You can undo for a few seconds.">&#128465; Delete</button>
+      <button class="ghost" id="selClear" title="Clear selection (Esc)">&#x2715;</button>
+    </div>
+    <button id="selNone" class="hidden"></button>
+  </section>
+
+  <!-- ================= EDITOR ================= -->
+  <section class="screen hidden" id="editor">
+    <div class="edtop">
+      <button class="icon" id="backLib">&larr; Library</button>
+      <span class="fname" id="curfile"></span>
+      <span class="finfo" id="curinfo"></span>
+      <span class="sp" style="flex:1"></span>
+      <button class="icon" id="prevRec" title="Previous recording">&#8249; Prev</button>
+      <button class="icon toggle" id="autoNext" title="After adding a clip to the queue (or deleting or skipping a recording), open the next one straight away"><span class="sw"></span><span>Auto-next</span><span class="left" id="autoLeft"></span></button>
+      <button class="icon" id="nextRec" title="Next recording">Next &#8250;</button>
+      <select id="trackSel" class="hidden" title="Audio track to listen to"></select><span class="vol"><button id="muteBtn" title="Mute">&#128266;</button><input type="range" id="vol" min="0" max="1" step="0.02" title="Volume"></span>
+      <button class="icon" id="fsBtn" title="Full screen">&#9974;</button>
+      <span class="chip" id="prepChip"></span>
+      <button class="icon danger" id="delRec" title="Send this recording to the Recycle Bin">&#128465; Delete</button>
+    </div>
+    <div class="stage">
+      <video id="video" preload="auto"></video>
+      <audio id="trackAudio" preload="auto"></audio>
+      <div class="fsbar" id="fsbar"><button id="fsPlay" title="Play / pause">&#9654;</button><span class="t" id="fsTime"></span><input type="range" id="fsSeek" min="0" max="1000" step="1" value="0" title="Seek"><button id="fsExit" title="Exit full screen (Esc)">&#10005;</button></div>
+      <div class="overlay" id="overlay">
+        <div class="big" id="ovText">Open a recording from the Library.</div>
+        <div class="bar hidden" id="ovBarWrap"><div id="ovBar"></div></div>
+        <div class="muted small" id="ovSub"></div>
+      </div>
+    </div>
+    <div class="controls">
+      <button class="playbtn" id="play" title="Play / pause (Space)">&#9654;</button>
+      <button data-step="-5" title="Back 5 s (Shift+Left)">&minus;5s</button>
+      <button data-step="-1" title="Back 1 s (Left)">&minus;1s</button>
+      <button data-step="1" title="Forward 1 s (Right)">+1s</button>
+      <button data-step="5" title="Forward 5 s (Shift+Right)">+5s</button>
+      <button id="kfPrev" title="Previous keyframe (,)">&#x21e4; key</button>
+      <button id="kfNext" title="Next keyframe (.)">key &#x21e5;</button>
+      <span class="time" id="time">0:00.0 / 0:00.0</span>
+      <span class="speed" id="speed"></span>
+      <span class="sp"></span>
+      <button id="undoBtn" title="Undo">&#8630;</button>
+      <button id="redoBtn" title="Redo">&#8631;</button>
+      <button id="markBtn" title="Add marker">&#9873; Marker</button>
+      <button id="addSeg" title="Add section at playhead">+ Add section</button>
+      <button id="setIn" title="Set start of selected section">Set start</button>
+      <button id="setOut" title="Set end of selected section at the next keyframe">Set end</button>
+      <button id="playSecs" title="Play only the sections">&#9654; Play sections</button>
+    </div>
+    <div class="tlwrap">
+      <div class="tl" id="tl"><canvas id="cv"></canvas><div id="segs"></div></div>
+      <div class="ov" id="ov"><div class="thumb" id="thumb"></div></div>
+    </div>
+    <div class="hints">
+      <span>Scroll on timeline = zoom, Shift+scroll = pan</span>
+      <span>Drag a section to move it, drag its edges to resize</span>
+      <span>Sections snap to keyframes (grey ticks), so nothing is re-encoded</span>
+      <span>Yellow in the waveform = loud moments</span>
+      <span id="keyHints"></span>
+      <span><a href="#" id="proxyLink">Video not showing? Use a preview copy</a></span>
+    </div>
+  </section>
+
+  <!-- ================= QUEUE ================= -->
+  <section class="screen hidden" id="queue">
+    <div class="qbar"><h2>Queue</h2><span class="muted small" id="qsummary"></span><span style="flex:1"></span>
+      <span class="muted small" id="qspace"></span><button class="icon" id="qclear">Clear finished</button></div>
+    <div class="muted small hidden" id="qnote" style="padding:10px 20px 0">Closing Clip Creator pauses the queue. It carries on from here the next time you open it.</div>
+    <div id="qlist"></div>
+  </section>
+
+  <!-- ================= RIGHT PANEL ================= -->
+  <div class="right">
+    <div class="panel segpanel hidden" id="secPanel">
+      <h2><span>Sections</span><button class="icon ghost" id="clearSegs" title="Remove all sections">Clear</button></h2>
+      <div id="seglist"></div>
+      <div class="total"><span id="totalLab">Clip length</span><span id="total">0:00.0</span></div>
+      <h2 style="margin-top:20px"><span>Markers</span><button class="icon ghost" id="markersToSecs" title="Turn every marker into a section">All &rarr; sections</button><button class="icon ghost" id="clearMarkers" title="Remove all markers">Clear</button></h2>
+      <div id="markerlist"></div>
+    </div>
+    <div class="panel libhelp" id="libHelp">
+      <b>Click a recording</b> to open it and cut clips.<br>
+      <b>Select recordings</b> to export them whole: drag a box around them, tick them, or Ctrl+click. Then they're renamed, optionally converted to .mp4 losslessly, and uploaded.<br>
+      Move the mouse across a thumbnail to preview it. Drag recordings or a folder onto the window to open them.<br>
+      Press <kbd>?</kbd> for all the shortcut keys.
+    </div>
+    <div class="panel exportpanel">
+      <h2><span id="expTitle">Export whole recordings</span></h2>
+      <div class="field">
+        <div class="lab">Game</div>
+        <div class="combo" id="gameCombo">
+          <input type="text" id="game" placeholder="Game name" autocomplete="off" spellcheck="false">
+          <button class="combo-btn" id="gameBtn" tabindex="-1" title="Show saved names">&#9662;</button>
+          <div class="combo-list hidden" id="gameList"></div>
+        </div>
+      </div>
+      <div class="field">
+        <div class="lab">Output folder</div>
+        <div class="folderf"><div class="path" id="outpath">Not set</div><button class="icon" id="chgOut">Change</button></div>
+      </div>
+      <div class="field">
+        <div class="lab">File name</div>
+        <div class="namepreview" id="namePrev">&mdash;</div>
+        <div class="datenote hidden" id="dateNote"></div>
+      </div>
+      <div class="field"><label class="chk"><input type="checkbox" id="replace"><span>Replace the original</span></label></div>
+      <div class="field" id="remuxField"><label class="chk"><input type="checkbox" id="remux"><span>Convert .mkv to .mp4<br><span class="muted small">Lossless: video and audio are copied, not re-encoded</span></span></label></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="upload"><span>Upload to Immich<br><span class="muted small" id="immichNote"></span></span></label></div>
+      <button class="primary exportbtn" id="export" disabled>Export</button>
+      <div class="replacewarn hidden" id="replaceWarn"></div>
+      <div class="status hidden" id="status"></div>
+    </div>
+  </div>
+</div>
+
+<!-- settings -->
+<div class="modal hidden" id="settingsModal"><div class="dialog wide">
+  <h3>Settings</h3>
+  <div class="tabs"><button class="stab on" data-tab="immich">Immich</button><button class="stab" data-tab="keys">Shortcut keys</button><button class="stab" data-tab="markers">Markers</button><button class="stab" data-tab="names">Names &amp; dates</button><button class="stab" data-tab="app">App</button></div>
+  <div class="body">
+    <div data-pane="immich">
+    <div class="field"><div class="lab muted small">Immich server address</div><input type="text" id="setUrl" placeholder="http://192.168.1.50:2283"></div>
+    <div class="field"><div class="lab muted small">API key</div><input type="password" id="setKey" placeholder="Paste a new API key"><div class="muted small" id="keyNote" style="margin-top:5px"></div></div>
+    <div class="field"><div class="lab muted small">Album (optional, created if it doesn't exist)</div><input type="text" id="setAlbum" placeholder="Leave empty to upload to the timeline only"></div>
+    <div class="perm">Create the key in Immich under <b>Account Settings &rarr; API Keys</b>. It needs <code>asset.upload</code>, plus <code>album.read</code>, <code>album.create</code> and <code>albumAsset.create</code> if you use an album.<br>The key is stored encrypted for your Windows user.</div>
+    <div class="status hidden" id="testResult"></div>
+    </div>
+    <div data-pane="keys" class="hidden">
+      <div class="muted small">Click <b>+ Add</b> next to an action, then press the key or combination you want (for example Shift+M). Press Esc to cancel. A key can only do one thing, so giving it to a new action removes it from the old one.</div>
+      <div class="keynote" id="keyNote2"></div>
+      <div id="keyTable"></div>
+    </div>
+    <div data-pane="app" class="hidden">
+      <p class="muted" style="margin-top:4px">Clip Creator keeps a shortcut with its icon in its own folder (<b>Clip Creator.lnk</b>). You can also add one here. To pin it to the taskbar, right-click the shortcut and choose <b>Pin to taskbar</b>.</p>
+      <div style="display:flex;gap:8px"><button id="scDesktop">Add to desktop</button><button id="scStart">Add to Start menu</button></div>
+      <div class="status hidden" id="scResult"></div>
+      <label class="chk" style="margin-top:18px"><input type="checkbox" id="prepBg"><span>Get recordings ready for the editor in the background<br><span class="muted small">Works out keyframes, timeline thumbnails and the waveform for every recording in the library folder while nothing else is running, so they open instantly. Kept with the previews in AppData\Local\ClipCreator.</span></span></label>
+      <p class="muted small" style="margin-top:18px">Closing the window closes Clip Creator completely. Anything still in the queue is paused and carries on the next time you open it. Your sections and markers are saved as you work.</p>
+    </div>
+    <div data-pane="names" class="hidden">
+      <div class="field"><div class="lab muted small">File name</div>
+        <input type="text" id="setTemplate" spellcheck="false" autocomplete="off">
+        <div class="small" style="margin-top:6px">Example: <b id="tplPrev"></b></div>
+        <div class="muted small" style="margin-top:6px">Use <code>{game}</code> <code>{date}</code> <code>{time}</code> <code>{year}</code> <code>{month}</code> <code>{day}</code> <code>{hour}</code> <code>{minute}</code> <code>{second}</code> <code>{original}</code>. <code>{date}</code> is 2024.12.19, <code>{time}</code> is 15.30.00 and <code>{original}</code> is the recording's current name. Two files that get the same name are numbered (-1, -2).</div>
+        <button class="linkbtn" id="tplReset" style="margin-top:4px">Back to the standard name</button>
+      </div>
+      <div class="field"><div class="lab muted small">Where the recording date comes from</div>
+        <div class="muted small" style="margin-bottom:6px">Tried from the top. The first one that gives a believable date is used (dates before 2000 or in the future are skipped). If none of the ticked ones gives a date, the Modified date is used. Dates from Modified or Created are marked <span class="checkb">Check</span> before you export.</div>
+        <div id="dateOrder"></div>
+      </div>
+      <div class="field"><div class="lab muted small">Time zone</div>
+        <select id="setTz" class="sel"></select>
+        <div class="muted small" style="margin-top:6px">Dates stored inside a file are saved in UTC, so they're converted to this time zone, and so are the Modified and Created dates. Dates in file names are used as they are. Europe/London switches between GMT and BST by itself.</div>
+      </div>
+    </div>
+    <div data-pane="markers" class="hidden">
+      <p class="muted" style="margin-top:4px">Press the marker key while watching to mark a moment. Turning a marker into a section uses this much video around it (then snaps to keyframes, so it can be a little more):</p>
+      <div class="field" style="display:flex;gap:24px;align-items:center">
+        <label>Before <input type="number" id="mkBefore" min="0" max="300" step="1"> s</label>
+        <label>After <input type="number" id="mkAfter" min="0" max="300" step="1"> s</label>
+      </div>
+    </div>
+  </div>
+  <div class="foot">
+    <button class="left" id="testBtn">Test connection</button>
+    <button class="left hidden" id="resetKeys">Reset keys to defaults</button>
+    <button id="setCancel">Cancel</button>
+    <button class="primary" id="setSave">Save</button>
+  </div>
+</div></div>
+
+<!-- confirm -->
+<div class="modal hidden" id="confirmModal"><div class="dialog">
+  <h3 id="cfTitle"></h3>
+  <div class="body" id="cfBody"></div>
+  <div class="foot"><button id="cfNo">Cancel</button><button class="primary" id="cfYes">OK</button></div>
+</div></div>
+
+<!-- shortcut keys -->
+<div class="modal hidden" id="helpModal"><div class="dialog wide">
+  <h3>Shortcut keys</h3>
+  <div class="body helpbody" id="helpBody"></div>
+  <div class="foot"><button class="left" id="helpEdit">Change editor keys&hellip;</button><button class="primary" id="helpClose">Close</button></div>
+</div></div>
+
+<div class="cmenu hidden" id="cmenu"></div>
+<div class="toasts" id="toasts"></div>
+<div class="drophint" id="dropHint"><div><div class="dicon">&#8681;</div>Drop recordings to open them,<br>or a folder to show it in the library</div></div>
+<script src="js/core.js"></script>
+<script src="js/toasts.js"></script>
+<script src="js/timeline.js"></script>
+<script src="js/keys.js"></script>
+<script src="js/screens.js"></script>
+<script src="js/library.js"></script>
+<script src="js/select.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/export.js"></script>
+<script src="js/queue.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/player.js"></script>
+<script src="js/menus.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

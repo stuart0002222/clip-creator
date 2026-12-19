@@ -1,0 +1,96 @@
+// Clip Creator: Shared helpers, keyframe maths and the timeline view.
+// (The files in this folder are loaded in order and share one scope; see index.html.)
+
+'use strict';
+const $ = s => document.querySelector(s);
+const video = $('#video'), tl = $('#tl'), cv = $('#cv'), ctx = cv.getContext('2d'), segLayer = $('#segs');
+const ov = $('#ov'), thumb = $('#thumb');
+
+const S = { file: null, duration: 0, kf: [], segs: [], sel: -1, viewStart: 0, viewDur: 1,
+            codec: '', date: '', dateLabel: '', dateCheck: false, dateManual: null, ext: '', busy: false, playSections: false, fallback: 0,
+            markers: [], strip: null, wave: new Uint8Array(0), waveLoud: 256, waveMid: 256, undo: [], redo: [], marksLoaded: false,
+            msel: new Set() };   // msel: several sections selected at once (Ctrl / Shift click, Ctrl+A)
+const UI = { screen: 'library' };
+const L = { files: [], sel: new Set(), lastClicked: null, filter: '', view: 'grid', tw: 360, folder: '',
+            sort: 'new', show: 'all', hidden: new Set(), cursor: null, loadedOnce: false };
+let cfg = { gameNames: [] };
+let dirtyCanvas = true, dirtySegs = true;
+let jobBusy = false;
+
+// ---------- helpers ----------
+// Every request gives up after a while, so one stuck request can never freeze the app.
+// (Folder and file pickers wait for you, so they have no time limit.)
+const NO_TIMEOUT = new Set(['/api/pick-file', '/api/pick-folder', '/api/names']);
+async function api(path, body, timeoutMs) {
+  const opt = body === undefined ? { cache: 'no-store' }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const ms = timeoutMs || (NO_TIMEOUT.has(path) ? 0 : 30000);
+  let timer = null;
+  if (ms) { const ac = new AbortController(); opt.signal = ac.signal; timer = setTimeout(() => ac.abort(), ms); }
+  try {
+    let r;
+    try { r = await fetch(path, opt); }
+    catch (e) { throw new Error(e.name === 'AbortError' ? 'Clip Creator took too long to answer. Try again.' : "Can't reach Clip Creator. Is it still running?"); }
+    let j = null; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    return j;
+  } finally { clearTimeout(timer); }
+}
+let MEDIA = '';   // video comes from its own port (see the server)
+function mediaUrl() { return MEDIA + '/media/preview?t=' + Date.now(); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function fmt(t, d = 1) {
+  if (!isFinite(t)) t = 0;
+  const neg = t < 0; t = Math.abs(t);
+  const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t - h * 3600 - m * 60;
+  let ss = s.toFixed(d); if (s < 10) ss = '0' + ss;
+  if (ss.startsWith('60')) ss = d ? '59.' + '9'.repeat(d) : '59';
+  return (neg ? '-' : '') + (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + ss;
+}
+function fmtSize(b) { return b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(0) + ' MB'; }
+function relX(e) { return e.clientX - tl.getBoundingClientRect().left; }
+// Windows PowerShell can send a list as {"value":[...],"Count":n}; accept both shapes.
+function toArr(x) { return Array.isArray(x) ? x : (x && Array.isArray(x.value) ? x.value : []); }
+
+// ---------- keyframes ----------
+function kfFloor(t) { const a = S.kf; let lo = 0, hi = a.length - 1, r = a.length ? a[0] : 0; while (lo <= hi) { const m = (lo + hi) >> 1; if (a[m] <= t + 1e-6) { r = a[m]; lo = m + 1; } else hi = m - 1; } return r; }
+function kfCeil(t) { const a = S.kf; let lo = 0, hi = a.length - 1, r = null; while (lo <= hi) { const m = (lo + hi) >> 1; if (a[m] >= t - 1e-6) { r = a[m]; hi = m - 1; } else lo = m + 1; } return r; }
+// Keyframe nearest to t, but only within [lo, hi]. null if there is none in that range.
+function kfNearestIn(t, lo, hi) {
+  if (hi < lo - 1e-6) return null;
+  t = clamp(t, lo, hi);
+  const c = [kfFloor(t), kfCeil(t)].filter(x => x !== null && x >= lo - 1e-6 && x <= hi + 1e-6);
+  if (!c.length) return null;
+  return c.reduce((p, x) => Math.abs(x - t) < Math.abs(p - t) ? x : p);
+}
+// Section ends sit on a keyframe (the cut stops just before it) or on the end of the file.
+function endNearestIn(t, lo, hi) {
+  if (hi <= lo + 1e-6) return null;
+  t = clamp(t, lo, hi);
+  const c = [kfFloor(t), kfCeil(t), kfCeil(lo + 1e-3), S.duration].filter(x => x !== null && x > lo + 1e-6 && x <= hi + 1e-6);
+  if (!c.length) return null;
+  return c.reduce((p, x) => Math.abs(x - t) < Math.abs(p - t) ? x : p);
+}
+function endCeil(t, hi) { const c = kfCeil(t); const e = c === null ? S.duration : c; return Math.min(e, hi); }
+function bounds(i) {
+  const lo = i > 0 ? S.segs[i - 1].end : 0;
+  const hi = i < S.segs.length - 1 ? S.segs[i + 1].start : S.duration;
+  return [lo, hi];
+}
+
+// ---------- view ----------
+function tx(t) { return (t - S.viewStart) / S.viewDur * tl.clientWidth; }
+function xt(x) { return S.viewStart + x / tl.clientWidth * S.viewDur; }
+function setView(start, dur) {
+  S.viewDur = clamp(dur, Math.min(2, S.duration || 1), S.duration || 1);
+  S.viewStart = clamp(start, 0, Math.max(0, S.duration - S.viewDur));
+  dirtyCanvas = dirtySegs = true;
+}
+function zoom(f, atX) {
+  if (!S.duration) return;
+  if (atX === undefined) atX = clamp(tx(video.currentTime), 0, tl.clientWidth);
+  const t = xt(atX), nd = clamp(S.viewDur * f, Math.min(2, S.duration), S.duration);
+  setView(t - atX / tl.clientWidth * nd, nd);
+}

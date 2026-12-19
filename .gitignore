@@ -1,0 +1,5 @@
+/target
+/dist
+/tools/*.exe
+/src-tauri/target
+/src-tauri/gen
