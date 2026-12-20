@@ -189,6 +189,9 @@ fn main() {
                 .inner_size(1600.0, 1000.0)
                 .min_inner_size(900.0, 600.0)
                 .theme(Some(tauri::Theme::Dark))
+                // the app's own background (--bg in app.css), so the window never flashes
+                // white while the page loads
+                .background_color(tauri::window::Color(13, 13, 17, 255))
                 .center()
                 .build()?;
             Ok(())

@@ -24,6 +24,24 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// ---------- start-up animation ----------
+// The logo shows for at least SPLASH_MIN ms (so it never just flickers), and for at most
+// SPLASH_MAX ms while the library loads; then it fades out as the app fades in.
+const SPLASH_MIN = 750, SPLASH_MAX = 1800;
+function hideSplash(ready) {
+  const sp = $('#splash');
+  if (!sp) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  Promise.race([Promise.resolve(ready).catch(() => {}), wait(SPLASH_MAX)])
+    .then(() => wait(reduce ? 0 : SPLASH_MIN - performance.now()))
+    .then(() => {
+      document.body.classList.remove('booting');
+      sp.classList.add('out');
+      setTimeout(() => sp.remove(), reduce ? 0 : 400);
+    });
+}
+
 // ---------- start ----------
 async function init() {
   cfg = await api('/api/state');
@@ -47,7 +65,9 @@ async function init() {
   showScreen('library');
   renderList();
   requestAnimationFrame(frame);
-  await loadFiles();
+  const files = loadFiles();
+  hideSplash(files);
+  await files;
   pollQueueSoon(0);
   if (cfg.openPath) openFile(cfg.openPath);
   setInterval(() => api('/api/heartbeat', {}, 10000).catch(() => {}), 20000);
