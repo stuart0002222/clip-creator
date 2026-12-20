@@ -360,7 +360,8 @@ pub fn handle(mut req: Request) {
                 key = crate::platform::unprotect(&lock(&st().cfg).immich_key);
             }
             let url = b["url"].as_str().unwrap_or("").to_string();
-            send_json(req, crate::immich::test(&url, &key), 200)
+            let album = b["album"].as_str().unwrap_or("").to_string();
+            send_json(req, crate::immich::test(&url, &key, &album), 200)
         }
         "/api/window" => {
             let b = body(&mut req);

@@ -85,7 +85,7 @@ $('#testBtn').onclick = async () => {
   const el = $('#testResult'); el.className = 'status'; el.textContent = 'Testing…';
   $('#testBtn').disabled = true;
   try {
-    const r = await api('/api/immich-test', { url: $('#setUrl').value.trim(), key: $('#setKey').value.trim() });
+    const r = await api('/api/immich-test', { url: $('#setUrl').value.trim(), key: $('#setKey').value.trim(), album: $('#setAlbum').value.trim() });
     el.className = 'status ' + (r.ok ? 'ok' : 'err'); el.textContent = r.msg;
   } catch (e) { el.className = 'status err'; el.textContent = e.message; }
   finally { $('#testBtn').disabled = false; }

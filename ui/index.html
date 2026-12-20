@@ -182,7 +182,13 @@
     <div class="field"><div class="lab muted small">Immich server address</div><input type="text" id="setUrl" placeholder="http://192.168.1.50:2283"></div>
     <div class="field"><div class="lab muted small">API key</div><input type="password" id="setKey" placeholder="Paste a new API key"><div class="muted small" id="keyNote" style="margin-top:5px"></div></div>
     <div class="field"><div class="lab muted small">Album (optional, created if it doesn't exist)</div><input type="text" id="setAlbum" placeholder="Leave empty to upload to the timeline only"></div>
-    <div class="perm">Create the key in Immich under <b>Account Settings &rarr; API Keys</b>. It needs <code>asset.upload</code>, plus <code>album.read</code>, <code>album.create</code> and <code>albumAsset.create</code> if you use an album. To see your videos in the Queue's <b>In Immich</b> tab, it also needs <code>asset.read</code> and <code>asset.view</code>.<br>The key is stored encrypted for your Windows user.</div>
+    <div class="perm">Create the key in Immich under <b>Account Settings &rarr; API Keys</b> and tick these permissions:
+      <ul class="permlist">
+        <li><code>asset.upload</code> to upload clips</li>
+        <li><code>asset.read</code> and <code>asset.view</code> for the Queue's <b>In Immich</b> tab (listing, thumbnails, playing)</li>
+        <li><code>album.read</code>, <code>album.create</code> and <code>albumAsset.create</code> if you set an album</li>
+      </ul>
+      <b>Test connection</b> checks the ones it can. The key is stored encrypted for your Windows user.</div>
     <div class="status hidden" id="testResult"></div>
     </div>
     <div data-pane="keys" class="hidden">

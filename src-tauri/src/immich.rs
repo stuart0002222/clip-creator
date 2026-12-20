@@ -420,7 +420,7 @@ pub fn web_url(creds: &Creds, id: &str) -> Option<String> {
     Some(format!("{site}/photos/{id}"))
 }
 
-pub fn test(url: &str, key: &str) -> Value {
+pub fn test(url: &str, key: &str, album: &str) -> Value {
     if url.trim().is_empty() {
         return json!({ "ok": false, "msg": "Enter the server address first." });
     }
@@ -443,15 +443,79 @@ pub fn test(url: &str, key: &str) -> Value {
     if key.is_empty() {
         return json!({ "ok": false, "msg": "Server found. Now add an API key." });
     }
-    match call(&c, &creds, "GET", "/albums", None, true) {
-        Err(e) => json!({ "ok": false, "msg": e }),
+    // which of the permissions the app uses this key has (see PERMISSIONS)
+    let albums = match call(&c, &creds, "GET", "/albums", None, true) {
+        Err(e) => return json!({ "ok": false, "msg": e }),
         Ok(a) if a.code == 401 => {
-            json!({ "ok": false, "msg": "Server found, but the API key was rejected." })
+            return json!({ "ok": false, "msg": "Server found, but the API key was rejected." })
         }
-        Ok(a) if a.code == 403 => {
-            json!({ "ok": true, "msg": "Connected. The key works (it has no album permissions, which is fine if Album is empty)." })
+        Ok(a) => a.code,
+    };
+    let search = call(
+        &c,
+        &creds,
+        "POST",
+        "/search/metadata",
+        Some(json!({ "type": "VIDEO", "size": 1, "page": 1 })),
+        true,
+    );
+    let (read_ok, first) = match &search {
+        Ok(r) if r.code == 200 => (
+            Some(true),
+            r.json["assets"]["items"][0]["id"].as_str().map(|s| s.to_string()),
+        ),
+        Ok(r) if r.code == 403 => (Some(false), None),
+        _ => (None, None),
+    };
+    // asset.view can only be checked on a video that's there
+    let view_ok = first.and_then(|id| {
+        let r = c
+            .get(format!("{}/assets/{id}/thumbnail?size=thumbnail", base(url)))
+            .header("x-api-key", key)
+            .send()
+            .ok()?;
+        match r.status().as_u16() {
+            200 => Some(true),
+            403 => Some(false),
+            _ => None,
         }
-        Ok(a) if a.code == 200 => json!({ "ok": true, "msg": "Connected. The key works." }),
-        Ok(a) => json!({ "ok": false, "msg": format!("Unexpected answer: HTTP {}", a.code) }),
+    });
+    let mark = |v: Option<bool>| match v {
+        Some(true) => "✓",
+        Some(false) => "✗ missing",
+        None => "? couldn't check yet",
+    };
+    let has_album = !album.trim().is_empty();
+    let album_ok = match albums {
+        200 => Some(true),
+        403 => Some(false),
+        _ => None,
+    };
+    let mut lines = vec!["Connected. The key works.".to_string(), String::new()];
+    lines.push(format!("{}  asset.read (list videos for In Immich)", mark(read_ok)));
+    lines.push(format!("{}  asset.view (thumbnails and playing them)", mark(view_ok)));
+    if has_album {
+        lines.push(format!("{}  album.read (find the album)", mark(album_ok)));
     }
+    let unchecked = if has_album {
+        "asset.upload, album.create and albumAsset.create"
+    } else {
+        "asset.upload"
+    };
+    lines.push(format!(
+        "?  {unchecked}: can't be checked without uploading, so make sure they're ticked."
+    ));
+    let missing = read_ok == Some(false)
+        || view_ok == Some(false)
+        || (has_album && album_ok == Some(false));
+    if missing {
+        lines[0] = "Connected, but the key is missing a permission.".into();
+        lines.push(String::new());
+        lines.push(
+            "Edit the key in Immich (Account Settings → API Keys) and tick what's missing."
+                .into(),
+        );
+    }
+    json!({ "ok": !missing, "msg": lines.join("\n") })
 }
+
