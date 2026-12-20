@@ -111,7 +111,7 @@ function playImmich(x) {
   $('#imSub').textContent = x.date ? fmtDate(x.date) : '';
   const v = $('#imVideo');
   v.src = MEDIA + '/immich/video/' + encodeURIComponent(x.id);
-  v.onerror = () => { $('#imSub').textContent = "This video won't play here. Try Open in Immich."; };
+  v.onerror = () => { $('#imSub').textContent = "This video won't play here. If thumbnails are missing too, the API key needs the asset.view permission. Otherwise try Open in Immich."; };
   openModal('#imPlayer');
   v.play().catch(() => {});
 }
