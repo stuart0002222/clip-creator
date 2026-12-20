@@ -6,7 +6,8 @@
 // ---------- settings ----------
 function applyImmichState() {
   $('#upload').disabled = false;
-  if (!cfg.immichConfigured) $('#upload').checked = false;
+  if (!cfg.immichConfigured) { $('#upload').checked = false; $('#keepLocal').checked = true; EXP.uploadWas = null; }
+  applyKeepLocal();
   $('#immichNote').textContent = cfg.immichConfigured
     ? (cfg.immichAlbum ? 'Into the album "' + cfg.immichAlbum + '"' : 'To your Immich timeline')
     : 'Set up the server in Settings first';
@@ -103,6 +104,9 @@ $('#setSave').onclick = async () => {
     cfg.markerBefore = before; cfg.markerAfter = after; cfg.shortcuts = KEYS_EDIT;
     KEYS = JSON.parse(JSON.stringify(KEYS_EDIT)); rebuildBindings(); renderMarkers();
     applyImmichState();
+    // the server, key or album may have changed: the In Immich tab loads again
+    IM.loaded = false; IM.scope = '';
+    if (UI.screen === 'queue' && IM.tab === 'immich') showQueueTab('immich');
     closeModal('#settingsModal');
   } catch (e) { showTab('immich'); const el = $('#testResult'); el.className = 'status err'; el.textContent = e.message; }
 };

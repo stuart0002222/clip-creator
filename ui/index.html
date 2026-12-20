@@ -112,10 +112,13 @@
 
   <!-- ================= QUEUE ================= -->
   <section class="screen hidden" id="queue">
-    <div class="qbar"><h2>Queue</h2><span class="muted small" id="qsummary"></span><span style="flex:1"></span>
-      <span class="muted small" id="qspace"></span><button class="icon" id="qclear">Clear finished</button></div>
+    <div class="qbar"><div class="segctl qtabs" id="qtabs"><button data-qtab="jobs" class="on">Queue</button><button data-qtab="immich" title="Videos already in Immich">In Immich</button></div>
+      <span class="muted small" id="qsummary"></span><span style="flex:1"></span>
+      <span class="qjobsonly"><span class="muted small" id="qspace"></span> <button class="icon" id="qclear">Clear finished</button></span>
+      <span class="qimonly hidden"><span class="segctl" id="imScope"><button data-scope="album" class="on" title="Only the album set in Settings">Album</button><button data-scope="all" title="Every video in your Immich library">All videos</button></span> <button class="icon" id="imRefresh" title="Load again from Immich">Refresh</button></span></div>
     <div class="muted small hidden" id="qnote" style="padding:10px 20px 0">Closing Clip Creator pauses the queue. It carries on from here the next time you open it.</div>
     <div id="qlist"></div>
+    <div id="imView" class="hidden"><div id="imGrid" class="imgrid"></div><div class="immore"><button class="icon hidden" id="imMore">Load more</button><span class="muted small" id="imMsg"></span></div></div>
   </section>
 
   <!-- ================= RIGHT PANEL ================= -->
@@ -150,7 +153,7 @@
           <div class="combo-list hidden" id="gameList"></div>
         </div>
       </div>
-      <div class="field">
+      <div class="field" id="outField">
         <div class="lab">Output folder</div>
         <div class="folderf"><div class="path" id="outpath">Not set</div><button class="linkbtn" id="chgOut">Change</button></div>
       </div>
@@ -159,6 +162,7 @@
         <div class="namepreview" id="namePrev">&mdash;</div>
         <div class="datenote hidden" id="dateNote"></div>
       </div>
+      <div class="field" id="keepLocalField"><label class="chk"><input type="checkbox" id="keepLocal" checked><span>Save to a folder<br><span class="muted small" id="keepLocalNote"></span></span></label></div>
       <div class="field"><label class="chk"><input type="checkbox" id="replace"><span>Replace the original</span></label></div>
       <div class="field" id="remuxField"><label class="chk"><input type="checkbox" id="remux"><span>Convert .mkv to .mp4<br><span class="muted small">Lossless: video and audio are copied, not re-encoded</span></span></label></div>
       <div class="field"><label class="chk"><input type="checkbox" id="upload"><span>Upload to Immich<br><span class="muted small" id="immichNote"></span></span></label></div>
@@ -178,7 +182,7 @@
     <div class="field"><div class="lab muted small">Immich server address</div><input type="text" id="setUrl" placeholder="http://192.168.1.50:2283"></div>
     <div class="field"><div class="lab muted small">API key</div><input type="password" id="setKey" placeholder="Paste a new API key"><div class="muted small" id="keyNote" style="margin-top:5px"></div></div>
     <div class="field"><div class="lab muted small">Album (optional, created if it doesn't exist)</div><input type="text" id="setAlbum" placeholder="Leave empty to upload to the timeline only"></div>
-    <div class="perm">Create the key in Immich under <b>Account Settings &rarr; API Keys</b>. It needs <code>asset.upload</code>, plus <code>album.read</code>, <code>album.create</code> and <code>albumAsset.create</code> if you use an album.<br>The key is stored encrypted for your Windows user.</div>
+    <div class="perm">Create the key in Immich under <b>Account Settings &rarr; API Keys</b>. It needs <code>asset.upload</code>, plus <code>album.read</code>, <code>album.create</code> and <code>albumAsset.create</code> if you use an album. To see your videos in the Queue's <b>In Immich</b> tab, it also needs <code>asset.read</code> and <code>asset.view</code>.<br>The key is stored encrypted for your Windows user.</div>
     <div class="status hidden" id="testResult"></div>
     </div>
     <div data-pane="keys" class="hidden">
@@ -239,6 +243,14 @@
   <div class="foot"><button class="left" id="helpEdit">Change editor keys&hellip;</button><button class="primary" id="helpClose">Close</button></div>
 </div></div>
 
+<!-- playing a video from Immich -->
+<div class="modal hidden" id="imPlayer"><div class="dialog wide implayer">
+  <h3 id="imTitle"></h3>
+  <div class="body"><video id="imVideo" controls playsinline preload="metadata"></video>
+  <div class="muted small" id="imSub"></div></div>
+  <div class="foot"><button class="left" id="imOpen">Open in Immich</button><button class="primary" id="imClose">Close</button></div>
+</div></div>
+
 <div class="cmenu hidden" id="cmenu"></div>
 <div class="toasts" id="toasts"></div>
 <div class="drophint" id="dropHint"><div><div class="dicon">&#8681;</div>Drop recordings to open them,<br>or a folder to show it in the library</div></div>
@@ -252,6 +264,7 @@
 <script src="js/editor.js"></script>
 <script src="js/export.js"></script>
 <script src="js/queue.js"></script>
+<script src="js/immich.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/player.js"></script>
 <script src="js/menus.js"></script>

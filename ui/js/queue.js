@@ -8,6 +8,9 @@ const QS = { jobs: [], timer: null, lastDone: -1, outputFree: -1 };
 function qExportLine(j) {
   if (j.state === 'queued') return ['<span class="qmuted">Waiting</span>', null];
   if (j.state === 'working') return [esc(j.phase || 'Working') + ' · ' + Math.round(j.progress * 100) + '%', j.progress];
+  if (j.state === 'done' && j.local === false) return [(j.uploadState === 'done' ? '<span class="qok">Done</span>'
+    : j.temp ? '<span class="qok">Ready</span> <span class="qmuted">· kept in a temporary file until Immich has it</span>' : '<span class="qok">Ready</span>')
+    + (j.note ? ` <span class="qwarn">· ${esc(j.note)}</span>` : ''), null];
   if (j.state === 'done') return ['<span class="qok">Saved</span>' + (j.note ? ` <span class="qwarn">· ${esc(j.note)}</span>` : ''), null];
   if (j.state === 'failed') return [`<span class="qerr">Failed: ${esc(j.error)}</span>`, null];
   if (j.state === 'canceled') return ['<span class="qmuted">Canceled</span>', null];
@@ -41,15 +44,28 @@ function qItemHTML(j) {
   if (j.state === 'failed' || j.state === 'canceled') b.push(btn('retry', 'Retry export', 'primary'));
   if (j.state === 'done' && (j.uploadState === 'failed' || j.uploadState === 'canceled')) b.push(btn('retryUpload', 'Retry upload', 'primary'));
   if (j.state === 'done' && j.uploadState === 'none' && cfg.immichConfigured) b.push(btn('retryUpload', 'Upload to Immich'));
-  if (j.state === 'done' && j.output) b.push(btn('reveal', 'Show in folder'));
+  if (j.assetId && j.uploadState === 'done') { b.push(btn('play', 'Play')); b.push(btn('openImmich', 'Open in Immich')); }
+  if (j.state === 'done' && j.output && (j.local !== false || j.temp)) b.push(btn('reveal', j.local === false ? 'Show file' : 'Show in folder'));
   if (j.state !== 'working' && j.uploadState !== 'uploading') b.push(btn('remove', 'Remove'));
   const sub = j.kind === 'clip'
     ? `Clip · ${j.sections} section${j.sections === 1 ? '' : 's'}${j.length ? ' · ' + fmt(j.length, 0) : ''} · from ${esc(j.sourceName)}`
     : `Whole recording · ${esc(j.sourceName)}`;
+  const where = j.local === false ? ' · Immich only' : '';
   const cls = j.state === 'failed' || j.uploadState === 'failed' ? 'failed' : (j.state === 'working' || j.uploadState === 'uploading' ? 'working' : '');
-  return `<div class="qitem ${cls}" data-id="${j.id}"><div class="qicon">${j.kind === 'clip' ? '&#9986;' : '&#9635;'}</div>` +
-    `<div><div class="qtitle">${esc(j.outName || j.title)}</div><div class="qsub">${sub}${j.replace ? ' · replaces original' : ''}</div>${lines.join('')}</div>` +
+  return `<div class="qitem ${cls}" data-id="${j.id}">${qIcon(j)}` +
+    `<div><div class="qtitle">${esc(j.outName || j.title)}</div><div class="qsub">${sub}${where}${j.replace ? ' · replaces original' : ''}</div>${lines.join('')}</div>` +
     `<div class="qbtns">${b.join('')}</div></div>`;
+}
+// Uploaded items show their picture from Immich; click it to play.
+function qIcon(j) {
+  if (j.assetId && j.uploadState === 'done')
+    return `<div class="qicon qthumb" data-act="play" data-id="${j.id}" title="Play"><img src="/immich/thumb/${esc(j.assetId)}" alt="" loading="lazy" onerror="this.remove()"><span>&#9654;</span></div>`;
+  return `<div class="qicon">${j.kind === 'clip' ? '&#9986;' : '&#9635;'}</div>`;
+}
+// An Immich-only export that hasn't reached Immich exists only in its temporary file.
+async function confirmDropTemp(j) {
+  if (!j || !j.temp || j.uploadState === 'done') return true;
+  return await confirmBox('Remove this clip?', "It's set to Immich only and hasn't been uploaded yet, so the temporary file is the only copy. Removing it deletes the clip. Your original recording is not touched.", 'Delete clip');
 }
 QS.seen = new Set();
 function renderQueue() {
@@ -62,7 +78,7 @@ function renderQueue() {
     return first ? h : h.replace('class="qitem', 'class="qitem born');
   }).join('')
     : '<div class="qempty">Nothing in the queue.<br>Exports you start from the Library or the Editor show up here, and run in the background while you keep working.</div>';
-  $('#qnote').classList.toggle('hidden', !jobs.some(j => j.state === 'queued' || j.state === 'working' || j.uploadState === 'queued' || j.uploadState === 'uploading'));
+  $('#qnote').classList.toggle('hidden', (typeof IM !== 'undefined' && IM.tab !== 'jobs') || !jobs.some(j => j.state === 'queued' || j.state === 'working' || j.uploadState === 'queued' || j.uploadState === 'uploading'));
   $('#qspace').textContent = QS.outputFree >= 0 ? `${fmtBytes(QS.outputFree)} free on the output drive` : '';
 }
 function queueCounts() {
@@ -135,10 +151,13 @@ function pollQueueSoon(ms) {
   }, ms);
 }
 $('#qlist').addEventListener('click', async e => {
-  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const b = e.target.closest('[data-act]'); if (!b) return;
   const id = b.dataset.id, act = b.dataset.act;
   const j = QS.jobs.find(x => x.id === id);
   if (act === 'reveal') { if (j) api('/api/reveal', { path: j.output }).catch(() => {}); return; }
+  if (act === 'play') { if (j && j.assetId) playImmich({ id: j.assetId, name: j.outName || j.title }); return; }
+  if (act === 'openImmich') { if (j && j.assetId) openInImmich(j.assetId); return; }
+  if (act === 'remove' && !(await confirmDropTemp(j))) return;
   if (act === 'cancel' && j && j.state === 'working' && !(await confirmBox('Cancel this export?', 'The part that was already done is thrown away. Your original recording is not touched.', 'Cancel export'))) return;
   if (act === 'retryUpload' && !cfg.immichConfigured) { openSettings('immich'); return; }
   b.disabled = true;

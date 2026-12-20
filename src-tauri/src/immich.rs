@@ -115,12 +115,15 @@ impl Read for Counting {
 
 fn send_file(
     file: &str,
+    name: Option<&str>,
     date: &NaiveDateTime,
     creds: &Creds,
     with_device: bool,
     flags: Option<&Arc<Flags>>,
 ) -> Result<Resp, String> {
-    let name = crate::util::file_name(file);
+    let name = name
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| crate::util::file_name(file));
     let size = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
     let iso = crate::naming::zoned(date, &crate::naming::zone())
         .format("%Y-%m-%dT%H:%M:%S%.3f%:z")
@@ -174,17 +177,26 @@ fn send_file(
     }
 }
 
-/// Uploads a file, then adds it to the album if one is set. Returns "uploaded" or "duplicate".
+pub struct Sent {
+    /// "uploaded" or "duplicate"
+    pub status: String,
+    pub asset_id: String,
+    /// The file is in Immich, but something after that (the album) didn't work.
+    pub warning: String,
+}
+
+/// Uploads a file (as `name` if given), then adds it to the album if one is set.
 pub fn send(
     file: &str,
+    name: Option<&str>,
     date: &NaiveDateTime,
     creds: &Creds,
     flags: Option<&Arc<Flags>>,
-) -> Result<String, String> {
-    let mut r = send_file(file, date, creds, true, flags)?;
+) -> Result<Sent, String> {
+    let mut r = send_file(file, name, date, creds, true, flags)?;
     // newer Immich versions may reject the old deviceAssetId/deviceId fields
     if r.code == 400 && (r.text.contains("deviceAssetId") || r.text.contains("deviceId")) {
-        r = send_file(file, date, creds, false, flags)?;
+        r = send_file(file, name, date, creds, false, flags)?;
     }
     match r.code {
         401 => return Err("API key rejected".into()),
@@ -198,57 +210,214 @@ pub fn send(
     } else {
         "uploaded"
     };
+    let mut warning = String::new();
     let album = creds.album.trim();
     if !album.is_empty() && !asset_id.is_empty() {
-        let c = client(Duration::from_secs(60))?;
-        let l = call(&c, creds, "GET", "/albums", None, true)?;
-        if l.code != 200 {
-            return Err(format!(
-                "uploaded, but can't read albums ({}) - key needs album.read",
-                error_of(&l)
-            ));
-        }
-        let found = l.json.as_array().and_then(|a| {
-            a.iter()
-                .find(|x| x["albumName"].as_str() == Some(album))
-                .cloned()
-        });
-        let album_id = match found {
-            Some(a) => a["id"].as_str().unwrap_or("").to_string(),
-            None => {
-                let cr = call(
-                    &c,
-                    creds,
-                    "POST",
-                    "/albums",
-                    Some(json!({ "albumName": album })),
-                    true,
-                )?;
-                if cr.code != 200 && cr.code != 201 {
-                    return Err(format!(
-                        "uploaded, but can't create album ({}) - key needs album.create",
-                        error_of(&cr)
-                    ));
-                }
-                cr.json["id"].as_str().unwrap_or("").to_string()
-            }
-        };
-        let a = call(
-            &c,
-            creds,
-            "PUT",
-            &format!("/albums/{album_id}/assets"),
-            Some(json!({ "ids": [asset_id] })),
-            true,
-        )?;
-        if a.code != 200 {
-            return Err(format!(
-                "uploaded, but adding to album failed ({}) - key needs albumAsset.create",
-                error_of(&a)
-            ));
+        // the file is safely in Immich by now, so an album problem is only a warning
+        if let Err(e) = add_to_album(creds, album, &asset_id) {
+            warning = format!("In Immich, but not in the album: {e}");
         }
     }
-    Ok(result.to_string())
+    Ok(Sent {
+        status: result.to_string(),
+        asset_id,
+        warning,
+    })
+}
+
+/// The id of the album with this name, if it exists.
+fn find_album(c: &Client, creds: &Creds, album: &str) -> Result<Option<String>, String> {
+    let l = call(c, creds, "GET", "/albums", None, true)?;
+    if l.code != 200 {
+        return Err(format!(
+            "can't read albums ({}) - the key needs album.read",
+            error_of(&l)
+        ));
+    }
+    Ok(l.json.as_array().and_then(|a| {
+        a.iter()
+            .find(|x| x["albumName"].as_str() == Some(album))
+            .and_then(|x| x["id"].as_str().map(|s| s.to_string()))
+    }))
+}
+
+fn add_to_album(creds: &Creds, album: &str, asset_id: &str) -> Result<(), String> {
+    let c = client(Duration::from_secs(60))?;
+    let album_id = match find_album(&c, creds, album)? {
+        Some(id) => id,
+        None => {
+            let cr = call(
+                &c,
+                creds,
+                "POST",
+                "/albums",
+                Some(json!({ "albumName": album })),
+                true,
+            )?;
+            if cr.code != 200 && cr.code != 201 {
+                return Err(format!(
+                    "can't create the album ({}) - the key needs album.create",
+                    error_of(&cr)
+                ));
+            }
+            cr.json["id"].as_str().unwrap_or("").to_string()
+        }
+    };
+    let a = call(
+        &c,
+        creds,
+        "PUT",
+        &format!("/albums/{album_id}/assets"),
+        Some(json!({ "ids": [asset_id] })),
+        true,
+    )?;
+    if a.code != 200 {
+        return Err(format!(
+            "adding it failed ({}) - the key needs albumAsset.create",
+            error_of(&a)
+        ));
+    }
+    Ok(())
+}
+
+// ---------- browsing what's in Immich ----------
+
+/// Immich asset ids are UUIDs. Anything else is refused before it goes into a URL.
+pub fn is_asset_id(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, c)| {
+            if [8, 13, 18, 23].contains(&i) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// One page of videos, newest first: the album's if `album_only` and an album is set,
+/// otherwise every video in the library. `next` is passed back to get the following page.
+pub fn videos(creds: &Creds, album_only: bool, next: &Value) -> Result<Value, String> {
+    if creds.url.is_empty() || creds.key.is_empty() {
+        return Err("Immich is not set up. Add the server and API key in Settings.".into());
+    }
+    let c = client(Duration::from_secs(30))?;
+    let album = creds.album.trim();
+    let mut body = json!({ "type": "VIDEO", "size": 60, "order": "desc", "withDeleted": false });
+    let mut album_missing = false;
+    if album_only && !album.is_empty() {
+        match find_album(&c, creds, album)? {
+            Some(id) => body["albumIds"] = json!([id]),
+            None => album_missing = true,
+        }
+    }
+    if album_missing {
+        return Ok(json!({ "items": [], "next": null, "albumMissing": true }));
+    }
+    // Immich 3.2+ pages with a cursor; earlier versions with a page number
+    match next {
+        Value::String(cur) if !cur.is_empty() => {
+            if cur.bytes().all(|b| b.is_ascii_digit()) {
+                body["page"] = json!(cur.parse::<u64>().unwrap_or(1));
+            } else {
+                body["cursor"] = json!(cur);
+            }
+        }
+        _ => body["page"] = json!(1),
+    }
+    let r = call(&c, creds, "POST", "/search/metadata", Some(body), true)?;
+    match r.code {
+        200 => {}
+        401 => return Err("The API key was rejected.".into()),
+        403 => {
+            return Err(
+                "The API key can't list your library. Give it the asset.read and asset.view permissions in Immich.".into(),
+            )
+        }
+        _ => return Err(error_of(&r)),
+    }
+    let a = &r.json["assets"];
+    let items: Vec<Value> = a["items"]
+        .as_array()
+        .map(|v| v.as_slice())
+        .unwrap_or(&[])
+        .iter()
+        .filter(|x| x["isTrashed"].as_bool() != Some(true))
+        .map(|x| {
+            json!({
+                "id": x["id"], "name": x["originalFileName"],
+                // the time the video was recorded, as it was in that place
+                "date": x["localDateTime"].as_str().or(x["fileCreatedAt"].as_str()),
+                "duration": duration_secs(x["duration"].as_str().unwrap_or("")),
+                "favorite": x["isFavorite"],
+            })
+        })
+        .collect();
+    let next = match (&a["nextCursor"], &a["nextPage"]) {
+        (Value::String(s), _) if !s.is_empty() => json!(s),
+        (_, Value::String(s)) if !s.is_empty() => json!(s),
+        _ => Value::Null,
+    };
+    Ok(json!({ "items": items, "next": next, "albumMissing": false }))
+}
+
+/// Immich gives a video's length as "0:01:23.456000".
+fn duration_secs(d: &str) -> f64 {
+    let p: Vec<f64> = d.split(':').map(|x| x.parse().unwrap_or(0.0)).collect();
+    match p.as_slice() {
+        [h, m, s] => h * 3600.0 + m * 60.0 + s,
+        [m, s] => m * 60.0 + s,
+        [s] => *s,
+        _ => 0.0,
+    }
+}
+
+/// What to fetch from Immich for the window: a thumbnail, or the playable video.
+pub enum Media {
+    Thumb,
+    Video,
+}
+
+/// Fetches a thumbnail or (part of) a video from Immich, passing the player's Range on.
+/// The API key stays in the app; the window only ever talks to the app.
+pub fn fetch(
+    creds: &Creds,
+    id: &str,
+    what: Media,
+    range: Option<&str>,
+) -> Result<reqwest::blocking::Response, String> {
+    if !is_asset_id(id) {
+        return Err("bad id".into());
+    }
+    if creds.url.is_empty() || creds.key.is_empty() {
+        return Err("Immich is not set up".into());
+    }
+    let path = match what {
+        Media::Thumb => format!("/assets/{id}/thumbnail?size=preview"),
+        Media::Video => format!("/assets/{id}/video/playback"),
+    };
+    // no overall time limit: a video streams for as long as it's watched
+    let c = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(None)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut rb = c
+        .get(format!("{}{}", base(&creds.url), path))
+        .header("x-api-key", &creds.key);
+    if let Some(r) = range {
+        rb = rb.header("Range", r);
+    }
+    rb.send().map_err(err_text)
+}
+
+/// The page for this video in Immich's own web app.
+pub fn web_url(creds: &Creds, id: &str) -> Option<String> {
+    if !is_asset_id(id) || creds.url.trim().is_empty() {
+        return None;
+    }
+    let b = base(&creds.url);
+    let site = b.trim_end_matches("/api");
+    Some(format!("{site}/photos/{id}"))
 }
 
 pub fn test(url: &str, key: &str) -> Value {

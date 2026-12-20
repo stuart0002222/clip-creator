@@ -50,6 +50,11 @@ queue.
 - Exports and Immich uploads run in two separate lanes in the background while you keep
   working, with a Windows notification if they finish while the window is in the background. The queue carries on next time
   if you close the app.
+- **Immich only:** switch off "Save to a folder" and exports go straight to Immich. Each one
+  is kept in a temporary file until Immich confirms the upload, then deleted, and "Replace
+  the original" only recycles the original after that.
+- **In Immich** tab: browse the videos in your album (or your whole library), and play them
+  in the app. Uploaded queue items show their Immich thumbnail, with Play and Open in Immich.
 
 **Feel**
 - Smooth animations for screens, menus, dialogs, toasts and the library. They switch off

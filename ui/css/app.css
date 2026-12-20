@@ -446,3 +446,25 @@ select.sel option{background:var(--card)}
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important}
 }
+
+/* ---------- Immich: queue tabs, "In Immich" grid, player ---------- */
+.qtabs button{font-size:14px;font-weight:600;padding:5px 12px}
+#imView{flex:1;overflow:auto;padding:14px 20px 30px}
+.imgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.imcard{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:8px;cursor:pointer;outline:none;transition:border-color .15s,transform .15s}
+.imcard:hover,.imcard:focus-visible{border-color:var(--accent);transform:translateY(-1px)}
+.imthumb{position:relative;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:var(--input);margin-bottom:8px}
+.imthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.imlen{position:absolute;right:6px;bottom:6px;background:rgba(0,0,0,.7);color:#fff;font-size:11px;padding:1px 6px;border-radius:5px;font-variant-numeric:tabular-nums}
+.implay{position:absolute;left:50%;top:50%;width:40px;height:40px;margin:-20px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;opacity:0;transition:opacity .15s}
+.imcard:hover .implay,.imcard:focus-visible .implay{opacity:1}
+.imname{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 2px 2px}
+.imcard .small{margin:0 2px}
+.immore{display:flex;align-items:center;justify-content:center;gap:12px;padding:18px 0 4px}
+.qicon.qthumb{width:72px;height:44px;border-radius:12px;position:relative;overflow:hidden;cursor:pointer;padding:0}
+.qicon.qthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.qicon.qthumb span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;background:rgba(0,0,0,.35);opacity:0;transition:opacity .15s}
+.qicon.qthumb:hover span{opacity:1}
+.qitem:has(.qthumb){grid-template-columns:72px minmax(0,1fr) auto}
+.implayer{width:min(1100px,92vw)}
+.implayer video{width:100%;max-height:68vh;background:#000;border-radius:10px;display:block;margin:6px 0 8px}

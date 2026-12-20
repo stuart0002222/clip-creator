@@ -18,6 +18,8 @@ Ready    - turn on "Get recordings ready for the editor in the background" in Se
            and recordings with a green dot by their length open in the editor straight away.
 Queue    - exports and Immich uploads run in the background while you keep working.
            Closing the window closes Clip Creator; the queue carries on next time.
+           Switch off "Save to a folder" to send exports straight to Immich; the
+           Queue's "In Immich" tab shows and plays what's already there.
 
 Settings, history and the queue are saved in %APPDATA%\ClipCreator, so replacing this
 folder with a newer version keeps them. Thumbnails are cached in

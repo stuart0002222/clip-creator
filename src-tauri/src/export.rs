@@ -379,7 +379,11 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
     let (dest, total, sections, rec_date) = result?;
 
     let mut replaced = false;
-    if replace {
+    let local = lock(jr).local;
+    if replace && !local {
+        // Immich only: the original stays until Immich has the clip (see queue::after_upload)
+        lock(jr).recycle_after = true;
+    } else if replace {
         set(jr, "Sending the original to the Recycle Bin", None);
         match crate::platform::recycle(Path::new(&src)) {
             Ok(()) => replaced = true,
@@ -424,7 +428,7 @@ pub fn hide(p: &Path) {
 
 /// Whole recording: name, optional lossless .mkv -> .mp4, copy or replace, dates.
 pub fn whole_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
-    let (src, out_folder, game, remux_opt, replace, title, date) = {
+    let (src, out_folder, game, remux_opt, replace, title, date, local) = {
         let j = lock(jr);
         (
             j.source.clone(),
@@ -434,10 +438,28 @@ pub fn whole_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
             j.replace,
             j.title.clone(),
             j.date.clone(),
+            j.local,
         )
     };
     if !Path::new(&src).is_file() {
         return Err(format!("file not found: {src}"));
+    }
+    let will_remux = remux_opt && ext_lower(&src) == ".mkv";
+    if !local && !will_remux {
+        // Immich only, nothing to convert: the original is uploaded as it is, under its new
+        // name. No copy is made. "Replace" sends it to the Recycle Bin after the upload.
+        let ext = Path::new(&src)
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
+        let (rec_date, name) = job_name(&src, &game, &title, &date, &ext);
+        let mut j = lock(jr);
+        j.output = src.clone();
+        j.out_name = name.clone();
+        j.upload_name = name;
+        j.date = date_str(&rec_date);
+        j.recycle_after = replace;
+        return Ok(());
     }
     std::fs::create_dir_all(&out_folder)
         .map_err(|e| format!("Can't create the output folder: {e}"))?;
@@ -509,7 +531,9 @@ pub fn whole_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
             );
         }
         std::fs::rename(&partial, &dest).map_err(|e| e.to_string())?;
-        if replace {
+        if replace && !local {
+            lock(jr).recycle_after = true;
+        } else if replace {
             if let Err(e) = crate::platform::recycle(Path::new(&src)) {
                 lock(jr).note = format!("original not moved to the Recycle Bin: {e}");
             }

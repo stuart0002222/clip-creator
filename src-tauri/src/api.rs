@@ -36,6 +36,13 @@ pub fn handle(mut req: Request) {
         return fail(req, "not ready", 404);
     }
 
+    if let Some(id) = path.strip_prefix("/immich/thumb/") {
+        return immich_media(req, id, crate::immich::Media::Thumb);
+    }
+    if let Some(id) = path.strip_prefix("/immich/video/") {
+        return immich_media(req, id, crate::immich::Media::Video);
+    }
+
     if let Some((text, mime)) = ui_file(&path) {
         return send_bytes(req, text.as_bytes().to_vec(), mime, 200, "no-store");
     }
@@ -130,7 +137,9 @@ pub fn handle(mut req: Request) {
                         g.state == "done" || g.state == "canceled",
                         g.upload_state != "queued"
                             && g.upload_state != "uploading"
-                            && g.upload_state != "failed",
+                            && g.upload_state != "failed"
+                            // an Immich-only export still waiting for Immich isn't finished
+                            && !(in_pending_dir(&g.output) && Path::new(&g.output).is_file()),
                     )
                 };
                 if a && b {
@@ -210,6 +219,9 @@ pub fn handle(mut req: Request) {
         "/api/save" => {
             let b = body(&mut req);
             let mut c = lock(&st().cfg);
+            if let Some(x) = b["keepLocal"].as_bool() {
+                c.keep_local = x;
+            }
             if let Some(x) = b["replace"].as_bool() {
                 c.replace = x;
             }
@@ -321,6 +333,26 @@ pub fn handle(mut req: Request) {
             settings::update_creds();
             send_json(req, settings::get_state(), 200)
         }
+        "/api/immich/videos" => {
+            let b = body(&mut req);
+            let creds = lock(&st().creds).clone();
+            let album_only = b["albumOnly"].as_bool().unwrap_or(true);
+            match crate::immich::videos(&creds, album_only, &b["next"]) {
+                Ok(v) => send_json(req, v, 200),
+                Err(e) => fail(req, e, 502),
+            }
+        }
+        "/api/immich/open" => {
+            let b = body(&mut req);
+            let creds = lock(&st().creds).clone();
+            match crate::immich::web_url(&creds, b["id"].as_str().unwrap_or("")) {
+                Some(u) => {
+                    crate::platform::open_default(&u);
+                    ok(req)
+                }
+                None => fail(req, "Immich is not set up", 400),
+            }
+        }
         "/api/immich-test" => {
             let b = body(&mut req);
             let mut key = b["key"].as_str().unwrap_or("").trim().to_string();
@@ -425,6 +457,47 @@ pub fn handle(mut req: Request) {
         }
         _ => fail(req, "not found", 404),
     }
+}
+
+/// A thumbnail or video from Immich, passed through so the API key never reaches the window.
+fn immich_media(req: Request, id: &str, what: crate::immich::Media) {
+    use tiny_http::{Response, StatusCode};
+    let is_video = matches!(what, crate::immich::Media::Video);
+    let range = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Range"))
+        .map(|h| h.value.as_str().to_string());
+    let creds = lock(&st().creds).clone();
+    let r = match crate::immich::fetch(&creds, id, what, range.as_deref()) {
+        Ok(r) => r,
+        Err(_) => {
+            let _ = req.respond(Response::empty(502));
+            return;
+        }
+    };
+    let code = r.status().as_u16();
+    if !(200..300).contains(&code) {
+        let _ = req.respond(Response::empty(if code == 416 { 416 } else { 502 }));
+        return;
+    }
+    let mut headers = vec![];
+    for k in ["Content-Type", "Content-Range", "Accept-Ranges"] {
+        if let Some(v) = r.headers().get(k).and_then(|v| v.to_str().ok()) {
+            headers.push(header(k, v));
+        }
+    }
+    headers.push(header(
+        "Cache-Control",
+        if is_video {
+            "no-store"
+        } else {
+            "max-age=86400"
+        },
+    ));
+    let len = r.content_length().map(|n| n as usize);
+    let resp = Response::new(StatusCode(code), headers, r, len, None);
+    let _ = req.respond(resp);
 }
 
 pub fn open(mut req: Request) {
@@ -535,37 +608,68 @@ pub fn delete(mut req: Request) {
     )
 }
 
-pub fn export_common(b: &Value) -> Result<(String, String, bool, bool), String> {
+pub struct ExportOpts {
+    pub game: String,
+    /// The output folder, or the app's waiting-for-Immich folder with Immich only.
+    pub out: String,
+    pub replace: bool,
+    pub upload: bool,
+    /// false = Immich only: nothing is saved in the output folder.
+    pub local: bool,
+}
+
+pub fn export_common(b: &Value) -> Result<ExportOpts, String> {
     let game = clean_game_name(b["game"].as_str().unwrap_or(""));
-    let out = b["outputFolder"].as_str().unwrap_or("").trim().to_string();
+    let local = b["local"].as_bool().unwrap_or(true);
+    let mut upload = b["upload"].as_bool().unwrap_or(false);
+    let replace = b["replace"].as_bool().unwrap_or(false);
     if game.is_empty() {
         return Err("Enter a game name".into());
     }
-    if out.is_empty() {
-        return Err("Choose an output folder".into());
-    }
-    if !Path::new(&out).is_dir() {
-        std::fs::create_dir_all(&out)
-            .map_err(|_| format!("Can't create the output folder: {out}"))?;
-    }
-    let upload = b["upload"].as_bool().unwrap_or(false);
-    let replace = b["replace"].as_bool().unwrap_or(false);
     let creds = lock(&st().creds).clone();
-    if upload && (creds.url.is_empty() || creds.key.is_empty()) {
+    let immich_ok = !creds.url.is_empty() && !creds.key.is_empty();
+    let out = if local {
+        let out = b["outputFolder"].as_str().unwrap_or("").trim().to_string();
+        if out.is_empty() {
+            return Err("Choose an output folder".into());
+        }
+        if !Path::new(&out).is_dir() {
+            std::fs::create_dir_all(&out)
+                .map_err(|_| format!("Can't create the output folder: {out}"))?;
+        }
+        out
+    } else {
+        // Immich only: the upload is the whole point
+        if !immich_ok {
+            return Err("Immich only needs Immich set up. Open Settings and add the server and API key, or turn on saving to a folder.".into());
+        }
+        upload = true;
+        paths().pending_dir.display().to_string()
+    };
+    if upload && !immich_ok {
         return Err(
             "Immich is not set up yet. Open Settings and add the server and API key.".into(),
         );
     }
     let mut c = lock(&st().cfg);
     c.remember_game(&game);
-    c.output_folder = out.clone();
+    if local {
+        c.output_folder = out.clone();
+        c.upload = upload;
+    }
+    c.keep_local = local;
     c.replace = replace;
-    c.upload = upload;
     if let Some(r) = b["remux"].as_bool() {
         c.remux = r;
     }
     c.save();
-    Ok((game, out, replace, upload))
+    Ok(ExportOpts {
+        game,
+        out,
+        replace,
+        upload,
+        local,
+    })
 }
 
 pub fn queue_clip(mut req: Request) {
@@ -577,7 +681,7 @@ pub fn queue_clip(mut req: Request) {
     let Some(src) = src else {
         return fail(req, "Open a recording first", 400);
     };
-    let (game, out, replace, upload) = match export_common(&b) {
+    let o = match export_common(&b) {
         Ok(x) => x,
         Err(m) => return fail(req, m, 400),
     };
@@ -613,14 +717,15 @@ pub fn queue_clip(mut req: Request) {
     let len: f64 = segs.iter().map(|(a, b)| b - a).sum();
     let mut j = queue::new_job();
     j.kind = "clip".into();
-    j.title = naming::render_name(&r.template, &game, &rec.date, &src, ".mp4");
+    j.title = naming::render_name(&r.template, &o.game, &rec.date, &src, ".mp4");
     j.date = date_str(&rec.date);
     j.source = src.clone();
     j.source_name = file_name(&src);
-    j.game = game;
-    j.out_folder = out;
-    j.replace = replace;
-    j.upload = upload;
+    j.game = o.game;
+    j.out_folder = o.out;
+    j.replace = o.replace;
+    j.upload = o.upload;
+    j.local = o.local;
     j.sections = segs.len() as i64;
     j.segments = segs;
     j.codec = codec;
@@ -634,7 +739,7 @@ pub fn queue_clip(mut req: Request) {
 
 pub fn queue_whole(mut req: Request) {
     let b = body(&mut req);
-    let (game, out, replace, upload) = match export_common(&b) {
+    let o = match export_common(&b) {
         Ok(x) => x,
         Err(m) => return fail(req, m, 400),
     };
@@ -674,14 +779,15 @@ pub fn queue_whole(mut req: Request) {
         let rec = naming::stamp_or_manual(&f, b["dates"][&f].as_str(), &r);
         let mut j = queue::new_job();
         j.kind = "whole".into();
-        j.title = naming::render_name(&r.template, &game, &rec.date, &f, &new_ext);
+        j.title = naming::render_name(&r.template, &o.game, &rec.date, &f, &new_ext);
         j.date = date_str(&rec.date);
         j.source = f.clone();
         j.source_name = file_name(&f);
-        j.game = game.clone();
-        j.out_folder = out.clone();
-        j.replace = replace;
-        j.upload = upload;
+        j.game = o.game.clone();
+        j.out_folder = o.out.clone();
+        j.replace = o.replace;
+        j.upload = o.upload;
+        j.local = o.local;
         j.remux = remux;
         queue::add(j);
         added += 1;
@@ -742,6 +848,8 @@ pub fn queue_action(mut req: Request) {
             if busy {
                 return fail(req, "Cancel it first", 409);
             }
+            // an Immich-only export that never reached Immich is thrown away with it
+            queue::drop_pending_file(&jr);
             queue::remove(&jr);
         }
         _ => {}
@@ -771,7 +879,11 @@ pub fn names(mut req: Request) {
     }
     let game = {
         let g = clean_game_name(b["game"].as_str().unwrap_or(""));
-        if g.is_empty() { "Game".to_string() } else { g }
+        if g.is_empty() {
+            "Game".to_string()
+        } else {
+            g
+        }
     };
     if b["sample"].as_bool() == Some(true) {
         let d = parse_date("2024-12-19T15:30:00").unwrap();

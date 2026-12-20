@@ -39,6 +39,16 @@ pub struct Job {
     pub upload_state: String, // none | queued | uploading | done | failed | canceled
     pub uploaded: String,
     pub upload_error: String,
+    /// false = "Immich only": the export goes to a temporary file that is deleted once
+    /// Immich confirms the upload.
+    pub local: bool,
+    /// Immich's id for the uploaded file (for thumbnails, playing it and opening it there).
+    pub asset_id: String,
+    /// "Replace the original" with Immich only: the original goes to the Recycle Bin only
+    /// after Immich has confirmed the upload.
+    pub recycle_after: bool,
+    /// Name to give the file in Immich when it's uploaded straight from the original.
+    pub upload_name: String,
     // while running
     pub phase: String,
     pub progress: f64,
@@ -79,6 +89,7 @@ pub fn new_job() -> Job {
         created: now_str(),
         state: "queued".into(),
         upload_state: "none".into(),
+        local: true,
         ..Default::default()
     }
 }
@@ -140,6 +151,7 @@ pub fn save() {
                 "Codec": j.codec, "FileId": j.file_id, "Sections": j.sections, "Length": j.length,
                 "State": j.state, "Error": j.error, "Output": j.output, "OutName": j.out_name, "Date": j.date,
                 "Note": j.note, "UploadState": j.upload_state, "Uploaded": j.uploaded, "UploadError": j.upload_error,
+                "Local": j.local, "AssetId": j.asset_id, "RecycleAfter": j.recycle_after, "UploadName": j.upload_name,
             })
         })
         .collect();
@@ -194,6 +206,10 @@ pub fn load() {
             upload_state: s("UploadState"),
             uploaded: s("Uploaded"),
             upload_error: s("UploadError"),
+            local: x["Local"].as_bool().unwrap_or(true),
+            asset_id: s("AssetId"),
+            recycle_after: x["RecycleAfter"].as_bool().unwrap_or(false),
+            upload_name: s("UploadName"),
             ..Default::default()
         };
         // anything interrupted by closing the app starts again
@@ -256,6 +272,9 @@ pub fn view() -> Value {
             "sections": j.sections, "length": j.length, "replace": j.replace,
             "upload": j.upload, "uploadState": j.upload_state, "uploaded": j.uploaded, "uploadError": j.upload_error,
             "upProgress": (up_p * 10000.0).round() / 10000.0, "upSpeed": up_speed.round(), "upEta": up_eta, "upTotal": j.up_total,
+            "local": j.local, "assetId": j.asset_id, "recycleAfter": j.recycle_after,
+            // with Immich only, the file only exists until the upload is confirmed
+            "temp": in_pending_dir(&j.output) && Path::new(&j.output).is_file(),
         }));
     }
     let out_folder = lock(&st().cfg).output_folder.clone();
@@ -263,6 +282,7 @@ pub fn view() -> Value {
         "jobs": out,
         "outputFree": if out_folder.is_empty() { -1 } else { free_space(&out_folder) },
         "tempFree": free_space(&paths().work_dir.display().to_string()),
+        "pendingFree": free_space(&paths().pending_dir.display().to_string()),
         "outputFolder": out_folder,
     })
 }
@@ -363,7 +383,7 @@ pub fn upload_lane() {
             std::thread::sleep(Duration::from_millis(500));
             continue;
         };
-        let res = (|| -> Result<String, String> {
+        let res = (|| -> Result<crate::immich::Sent, String> {
             let c = lock(&st().creds).clone();
             if c.url.is_empty() || c.key.is_empty() {
                 return Err(
@@ -371,9 +391,14 @@ pub fn upload_lane() {
                         .into(),
                 );
             }
-            let (output, date, source) = {
+            let (output, date, source, name) = {
                 let j = lock(&jr);
-                (j.output.clone(), j.date.clone(), j.source.clone())
+                (
+                    j.output.clone(),
+                    j.date.clone(),
+                    j.source.clone(),
+                    j.upload_name.clone(),
+                )
             };
             if !Path::new(&output).is_file() {
                 return Err(format!("The file is missing: {output}"));
@@ -381,20 +406,33 @@ pub fn upload_lane() {
             let d = parse_date(&date).unwrap_or_else(|| chrono::Local::now().naive_local());
             let size = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
             lock(&jr).up_total = size;
-            let r = crate::immich::send(&output, &d, &c, Some(&fl))?;
+            let name = if name.is_empty() {
+                None
+            } else {
+                Some(name.as_str())
+            };
+            let r = crate::immich::send(&output, name, &d, &c, Some(&fl))?;
             add_history(crate::app::map_of(&[
                 ("action", json!("upload")),
                 ("source", json!(source)),
                 ("output", json!(output)),
-                ("uploaded", json!(r)),
+                ("uploaded", json!(r.status)),
+                ("asset", json!(r.asset_id)),
             ]));
             Ok(r)
         })();
         let mut j = lock(&jr);
         match res {
             Ok(r) => {
-                j.uploaded = r;
+                j.uploaded = r.status;
+                j.asset_id = r.asset_id;
                 j.upload_state = "done".into();
+                if !r.warning.is_empty() {
+                    j.note = r.warning;
+                }
+                drop(j);
+                after_upload(&jr);
+                j = lock(&jr);
             }
             Err(e) => {
                 if stopping() {
@@ -412,6 +450,35 @@ pub fn upload_lane() {
         fl.upload_cancel.store(false, Ordering::SeqCst);
         drop(j);
         mark_dirty();
+    }
+}
+
+/// Immich has the file now: with Immich only, the temporary export is deleted, and the
+/// original goes to the Recycle Bin if "Replace the original" was ticked.
+fn after_upload(jr: &JobRef) {
+    let (local, output, source, recycle) = {
+        let j = lock(jr);
+        (j.local, j.output.clone(), j.source.clone(), j.recycle_after)
+    };
+    if local {
+        return;
+    }
+    if in_pending_dir(&output) {
+        let _ = std::fs::remove_file(&output);
+    }
+    if recycle && Path::new(&source).is_file() {
+        match crate::platform::recycle(Path::new(&source)) {
+            Ok(()) => lock(jr).recycle_after = false,
+            Err(e) => lock(jr).note = format!("Couldn't move the original to the Recycle Bin: {e}"),
+        }
+    }
+}
+
+/// Deletes a job's temporary Immich-only export (when the job is removed before the upload).
+pub fn drop_pending_file(jr: &JobRef) {
+    let out = lock(jr).output.clone();
+    if in_pending_dir(&out) {
+        let _ = std::fs::remove_file(&out);
     }
 }
 
