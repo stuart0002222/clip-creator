@@ -24,6 +24,7 @@ pub const UI_FILES: &[(&str, &str)] = &[
     ("/js/editor.js", include_str!("../../ui/js/editor.js")),
     ("/js/export.js", include_str!("../../ui/js/export.js")),
     ("/js/queue.js", include_str!("../../ui/js/queue.js")),
+    ("/js/immich.js", include_str!("../../ui/js/immich.js")),
     ("/js/settings.js", include_str!("../../ui/js/settings.js")),
     ("/js/player.js", include_str!("../../ui/js/player.js")),
     ("/js/menus.js", include_str!("../../ui/js/menus.js")),

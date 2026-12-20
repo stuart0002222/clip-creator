@@ -16,6 +16,9 @@ pub struct Paths {
     pub thumb_dir: PathBuf,
     /// Temporary working copies.
     pub work_dir: PathBuf,
+    /// Exports kept only until Immich confirms the upload ("Immich only"). Unlike work_dir,
+    /// this is not cleared at startup, so a clip waiting to upload survives a restart.
+    pub pending_dir: PathBuf,
     pub settings: PathBuf,
     pub history: PathBuf,
     pub queue: PathBuf,
@@ -45,7 +48,8 @@ pub fn paths() -> &'static Paths {
             });
         let thumb_dir = local.join("thumbs");
         let work_dir = std::env::temp_dir().join("ClipCreatorApp");
-        for d in [&data_dir, &thumb_dir, &work_dir] {
+        let pending_dir = local.join("waiting-for-immich");
+        for d in [&data_dir, &thumb_dir, &work_dir, &pending_dir] {
             let _ = std::fs::create_dir_all(d);
         }
         Paths {
@@ -54,6 +58,7 @@ pub fn paths() -> &'static Paths {
             queue: data_dir.join("ClipCreator.queue.json"),
             exe_dir,
             thumb_dir,
+            pending_dir,
             work_dir,
         }
     })
@@ -65,6 +70,11 @@ pub fn thumb_file(name: &str) -> PathBuf {
 
 pub fn in_work_dir(p: &str) -> bool {
     !p.is_empty() && Path::new(p).starts_with(&paths().work_dir)
+}
+
+/// A file the app made only to upload it (deleted once Immich has it).
+pub fn in_pending_dir(p: &str) -> bool {
+    !p.is_empty() && Path::new(p).starts_with(&paths().pending_dir)
 }
 
 pub fn s(x: impl Into<String>) -> String {

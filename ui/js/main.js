@@ -34,6 +34,7 @@ async function init() {
   $('#replace').checked = !!cfg.replace;
   $('#remux').checked = !!cfg.remux;
   $('#upload').checked = !!cfg.upload && cfg.immichConfigured;
+  $('#keepLocal').checked = cfg.keepLocal !== false || !cfg.immichConfigured;
   applyImmichState();
   $('#toolsBanner').classList.toggle('hidden', !!cfg.toolsOk);
   loadKeys(cfg.shortcuts);

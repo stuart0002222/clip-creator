@@ -16,6 +16,9 @@ pub struct Cfg {
     pub source_folder: String,
     pub replace: bool,
     pub upload: bool,
+    /// Save exports in the output folder. Off = "Immich only": the export is kept in a
+    /// temporary file until Immich confirms the upload, then deleted.
+    pub keep_local: bool,
     pub remux: bool,
     pub immich_url: String,
     pub immich_key: String, // encrypted (see platform::protect)
@@ -49,6 +52,7 @@ impl Default for Cfg {
                 .unwrap_or_default(),
             replace: true,
             upload: false,
+            keep_local: true,
             remux: true,
             immich_url: String::new(),
             immich_key: String::new(),
@@ -65,7 +69,10 @@ impl Default for Cfg {
             lib_filter: "all".into(),
             lib_scroll: 0.0,
             prep_bg: true,
-            date_order: crate::naming::SOURCES.iter().map(|s| s.to_string()).collect(),
+            date_order: crate::naming::SOURCES
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             name_template: crate::naming::DEFAULT_TEMPLATE.into(),
             time_zone: crate::naming::DEFAULT_TZ.into(),
         }
@@ -105,6 +112,9 @@ impl Cfg {
         }
         if let Some(x) = vbool(&v["Upload"]) {
             c.upload = x;
+        }
+        if let Some(x) = vbool(&v["KeepLocal"]) {
+            c.keep_local = x;
         }
         if let Some(x) = vbool(&v["Remux"]) {
             c.remux = x;
@@ -170,7 +180,7 @@ impl Cfg {
     fn to_json(&self) -> Value {
         json!({
             "GameNames": self.game_names, "OutputFolder": self.output_folder, "SourceFolder": self.source_folder,
-            "Replace": self.replace, "Upload": self.upload, "Remux": self.remux,
+            "Replace": self.replace, "Upload": self.upload, "KeepLocal": self.keep_local, "Remux": self.remux,
             "ImmichUrl": self.immich_url, "ImmichKey": self.immich_key, "ImmichAlbum": self.immich_album,
             "View": self.view, "ThumbSize": self.thumb_size, "Shortcuts": self.shortcuts,
             "MarkerBefore": self.marker_before, "MarkerAfter": self.marker_after,
@@ -231,7 +241,7 @@ pub fn get_state() -> Value {
     json!({
         "gameNames": c.game_names, "lastGame": c.game_names.first().cloned().unwrap_or_default(),
         "outputFolder": c.output_folder, "sourceFolder": c.source_folder,
-        "replace": c.replace, "upload": c.upload, "remux": c.remux,
+        "replace": c.replace, "upload": c.upload, "keepLocal": c.keep_local, "remux": c.remux,
         "view": c.view, "thumbSize": c.thumb_size,
         "shortcuts": c.shortcuts, "markerBefore": c.marker_before, "markerAfter": c.marker_after,
         "volume": c.volume, "muted": c.muted, "autoNext": c.auto_next,

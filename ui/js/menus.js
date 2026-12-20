@@ -156,11 +156,14 @@ $('#qlist').addEventListener('contextmenu', e => {
   const card = e.target.closest('.qitem'); if (!card) return;
   e.preventDefault();
   const j = QS.jobs.find(x => x.id === card.dataset.id); if (!j) return;
-  const out = j.state === 'done' && j.output;
+  const out = j.state === 'done' && j.output && (j.local !== false || j.temp);
   const act = a => async () => { try { await api('/api/queue/action', { id: j.id, action: a }); } catch (err) { flash(err.message); } QS.sig = ''; pollQueueSoon(0); };
   const items = [{ head: j.outName || j.title }];
+  if (j.assetId && j.uploadState === 'done') items.push(
+    { icon: '&#9654;', label: 'Play from Immich', run: () => playImmich({ id: j.assetId, name: j.outName || j.title }) },
+    { icon: '&#8599;', label: 'Open in Immich', run: () => openInImmich(j.assetId) });
   if (out) items.push(
-    { icon: '&#9654;', label: 'Play', run: () => openExternal(j.output) },
+    { icon: '&#9654;', label: j.assetId ? 'Play the file' : 'Play', run: () => openExternal(j.output) },
     { icon: '&#128193;', label: 'Show in folder', run: () => api('/api/reveal', { path: j.output }).catch(() => {}) },
     { icon: '&#10697;', label: 'Copy file path', run: () => copyText(j.output, 'Path') });
   else items.push({ icon: '&#128193;', label: 'Show original in folder', run: () => api('/api/reveal', { path: j.source }).catch(() => {}) });
@@ -172,7 +175,7 @@ $('#qlist').addEventListener('contextmenu', e => {
   if (j.state === 'failed' || j.state === 'canceled') items.push({ icon: '&#8635;', label: 'Retry export', run: act('retry') });
   if (j.state === 'done' && ['failed', 'canceled', 'none'].includes(j.uploadState))
     items.push({ icon: '&#8679;', label: j.uploadState === 'none' ? 'Upload to Immich' : 'Retry upload', run: () => { if (!cfg.immichConfigured) openSettings('immich'); else act('retryUpload')(); } });
-  if (j.state !== 'working' && j.uploadState !== 'uploading') items.push({ icon: '&#128465;', label: 'Remove from list', run: act('remove') });
+  if (j.state !== 'working' && j.uploadState !== 'uploading') items.push({ icon: '&#128465;', label: j.temp && j.uploadState !== 'done' ? 'Delete clip' : 'Remove from list', run: async () => { if (await confirmDropTemp(j)) act('remove')(); } });
   openMenu(e.clientX, e.clientY, items);
 });
 

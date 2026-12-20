@@ -4,18 +4,37 @@
 'use strict';
 
 // ---------- export panel ----------
+// "Save to a folder" off = Immich only: no output folder, the upload is always on, and the
+// export is kept in a temporary file only until Immich has it.
+const EXP = { uploadWas: null };
+function keepLocal() { return $('#keepLocal').checked; }
+function applyKeepLocal() {
+  const local = keepLocal(), up = $('#upload');
+  $('#outField').classList.toggle('hidden', !local);
+  if (!local) {
+    if (EXP.uploadWas === null) EXP.uploadWas = up.checked;
+    up.checked = true; up.disabled = true;
+  } else {
+    up.disabled = false;
+    if (EXP.uploadWas !== null) { up.checked = EXP.uploadWas && cfg.immichConfigured; EXP.uploadWas = null; }
+  }
+  $('#keepLocalNote').textContent = local ? '' : 'Off: straight to Immich. A temporary copy is kept until Immich confirms it, then deleted.';
+}
 function updateExportUI() {
   const game = $('#game').value.trim() || 'Game';
+  applyKeepLocal();
   $('#outpath').textContent = cfg.outputFolder ? shortPath(cfg.outputFolder, 34) : 'Not set'; $('#outpath').title = cfg.outputFolder || '';
   const ed = UI.screen === 'editor';
   $('#expTitle').textContent = ed ? 'Export clip' : 'Export whole recordings';
   const rw = $('#replaceWarn');
   rw.classList.toggle('hidden', !$('#replace').checked);
-  rw.textContent = ed
+  rw.textContent = !keepLocal()
+    ? 'The original goes to the Recycle Bin once Immich has confirmed the upload.'
+    : ed
     ? 'The original recording goes to the Recycle Bin once the clip has been saved and checked.'
     : 'Originals are moved, not copied. Ones converted to .mp4 go to the Recycle Bin once the copy has been checked.';
   const btn = $('#export');
-  const base = !jobBusy && !S.busy && $('#game').value.trim() && cfg.outputFolder;
+  const base = !jobBusy && !S.busy && $('#game').value.trim() && (keepLocal() ? cfg.outputFolder : cfg.immichConfigured);
   if (ed) {
     btn.textContent = 'Add clip to queue';
     btn.disabled = !(base && S.duration && S.segs.length);
@@ -84,6 +103,12 @@ $('#game').addEventListener('input', updateExportUI);
   api('/api/save', { replace: $('#replace').checked, upload: $('#upload').checked, remux: $('#remux').checked }).catch(() => {});
 }));
 $('#upload').addEventListener('click', e => { if (!cfg.immichConfigured) { e.preventDefault(); openSettings('immich'); } });
+// Immich only needs Immich: without it, turning the folder off opens Settings instead
+$('#keepLocal').addEventListener('click', e => { if (!e.target.checked && !cfg.immichConfigured) { e.preventDefault(); openSettings('immich'); } });
+$('#keepLocal').addEventListener('change', () => {
+  updateExportUI();
+  api('/api/save', { keepLocal: keepLocal() }).catch(() => {});
+});
 $('#chgOut').onclick = async () => { const r = await api('/api/pick-folder', { target: 'output' }); if (r.folder) { cfg.outputFolder = r.folder; updateExportUI(); } };
 // Game names: a proper dropdown (the browser's own suggestion list hides every name that
 // doesn't match what's already typed, so it looked empty).
@@ -135,11 +160,13 @@ function fmtBytes(b) { if (!(b > 0)) return '0 MB'; return b >= 1e9 ? (b / 1e9).
 // Warn before queuing an export that probably won't fit on the drive.
 async function spaceOK(outBytes, tempBytes) {
   let q; try { q = await api('/api/queue'); } catch (e) { return true; }
+  // Immich only: the export waits in the app's own folder until it's uploaded
+  if (!keepLocal()) q.outputFree = q.pendingFree;
   // exports already waiting need space too
   const pendingCount = toArr(q.jobs).filter(j => j.state === 'queued' || j.state === 'working').length;
   const lines = [];
   if (q.outputFree >= 0 && outBytes > 0 && q.outputFree < outBytes * 1.05)
-    lines.push(`This export needs about <b>${fmtBytes(outBytes)}</b>, but the output drive only has <b>${fmtBytes(q.outputFree)}</b> free.`);
+    lines.push(`This export needs about <b>${fmtBytes(outBytes)}</b>, but the ${keepLocal() ? 'output drive' : 'drive it waits on until Immich has it'} only has <b>${fmtBytes(q.outputFree)}</b> free.`);
   if (q.tempFree >= 0 && tempBytes > 0 && q.tempFree < tempBytes * 1.05)
     lines.push(`It also needs about <b>${fmtBytes(tempBytes)}</b> of temporary space while cutting, and that drive only has <b>${fmtBytes(q.tempFree)}</b> free.`);
   if (!lines.length) return true;
@@ -148,7 +175,7 @@ async function spaceOK(outBytes, tempBytes) {
 }
 
 async function exportClip() {
-  const game = $('#game').value.trim(), replace = $('#replace').checked, upload = $('#upload').checked;
+  const game = $('#game').value.trim(), replace = $('#replace').checked, upload = $('#upload').checked, local = keepLocal();
   const len = S.segs.reduce((a, x) => a + x.end - x.start, 0);
   const size = +S.file.size || 0;
   const est = S.duration ? size * Math.min(1, len / S.duration) : 0;
@@ -156,7 +183,7 @@ async function exportClip() {
   video.pause(); stopReverse();
   dropPendingMarks(); S.marksLoaded = false;   // the export clears the saved sections
   try {
-    const r = await api('/api/queue/clip', { segments: S.segs.map(x => ({ start: x.start, end: x.end })), game, outputFolder: cfg.outputFolder, replace, upload, date: S.dateManual || undefined });
+    const r = await api('/api/queue/clip', { segments: S.segs.map(x => ({ start: x.start, end: x.end })), game, outputFolder: cfg.outputFolder, replace, upload, local, date: S.dateManual || undefined });
     rememberGame(game);
     S.segs = []; pollQueueSoon(0);
     if (AN.on) { await goNext('clip', r.title); return; }
@@ -169,7 +196,7 @@ async function exportClip() {
 }
 
 async function exportWhole() {
-  const game = $('#game').value.trim(), replace = $('#replace').checked, upload = $('#upload').checked, remux = $('#remux').checked;
+  const game = $('#game').value.trim(), replace = $('#replace').checked, upload = $('#upload').checked, remux = $('#remux').checked, local = keepLocal();
   const all = L.files.filter(f => L.sel.has(f.path));
   const sel = all.filter(f => !f.queued);
   if (!sel.length) { flash('Those recordings are already in the queue.'); return; }
@@ -205,21 +232,27 @@ async function exportWhole() {
   $('#cfBody').addEventListener('keydown', onRowKey);
   const what = [];
   what.push(remux ? '.mkv files are converted to .mp4 (lossless).' : 'Files keep their format.');
-  what.push(replace ? (remux ? 'Originals that are converted go to the Recycle Bin; others are moved.' : 'Originals are moved, not copied.') : 'Originals are kept.');
-  if (upload) what.push('Each file is uploaded to Immich.');
+  if (!local) {
+    what.push('Nothing is saved in a folder: each file goes straight to Immich' + (remux ? ', and converted copies are deleted once Immich has them.' : '.'));
+    what.push(replace ? 'Originals go to the Recycle Bin once Immich has confirmed each upload.' : 'Originals are kept.');
+  } else {
+    what.push(replace ? (remux ? 'Originals that are converted go to the Recycle Bin; others are moved.' : 'Originals are moved, not copied.') : 'Originals are kept.');
+    if (upload) what.push('Each file is uploaded to Immich.');
+  }
   if (all.length > sel.length) what.push(`${all.length - sel.length} already in the queue will be skipped.`);
   const warn = nChecks ? `<p class="small" style="color:var(--warn)">${nChecks === 1 ? '1 date comes' : nChecks + ' dates come'} from the file system, not the recording. Check ${nChecks === 1 ? 'it' : 'them'} before adding.</p>` : '';
   let go;
   try {
     go = await confirmBox(`Add ${sel.length} recording${sel.length === 1 ? '' : 's'} to the queue?`,
-      `<div class="namelist">${rows}</div>${warn}<p class="muted small">${what.join(' ')} Output: ${esc(cfg.outputFolder)}</p>`, 'Add to queue');
+      `<div class="namelist">${rows}</div>${warn}<p class="muted small">${what.join(' ')}${local ? ' Output: ' + esc(cfg.outputFolder) : ''}</p>`, 'Add to queue');
   } finally { $('#cfBody').removeEventListener('click', onRowClick); $('#cfBody').removeEventListener('keydown', onRowKey); }
   if (!go) return;
   // a moved file needs no extra space; a copy or converted file does
-  const need = sel.reduce((a, f) => a + ((replace && !(remux && f.ext === '.mkv')) ? 0 : (+f.size || 0)), 0);
+  // (Immich only without converting uploads the original itself, so no space is needed)
+  const need = sel.reduce((a, f) => a + ((replace || !local) && !(remux && f.ext === '.mkv') ? 0 : (+f.size || 0)), 0);
   if (!(await spaceOK(need, 0))) return;
   try {
-    const r = await api('/api/queue/whole', { files: sel.map(f => f.path), game, outputFolder: cfg.outputFolder, replace, upload, remux, dates });
+    const r = await api('/api/queue/whole', { files: sel.map(f => f.path), game, outputFolder: cfg.outputFolder, replace, upload, remux, local, dates });
     rememberGame(game);
     setStatus(`Added ${r.added} recording${r.added === 1 ? '' : 's'} to the queue.`, 'ok');
     L.sel.clear(); loadFiles(); pollQueueSoon(0);
