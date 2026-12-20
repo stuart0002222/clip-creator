@@ -9,97 +9,91 @@
 <body>
 <div class="app">
   <header>
-    <div class="brand"><img src="/icon.png" width="28" height="28" alt=""><h1>Clip Creator</h1></div>
-    <button class="tab active" id="tabLib" title="Library (Ctrl + 1)">Library</button>
-    <button class="tab" id="tabEd" disabled title="Editor (Ctrl + 2)">Editor</button>
-    <button class="tab" id="tabQueue" title="Queue (Ctrl + 3)">Queue <span class="tcount hidden" id="qcount"></span></button>
-    <span class="sp"></span>
-    <span class="banner hidden" id="toolsBanner">ffmpeg.exe / ffprobe.exe not found next to Clip Creator.exe</span>
-    <span class="chip hidden" id="jobChip"></span>
-    <button class="chip qchip hidden" id="queueChip" title="Open the queue"></button>
-    <button class="icon ghost helpbtn" id="helpBtn" title="Shortcut keys (F1 / ?)">?</button>
-    <button class="icon" id="openSettings" title="Settings (Ctrl + ,)">&#9881; Settings</button>
+    <div class="hside"><div class="brand"><img src="/icon.png" width="28" height="28" alt=""><h1>Clip Creator</h1></div></div>
+    <nav class="navpill" aria-label="Screens">
+      <button class="tab active" id="tabLib" title="Library (Ctrl + 1)">Library</button>
+      <button class="tab" id="tabEd" disabled title="Editor (Ctrl + 2)">Editor</button>
+      <button class="tab" id="tabQueue" title="Queue (Ctrl + 3)">Queue <span class="tcount hidden" id="qcount"></span></button>
+    </nav>
+    <div class="hside right-side">
+      <span class="banner hidden" id="toolsBanner">ffmpeg.exe / ffprobe.exe not found next to Clip Creator.exe</span>
+      <span class="chip hidden" id="jobChip"></span>
+      <button class="chip qchip hidden" id="queueChip" title="Open the queue"></button>
+      <button class="round" id="helpBtn" title="Shortcut keys (F1 / ?)" aria-label="Shortcut keys"><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a3 3 0 0 1 5.6 1c0 2-2.8 2.6-2.8 4M12 17.5h.01"/></svg></button>
+      <button class="round" id="openSettings" title="Settings (Ctrl + ,)" aria-label="Settings"><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+    </div>
   </header>
 
   <!-- ================= LIBRARY ================= -->
   <section class="screen" id="library">
     <div class="libbar">
-      <div class="folder"><div class="path" id="srcpath"></div>
-        <button class="icon" id="chgSrc" title="Choose the folder with your recordings (or drag a folder onto the window)">Change</button>
-        <button class="icon ghost" id="refresh" title="Refresh (F5)">&#x21bb;</button></div>
-      <span class="sep"></span>
-      <input type="search" class="search" id="search" placeholder="Search recordings" title="Search (Ctrl + F)">
-      <span class="sep"></span>
+      <div class="folder"><button class="pillbtn ghost" id="chgSrc" title="Choose the folder with your recordings (or drag a folder onto the window)"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span class="path" id="srcpath"></span></button>
+        <button class="round" id="refresh" title="Refresh (F5)" aria-label="Refresh"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5"/><path d="M20 3.5v5h-5"/></svg></button></div>
+      <label class="searchbox"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" class="search" id="search" placeholder="Search recordings" title="Search (Ctrl + F)"></label>
       <div class="segctl" id="showSeg" title="Which recordings to show"><button data-show="all" class="on">All<span class="cnt"></span></button><button data-show="sections" title="You've marked sections in the editor but haven't exported them yet">Has sections<span class="cnt"></span></button><button data-show="unprepared" title="Not yet got ready in the background, so they take longer to open in the editor">Not prepared<span class="cnt"></span></button><button data-show="datecheck" title="The date came from the file's Modified or Created date, not the file name or the recording itself. Worth checking before exporting.">Needs date check<span class="cnt"></span></button></div>
+      <span class="sp"></span>
       <select id="sortSel" title="Sort order">
         <option value="new">Newest first</option><option value="old">Oldest first</option>
         <option value="big">Largest first</option><option value="small">Smallest first</option>
         <option value="long">Longest first</option><option value="short">Shortest first</option>
         <option value="name">Name</option>
       </select>
-      <span class="sep"></span>
-      <div class="grp"><button class="icon" id="selAll" title="Select all (Ctrl + A)">Select all</button></div>
-      <span class="sep"></span>
-      <div class="grp"><button class="icon" id="viewGrid" title="Grid">&#9638; Grid</button><button class="icon" id="viewList" title="List">&#9776; List</button></div>
-      <div class="grp" title="Thumbnail size"><span class="muted small">Size</span><input type="range" id="tsize" min="160" max="640" step="20"></div>
-      <button class="icon" id="openOther">Open file&hellip;</button>
+      <button class="round" id="selAll" title="Select all (Ctrl + A)" aria-label="Select all"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></svg></button>
+      <div class="grp viewgrp"><button class="round" id="viewGrid" title="Grid" aria-label="Grid"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button><button class="round" id="viewList" title="List" aria-label="List"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button></div>
+      <label class="grp sizegrp" title="Thumbnail size"><input type="range" id="tsize" min="160" max="640" step="20" aria-label="Thumbnail size"></label>
+      <button class="round" id="openOther" title="Open a recording from another folder" aria-label="Open file"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></svg></button>
     </div>
     <div class="libinfo"><span id="libcount"></span><span id="thumbProgress"></span></div>
     <div id="lib" class="grid"></div>
-    <div class="selbar" id="selbar">
-      <b id="selCount"></b><span class="muted small" id="selSize"></span>
-      <span class="sep"></span>
-      <button class="primary" id="selExport" title="Rename and export the selected recordings whole, using the game name and folder on the right">Export whole&hellip;</button>
-      <button id="selRethumb" title="Make the previews again">Remake previews</button>
-      <button class="danger" id="selDelete" title="Send to the Recycle Bin (Delete). You can undo for a few seconds.">&#128465; Delete</button>
-      <button class="ghost" id="selClear" title="Clear selection (Esc)">&#x2715;</button>
-    </div>
     <button id="selNone" class="hidden"></button>
   </section>
 
   <!-- ================= EDITOR ================= -->
   <section class="screen hidden" id="editor">
-    <div class="edtop">
-      <button class="icon" id="backLib">&larr; Library</button>
-      <span class="fname" id="curfile"></span>
-      <span class="finfo" id="curinfo"></span>
-      <span class="sp" style="flex:1"></span>
-      <button class="icon" id="prevRec" title="Previous recording">&#8249; Prev</button>
-      <button class="icon toggle" id="autoNext" title="After adding a clip to the queue (or deleting or skipping a recording), open the next one straight away"><span class="sw"></span><span>Auto-next</span><span class="left" id="autoLeft"></span></button>
-      <button class="icon" id="nextRec" title="Next recording">Next &#8250;</button>
-      <select id="trackSel" class="hidden" title="Audio track to listen to"></select><span class="vol"><button id="muteBtn" title="Mute">&#128266;</button><input type="range" id="vol" min="0" max="1" step="0.02" title="Volume"></span>
-      <button class="icon" id="fsBtn" title="Full screen">&#9974;</button>
-      <span class="chip" id="prepChip"></span>
-      <button class="icon danger" id="delRec" title="Send this recording to the Recycle Bin">&#128465; Delete</button>
-    </div>
     <div class="stage">
       <video id="video" preload="auto"></video>
+      <div class="edtop">
+        <button class="round glass" id="backLib" title="Back to the library" aria-label="Back to the library"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg></button>
+        <div class="ftitle"><span class="fname" id="curfile"></span><span class="finfo" id="curinfo"></span></div>
+        <span class="chip" id="prepChip"></span>
+        <select id="trackSel" class="hidden" title="Audio track to listen to"></select>
+        <span class="vol glass"><button class="round" id="muteBtn" title="Mute" aria-label="Mute"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></button><input type="range" id="vol" min="0" max="1" step="0.02" title="Volume" aria-label="Volume"></span>
+        <button class="round glass" id="fsBtn" title="Full screen" aria-label="Full screen"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+        <button class="round glass danger" id="delRec" title="Send this recording to the Recycle Bin" aria-label="Delete recording"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M18 7l-.9 12.5a1.6 1.6 0 0 1-1.6 1.5H8.5a1.6 1.6 0 0 1-1.6-1.5L6 7M10 11v6M14 11v6"/></svg></button>
+      </div>
+      <div class="ednav">
+        <button class="pillbtn glass" id="prevRec" title="Previous recording"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Prev</button>
+        <button class="pillbtn glass toggle" id="autoNext" title="After adding a clip to the queue (or deleting or skipping a recording), open the next one straight away"><span class="sw"></span><span>Auto-next</span><span class="left" id="autoLeft"></span></button>
+        <button class="pillbtn glass" id="nextRec" title="Next recording">Next<svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+      </div>
       <audio id="trackAudio" preload="auto"></audio>
-      <div class="fsbar" id="fsbar"><button id="fsPlay" title="Play / pause">&#9654;</button><span class="t" id="fsTime"></span><input type="range" id="fsSeek" min="0" max="1000" step="1" value="0" title="Seek"><button id="fsExit" title="Exit full screen (Esc)">&#10005;</button></div>
+      <div class="fsbar" id="fsbar"><button class="round" id="fsPlay" title="Play / pause" aria-label="Play or pause"><svg class="i" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5Z" fill="currentColor"/></svg></button><span class="t" id="fsTime"></span><input type="range" id="fsSeek" min="0" max="1000" step="1" value="0" title="Seek"><button class="round" id="fsExit" title="Exit full screen (Esc)" aria-label="Exit full screen"><svg class="i" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
       <div class="overlay" id="overlay">
         <div class="big" id="ovText">Open a recording from the Library.</div>
         <div class="bar hidden" id="ovBarWrap"><div id="ovBar"></div></div>
         <div class="muted small" id="ovSub"></div>
       </div>
     </div>
+    <div class="dock">
     <div class="controls">
-      <button class="playbtn" id="play" title="Play / pause (Space)">&#9654;</button>
-      <button data-step="-5" title="Back 5 s (Shift+Left)">&minus;5s</button>
-      <button data-step="-1" title="Back 1 s (Left)">&minus;1s</button>
-      <button data-step="1" title="Forward 1 s (Right)">+1s</button>
-      <button data-step="5" title="Forward 5 s (Shift+Right)">+5s</button>
-      <button id="kfPrev" title="Previous keyframe (,)">&#x21e4; key</button>
-      <button id="kfNext" title="Next keyframe (.)">key &#x21e5;</button>
       <span class="time" id="time">0:00.0 / 0:00.0</span>
       <span class="speed" id="speed"></span>
-      <span class="sp"></span>
-      <button id="undoBtn" title="Undo">&#8630;</button>
-      <button id="redoBtn" title="Redo">&#8631;</button>
-      <button id="markBtn" title="Add marker">&#9873; Marker</button>
-      <button id="addSeg" title="Add section at playhead">+ Add section</button>
-      <button id="setIn" title="Set start of selected section">Set start</button>
-      <button id="setOut" title="Set end of selected section at the next keyframe">Set end</button>
-      <button id="playSecs" title="Play only the sections">&#9654; Play sections</button>
+      <button class="round" id="undoBtn" title="Undo" aria-label="Undo"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/></svg></button>
+      <button class="round" id="redoBtn" title="Redo" aria-label="Redo"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h4"/></svg></button>
+      <div class="transport">
+        <button class="step" data-step="-5" title="Back 5 s (Shift+Left)">&minus;5s</button>
+        <button class="step" data-step="-1" title="Back 1 s (Left)">&minus;1s</button>
+        <button class="round" id="kfPrev" title="Previous keyframe (,)" aria-label="Previous keyframe"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14"/><path d="M19 6l-8 6 8 6Z"/></svg></button>
+        <button class="playbtn" id="play" title="Play / pause (Space)" aria-label="Play or pause"><svg class="i" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5Z" fill="currentColor"/></svg></button>
+        <button class="round" id="kfNext" title="Next keyframe (.)" aria-label="Next keyframe"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14"/><path d="M5 6l8 6-8 6Z"/></svg></button>
+        <button class="step" data-step="1" title="Forward 1 s (Right)">+1s</button>
+        <button class="step" data-step="5" title="Forward 5 s (Shift+Right)">+5s</button>
+      </div>
+      <button class="round" id="markBtn" title="Add marker" aria-label="Add marker"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h12l-2 4 2 4H5"/></svg></button>
+      <button class="round" id="setIn" title="Set start of selected section" aria-label="Set start"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H6v16h4"/><path d="M14 12h5"/></svg></button>
+      <button class="round" id="setOut" title="Set end of selected section at the next keyframe" aria-label="Set end"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4v16h-4"/><path d="M5 12h5"/></svg></button>
+      <button class="round" id="playSecs" title="Play only the sections" aria-label="Play sections"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h4v14H3zM10 7.5v9l8-4.5Z"/></svg></button>
+      <button class="pillbtn" id="addSeg" title="Add section at playhead"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Section</button>
     </div>
     <div class="tlwrap">
       <div class="tl" id="tl"><canvas id="cv"></canvas><div id="segs"></div></div>
@@ -109,9 +103,10 @@
       <span>Scroll on timeline = zoom, Shift+scroll = pan</span>
       <span>Drag a section to move it, drag its edges to resize</span>
       <span>Sections snap to keyframes (grey ticks), so nothing is re-encoded</span>
-      <span>Yellow in the waveform = loud moments</span>
+      <span>Bright bars in the waveform = loud moments</span>
       <span id="keyHints"></span>
       <span><a href="#" id="proxyLink">Video not showing? Use a preview copy</a></span>
+    </div>
     </div>
   </section>
 
@@ -139,18 +134,25 @@
       Press <kbd>?</kbd> for all the shortcut keys.
     </div>
     <div class="panel exportpanel">
+      <div class="selbar" id="selbar">
+        <div class="selinfo"><b id="selCount"></b><span class="muted small" id="selSize"></span></div>
+        <button class="hidden" id="selExport" title="Rename and export the selected recordings whole">Export whole&hellip;</button>
+        <button class="round" id="selRethumb" title="Make the previews again" aria-label="Remake previews"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5"/><path d="M20 3.5v5h-5"/></svg></button>
+        <button class="round danger" id="selDelete" title="Send to the Recycle Bin (Delete). You can undo for a few seconds." aria-label="Delete"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M18 7l-.9 12.5a1.6 1.6 0 0 1-1.6 1.5H8.5a1.6 1.6 0 0 1-1.6-1.5L6 7M10 11v6M14 11v6"/></svg></button>
+        <button class="round" id="selClear" title="Clear selection (Esc)" aria-label="Clear selection"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
       <h2><span id="expTitle">Export whole recordings</span></h2>
       <div class="field">
         <div class="lab">Game</div>
         <div class="combo" id="gameCombo">
           <input type="text" id="game" placeholder="Game name" autocomplete="off" spellcheck="false">
-          <button class="combo-btn" id="gameBtn" tabindex="-1" title="Show saved names">&#9662;</button>
+          <button class="combo-btn" id="gameBtn" tabindex="-1" title="Show saved names" aria-label="Show saved names"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <div class="combo-list hidden" id="gameList"></div>
         </div>
       </div>
       <div class="field">
         <div class="lab">Output folder</div>
-        <div class="folderf"><div class="path" id="outpath">Not set</div><button class="icon" id="chgOut">Change</button></div>
+        <div class="folderf"><div class="path" id="outpath">Not set</div><button class="linkbtn" id="chgOut">Change</button></div>
       </div>
       <div class="field">
         <div class="lab">File name</div>

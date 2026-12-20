@@ -17,6 +17,18 @@ let cfg = { gameNames: [] };
 let dirtyCanvas = true, dirtySegs = true;
 let jobBusy = false;
 
+// ---------- icons ----------
+// Line icons drawn with the text colour (stroke and fill come from the stylesheet).
+const ICONS = {
+  play: '<path d="M7 4.5v15l12.5-7.5Z" fill="currentColor"/>',
+  pause: '<path d="M7 5h3.2v14H7zM13.8 5H17v14h-3.2z" fill="currentColor" stroke="none"/>',
+  volume: '<path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+  volLow: '<path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
+  mute: '<path d="M11 5 6 9H3v6h3l5 4Z"/><path d="m16 9 6 6M22 9l-6 6"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+};
+function ico(name, size = 18) { return `<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; }
+
 // ---------- helpers ----------
 // Every request gives up after a while, so one stuck request can never freeze the app.
 // (Folder and file pickers wait for you, so they have no time limit.)
