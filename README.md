@@ -8,19 +8,19 @@ queue.
 
 **Library**
 
-![The library: recordings grouped by day, with thumbnails](docs/screenshots/library.png)
+![The library: recordings grouped by day, with thumbnails](docs/screenshots/1.3.0/library.png)
 
 **Editor**
 
-![The editor: the timeline with frame thumbnails and the waveform, and export options on the right](docs/screenshots/editor.png)
+![The editor: the timeline with frame thumbnails and the waveform, and export options on the right](docs/screenshots/1.3.0/editor.png)
 
 **Queue**
 
-![The queue: finished exports, saved and uploaded to Immich](docs/screenshots/queue.png)
+![The queue: finished exports, saved and uploaded to Immich](docs/screenshots/1.3.0/queue.png)
 
 **Settings**
 
-![Settings: the shortcut keys tab](docs/screenshots/settings.png)
+![Settings: the shortcut keys tab](docs/screenshots/1.3.0/settings.png)
 
 ## What it does
 
