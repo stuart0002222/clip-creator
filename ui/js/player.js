@@ -78,7 +78,7 @@ function applyAudio() {
 function showVolume() {
   const v = AU.muted ? 0 : AU.vol;
   $('#vol').value = v;
-  $('#muteBtn').innerHTML = AU.muted || v === 0 ? '&#128263;' : v < 0.5 ? '&#128265;' : '&#128266;';
+  $('#muteBtn').innerHTML = ico(AU.muted || v === 0 ? 'mute' : v < 0.5 ? 'volLow' : 'volume', 17);
   $('#muteBtn').title = (AU.muted ? 'Unmute' : 'Mute') + (keysFor('toggleMute') ? ' (' + keysFor('toggleMute') + ')' : '');
   $('#vol').title = 'Volume ' + Math.round(v * 100) + '%';
 }
@@ -175,7 +175,7 @@ function fsUpdate() {
   if (!isFs() || !S.duration) return;
   $('#fsTime').textContent = fmt(video.currentTime) + ' / ' + fmt(S.duration);
   if (!fsSeeking) $('#fsSeek').value = Math.round(video.currentTime / S.duration * 1000);
-  $('#fsPlay').innerHTML = video.paused ? '&#9654;' : '&#10073;&#10073;';
+  $('#fsPlay').innerHTML = ico(video.paused ? 'play' : 'pause', 20);
 }
 stage.addEventListener('mousemove', fsActivity);
 video.addEventListener('timeupdate', fsUpdate);

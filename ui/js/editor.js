@@ -29,7 +29,7 @@ async function openFile(path) {
   S.file = { path, name: baseName(path) }; S.fallback = 0; S.date = ''; S.dateManual = null;
   $('#status').classList.add('hidden');
   $('#curfile').textContent = S.file.name; $('#curinfo').textContent = '';
-  $('#tabEd').textContent = 'Editor · ' + S.file.name;
+  $('#tabEd').title = 'Editor (Ctrl + 2): ' + S.file.name;
   showScreen('editor');
   S.busy = true; updateExportUI();
   showOverlay('Opening ' + S.file.name, 0, 'Reading keyframes. Your file is not changed.');

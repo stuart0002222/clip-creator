@@ -44,16 +44,40 @@ function badgesHTML(f) {
   if (f.uploaded) h += '<span class="b up">In Immich</span>';
   return h;
 }
+// Recordings are grouped by day when the library is sorted by date, so each tile
+// shows the time; otherwise it shows the date and time.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+function grouped() { return L.view === 'grid' && (L.sort === 'new' || L.sort === 'old'); }
+function hhmm(d) { return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function dayKey(f) { const d = new Date(f.mtime || 0); return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); }
+function dayLabel(f) {
+  const d = new Date(f.mtime || 0), now = new Date();
+  const same = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (same(d, now)) return 'Today';
+  if (same(d, y)) return 'Yesterday';
+  return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== now.getFullYear() ? ' ' + d.getFullYear() : ''}`;
+}
+function groupHTML(f, files) {
+  const k = dayKey(f), same = files.filter(x => dayKey(x) === k);
+  const size = same.reduce((a, x) => a + (+x.size || 0), 0);
+  return `<h2 class="lgroup">${esc(dayLabel(f))}<span>${same.length} recording${same.length === 1 ? '' : 's'} · ${fmtSize(size)}</span></h2>`;
+}
 function itemHTML(f) {
   const sel = L.sel.has(f.path);
   const bg = f.thumb ? ` style="background-image:url('/thumb/${f.id}.jpg')"` : '';
   const inner = f.thumb ? '' : (f.thumbFailed ? '<div class="nothumb">No preview</div>' : '<div class="spin"></div>');
   const sub = [f.modified, fmtSize(f.size), f.height ? f.height + 'p' : '', f.codec ? f.codec.toUpperCase() : '', f.ext.slice(1).toUpperCase()].filter(Boolean).join(' · ');
+  const d = new Date(f.mtime || 0);
+  const when = f.mtime ? (grouped() ? hhmm(d) : `${d.getDate()} ${MONTHS[d.getMonth()]}, ${hhmm(d)}`) : '';
+  const tsub = [fmtSize(f.size), f.height ? f.height + 'p' : '', f.codec ? f.codec.toUpperCase() : ''].filter(Boolean).join(' · ');
   return `<div class="item${sel ? ' sel' : ''}${L.cursor === f.path ? ' cur' : ''}" data-path="${esc(f.path)}">` +
     `<div class="vthumb"${bg}>${inner}<div class="badges">${badgesHTML(f)}</div>` +
     (f.duration ? `<span class="dur${f.prepared ? ' ready' : ''}"${f.prepared ? ' data-tip="Ready: opens instantly in the editor"' : ''}>${fmt(f.duration, 0)}</span>` : '') +
     `<label class="selbox" title="Select"><input type="checkbox"${sel ? ' checked' : ''}></label>` +
-    `<div class="frames">${'<i></i>'.repeat(8)}</div></div>` +
+    `<div class="frames">${'<i></i>'.repeat(8)}</div>` +
+    `<div class="tcap"><span class="when">${esc(when)}</span><span class="tsub">${esc(tsub)}</span></div></div>` +
     `<div class="meta"><div class="name" title="${esc(f.name)}">${esc(f.name)}</div><div class="sub">${esc(sub)}</div>` +
     `<div class="lbadges">${badgesHTML(f)}</div></div></div>`;
 }
@@ -69,7 +93,8 @@ function renderLibrary(animate) {
     : L.show === 'sections' ? 'No recordings have saved sections waiting to be exported.'
     : L.show === 'unprepared' ? 'Every recording is ready for the editor.'
     : L.show === 'datecheck' ? 'Every recording has a date from its file name or from inside the file.' : 'No recordings match.';
-  lib.innerHTML = files.length ? files.map(itemHTML).join('')
+  const g = grouped();
+  lib.innerHTML = files.length ? files.map((f, i) => (g && (i === 0 || dayKey(files[i - 1]) !== dayKey(f)) ? groupHTML(f, files) : '') + itemHTML(f)).join('')
     : `<div class="empty">${L.files.length ? why : (L.error ? esc(L.error) : 'No .mkv or .mp4 recordings in this folder.')}</div>`;
   if (animate) {
     lib.querySelectorAll('.item').forEach((el, i) => { if (i < 36) el.style.setProperty('--i', i); });
