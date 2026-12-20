@@ -15,14 +15,14 @@ function renderBackground(w, h, dpr) {
   c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
-  g.fillStyle = '#1B1C20';
+  g.fillStyle = '#0D0D11';
   g.fillRect(0, TL.thumbTop, w, TL.thumbH); g.fillRect(0, TL.waveTop, w, TL.waveH);
   if (!S.duration) return;
   const pps = w / S.viewDur;
   // ruler
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
   const step = steps.find(st => st * pps >= 85) || 3600;
-  g.font = '11px Segoe UI'; g.fillStyle = '#8E9099'; g.strokeStyle = '#3A3D44'; g.lineWidth = 1;
+  g.font = '11px "Cascadia Mono", Consolas, monospace'; g.fillStyle = '#A9A8B6'; g.strokeStyle = '#30303B'; g.lineWidth = 1;
   const i0 = Math.floor(S.viewStart / step), i1 = Math.ceil((S.viewStart + S.viewDur) / step);
   g.beginPath();
   for (let i = i0; i <= i1; i++) {
@@ -55,14 +55,14 @@ function renderBackground(w, h, dpr) {
       if (a < 0) a = 0;
       let v = 0; for (let j = a; j < b && j < wv.length; j++) if (wv[j] > v) v = wv[j];
       const hh = Math.max(1, v / 255 * (TL.waveH - 4));
-      g.fillStyle = v >= S.waveLoud ? '#E8B04B' : (v >= S.waveMid ? '#9FB3E8' : '#5D6F9E');
+      g.fillStyle = v >= S.waveLoud ? '#E4DCFF' : (v >= S.waveMid ? '#9A8BE0' : '#55506E');
       g.fillRect(x, mid - hh / 2, 1, hh);
     }
   }
   // keyframe ticks
   const a = S.kf;
   if (a.length > 1 && (S.duration / a.length) * pps >= 5) {
-    g.strokeStyle = '#5A5E68'; g.beginPath();
+    g.strokeStyle = '#4A4858'; g.beginPath();
     let k = Math.max(0, a.findIndex(x => x >= S.viewStart));
     for (; k < a.length && a[k] <= S.viewStart + S.viewDur; k++) {
       const x = Math.round(tx(a[k])) + 0.5; g.moveTo(x, TL.kfTop); g.lineTo(x, TL.kfTop + TL.kfH);
@@ -86,9 +86,9 @@ function drawCanvas() {
   for (const m of S.markers) {
     const x = Math.round(tx(m)) + 0.5;
     if (x < -6 || x > w + 6) continue;
-    ctx.strokeStyle = '#E8B04B'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#FFC56B'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(x, 14); ctx.lineTo(x, h); ctx.stroke();
-    ctx.fillStyle = '#E8B04B'; ctx.beginPath(); ctx.moveTo(x, 13); ctx.lineTo(x + 8, 17); ctx.lineTo(x, 21); ctx.fill();
+    ctx.fillStyle = '#FFC56B'; ctx.beginPath(); ctx.moveTo(x, 13); ctx.lineTo(x + 8, 17); ctx.lineTo(x, 21); ctx.fill();
   }
   // playhead
   const px = Math.round(tx(video.currentTime || 0)) + 0.5;
@@ -286,8 +286,8 @@ function sectionPlayback() {
     else { S.playSections = false; video.pause(); }
   }
 }
-video.addEventListener('play', () => { $('#play').innerHTML = '&#10074;&#10074;'; });
-video.addEventListener('pause', () => { $('#play').innerHTML = '&#9654;'; if (!S.sectionStarting) S.playSections = false; });
+video.addEventListener('play', () => { $('#play').innerHTML = ico('pause', 20); });
+video.addEventListener('pause', () => { $('#play').innerHTML = ico('play', 20); if (!S.sectionStarting) S.playSections = false; });
 
 // ---------- timeline interaction ----------
 let drag = null;

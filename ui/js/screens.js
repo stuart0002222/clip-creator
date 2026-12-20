@@ -116,7 +116,10 @@ function showScreen(name) {
   $('#library').classList.toggle('hidden', name !== 'library');
   $('#editor').classList.toggle('hidden', name !== 'editor');
   $('#queue').classList.toggle('hidden', name !== 'queue');
-  document.querySelector('.app').classList.toggle('qmode', name === 'queue');
+  const app = document.querySelector('.app');
+  app.classList.toggle('qmode', name === 'queue');
+  app.classList.toggle('libmode', name === 'library');
+  app.classList.toggle('edmode', name === 'editor');
   $('#tabQueue').classList.toggle('active', name === 'queue');
   if (name === 'queue') { renderQueue(); pollQueueSoon(0); }
   if (typeof QS !== 'undefined') updateQueueChips();

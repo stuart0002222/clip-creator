@@ -26,10 +26,26 @@ function setCursor(path, scroll) {
 }
 function gridColumns() {
   if (L.view === 'list') return 1;
-  const items = lib.querySelectorAll('.item'); if (!items.length) return 1;
-  const top = items[0].offsetTop; let n = 0;
-  for (const el of items) { if (el.offsetTop !== top) break; n++; }
+  const n = getComputedStyle(lib).gridTemplateColumns.split(' ').filter(Boolean).length;
   return Math.max(1, n);
+}
+// Up / Down in the grid: the item in the row above or below that lines up best.
+// (Recordings grouped by day start a new row for each day, so counting columns isn't enough.)
+function rowStep(dir) {
+  if (L.view === 'list') return dir;
+  const files = visibleFiles(), i = files.findIndex(f => f.path === L.cursor);
+  const cur = i >= 0 && findItem(L.cursor); if (!cur) return dir;
+  const c = cur.getBoundingClientRect(), cx = c.left + c.width / 2;
+  let rowTop = null, best = null, bestD = Infinity;
+  for (let k = i + dir; k >= 0 && k < files.length; k += dir) {
+    const el = findItem(files[k].path); if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (Math.abs(r.top - c.top) < 4) continue;
+    if (rowTop === null) rowTop = r.top; else if (Math.abs(r.top - rowTop) >= 4) break;
+    const d = Math.abs(r.left + r.width / 2 - cx);
+    if (d < bestD) { bestD = d; best = k; }
+  }
+  return best === null ? 0 : best - i;
 }
 // step: how far to move (0 = just make sure something is highlighted)
 function moveCursor(step, extend) {
@@ -152,8 +168,8 @@ document.addEventListener('keydown', e => {
     case 'Escape': if (L.sel.size) { e.preventDefault(); clearSel(); } return;
     case 'ArrowRight': moveCursor(1, e.shiftKey); break;
     case 'ArrowLeft': moveCursor(-1, e.shiftKey); break;
-    case 'ArrowDown': moveCursor(cols, e.shiftKey); break;
-    case 'ArrowUp': moveCursor(-cols, e.shiftKey); break;
+    case 'ArrowDown': moveCursor(L.cursor ? rowStep(1) : 0, e.shiftKey); break;
+    case 'ArrowUp': moveCursor(L.cursor ? rowStep(-1) : 0, e.shiftKey); break;
     case 'Home': moveCursor(-1e9, e.shiftKey); break;
     case 'End': moveCursor(1e9, e.shiftKey); break;
     case 'PageDown': moveCursor(cols * 3, e.shiftKey); break;
