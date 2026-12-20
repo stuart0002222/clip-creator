@@ -193,7 +193,22 @@ fn main() {
                 // white while the page loads
                 .background_color(tauri::window::Color(13, 13, 17, 255))
                 .center()
+                // starts hidden: the window-state plugin first moves and resizes it to where
+                // it was last time, then shows it, so it never jumps or resizes on screen
+                .visible(false)
                 .build()?;
+            // The plugin does that in a task queued on the main thread when the window was
+            // built. This one runs after it: if the plugin left the window hidden (it was saved
+            // hidden), show it anyway.
+            let h = a.handle().clone();
+            let _ = a.run_on_main_thread(move || {
+                if let Some(w) = h.get_webview_window("main") {
+                    if !w.is_visible().unwrap_or(true) {
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                }
+            });
             Ok(())
         })
         .build(tauri::generate_context!())
