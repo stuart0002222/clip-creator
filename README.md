@@ -8,7 +8,11 @@ queue.
 
 **Library**
 
-![The library: recordings as a grid with thumbnails](docs/screenshots/library.png)
+![The library: recordings grouped by day, with thumbnails](docs/screenshots/library.png)
+
+**Exporting whole recordings**
+
+![Two recordings selected, with the export tray along the bottom](docs/screenshots/library-selected.png)
 
 **Editor**
 
@@ -25,10 +29,13 @@ queue.
 ## What it does
 
 **Library**
-- Your recordings as a grid or list with thumbnails. Move the mouse across one to preview it.
+- Your recordings as a grid or list with thumbnails, grouped by day when sorted by date.
+  Move the mouse across one to preview it.
+- Filters: Has sections, Not prepared (still waiting for background preparation) and Needs
+  date check.
 - Sort and filter, select with a drag box or the keyboard, and drop videos onto the window.
 - Right-click to play, show in folder, copy the path or delete to the Recycle Bin, with Undo.
-- Export whole recordings: renamed by recording date, optionally converted from MKV to MP4
+- Select recordings and an export tray appears along the bottom. Export whole recordings: renamed by recording date, optionally converted from MKV to MP4
   without re-encoding, optionally uploaded to Immich.
 - The recording date comes from the file name, the date stored inside the file, or the
   file's Modified or Created date, in the order you choose (Settings > Names & dates). Dates
@@ -55,10 +62,16 @@ queue.
   the original" only recycles the original after that.
 - **In Immich** tab: browse the videos in your album (or your whole library), and play them
   in the app. Uploaded queue items show their Immich thumbnail, with Play and Open in Immich.
+- **Immich permissions:** Settings > Immich lists every permission the API key needs and what
+  each is for (`asset.upload`; `asset.read` and `asset.view` for the In Immich tab;
+  `album.read`, `album.create` and `albumAsset.create` if an album is set). Test connection
+  checks the ones it can without uploading anything.
 
-**Feel**
-- Smooth animations for screens, menus, dialogs, toasts and the library. They switch off
-  when Windows' "Animation effects" setting is off.
+**Look and feel**
+- A dark "Cinema" design: floating panels, one violet accent, and short fades for screens,
+  menus, dialogs and toasts. Animations switch off when Windows' "Animation effects" setting
+  is off.
+- Messages and Undo appear at the top of the window, so they never cover the timeline.
 
 ## One-time setup
 
