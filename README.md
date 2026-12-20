@@ -10,21 +10,17 @@ queue.
 
 ![The library: recordings grouped by day, with thumbnails](docs/screenshots/library.png)
 
-**Exporting whole recordings**
-
-![Two recordings selected, with the export tray along the bottom](docs/screenshots/library-selected.png)
-
 **Editor**
 
-![The editor: sections on the timeline with frame thumbnails and the waveform](docs/screenshots/editor.png)
+![The editor: the timeline with frame thumbnails and the waveform, and export options on the right](docs/screenshots/editor.png)
 
 **Queue**
 
-![The queue: exports and Immich uploads running in the background](docs/screenshots/queue.png)
+![The queue: finished exports, saved and uploaded to Immich](docs/screenshots/queue.png)
 
 **Settings**
 
-![The settings window](docs/screenshots/settings.png)
+![Settings: the shortcut keys tab](docs/screenshots/settings.png)
 
 ## What it does
 
