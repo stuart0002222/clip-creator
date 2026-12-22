@@ -64,6 +64,17 @@ pub struct VideoInfo {
     pub codec: String,
     pub width: i64,
     pub height: i64,
+    /// What the file says about its colours (ffprobe names, "" if it doesn't say).
+    pub transfer: String,
+    pub matrix: String,
+    pub range: String,
+}
+
+impl VideoInfo {
+    /// Already labelled as HDR (PQ or HLG), so players know what to do with it.
+    pub fn tagged_hdr(&self) -> bool {
+        matches!(self.transfer.as_str(), "smpte2084" | "arib-std-b67")
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -81,7 +92,7 @@ pub fn probe(file: &str) -> Result<Probe, String> {
         s("-v"),
         s("error"),
         s("-show_entries"),
-        s("format=duration,start_time:stream=index,codec_type,codec_name,width,height:stream_tags=title"),
+        s("format=duration,start_time:stream=index,codec_type,codec_name,width,height,color_transfer,color_space,color_range:stream_tags=title"),
         s("-of"),
         s("json"),
         s(file),
@@ -105,6 +116,9 @@ pub fn probe(file: &str) -> Result<Probe, String> {
                         codec: st["codec_name"].as_str().unwrap_or("").to_string(),
                         width: st["width"].as_i64().unwrap_or(0),
                         height: st["height"].as_i64().unwrap_or(0),
+                        transfer: st["color_transfer"].as_str().unwrap_or("").to_string(),
+                        matrix: st["color_space"].as_str().unwrap_or("").to_string(),
+                        range: st["color_range"].as_str().unwrap_or("").to_string(),
                     })
                 }
                 Some("audio") => {

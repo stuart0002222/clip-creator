@@ -26,6 +26,7 @@ pub const UI_FILES: &[(&str, &str)] = &[
     ("/js/queue.js", include_str!("../../ui/js/queue.js")),
     ("/js/immich.js", include_str!("../../ui/js/immich.js")),
     ("/js/settings.js", include_str!("../../ui/js/settings.js")),
+    ("/js/hdrfix.js", include_str!("../../ui/js/hdrfix.js")),
     ("/js/player.js", include_str!("../../ui/js/player.js")),
     ("/js/menus.js", include_str!("../../ui/js/menus.js")),
     ("/js/main.js", include_str!("../../ui/js/main.js")),
@@ -48,6 +49,10 @@ pub const ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
 
 pub const ICON_ICO: &[u8] = include_bytes!("../icons/icon.ico");
 
+/// Where the window's page comes from. Only that page may read the video's pixels (for the
+/// corrected HDR preview), not other sites open in a browser.
+pub static WINDOW_ORIGIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 pub struct Ports {
     pub main: u16,
 }
@@ -59,6 +64,7 @@ pub fn start() -> Result<Ports, String> {
     let pm = main.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
     let pv = media.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
     *lock(&st().media_base) = format!("http://127.0.0.1:{pv}");
+    let _ = WINDOW_ORIGIN.set(format!("http://127.0.0.1:{pm}"));
     for srv in [main, media] {
         std::thread::spawn(move || {
             for req in srv.incoming_requests() {
@@ -214,6 +220,10 @@ pub fn send_range(req: Request, path: Option<String>) {
             header("Accept-Ranges", "bytes"),
             header("Content-Range", &format!("bytes {from}-{to}/{len}")),
             header("Cache-Control", "no-store"),
+            header(
+                "Access-Control-Allow-Origin",
+                WINDOW_ORIGIN.get().map(|s| s.as_str()).unwrap_or("null"),
+            ),
         ],
         f.take(count),
         Some(count as usize),

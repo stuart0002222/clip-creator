@@ -8,6 +8,7 @@ mod bgprep;
 mod editor;
 mod export;
 mod extras;
+mod hdrfix;
 mod immich;
 mod library;
 mod media;

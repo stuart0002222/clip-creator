@@ -40,7 +40,11 @@ queue.
 
 **Editor**
 - Mark sections and drag them on the timeline, with frame thumbnails and the audio waveform.
-- Nothing is re-encoded: sections snap to keyframes and join seamlessly.
+- Nothing is re-encoded (unless you convert a washed-out HDR clip to SDR): sections snap to keyframes and join seamlessly.
+- **Fix washed-out HDR:** for HDR games that OBS recorded as if they were SDR. Convert the clip
+  to normal SDR (re-encoded, with a live preview and a brightness slider), keep it as HDR by
+  only correcting its colour labels (lossless), or keep both. The original is always kept
+  when only an SDR version is made.
 - Markers, J/K/L speed, undo/redo, volume, separate audio tracks, full screen and auto-next.
 - Every shortcut key can be changed. Press F1 or ? to see them all.
 
@@ -60,7 +64,8 @@ queue.
   in the app. Uploaded queue items show their Immich thumbnail, with Play and Open in Immich.
 - **Immich permissions:** Settings > Immich lists every permission the API key needs and what
   each is for (`asset.upload`; `asset.read` and `asset.view` for the In Immich tab;
-  `album.read`, `album.create` and `albumAsset.create` if an album is set). Test connection
+  `album.read`, `album.create` and `albumAsset.create` if an album is set; `stack.create` to keep both versions of a fixed
+  clip together). Test connection
   checks the ones it can without uploading anything.
 
 **Look and feel**
@@ -133,6 +138,7 @@ Thumbnails and keyframe lists are already shared (`%LOCALAPPDATA%\ClipCreator\th
 | `ui/js/select.js` | Library selection: drag a box, keyboard, the selection bar, files dropped onto the window |
 | `ui/js/editor.js` | Opening a recording and playing it |
 | `ui/js/export.js` | The export panel: game name, output folder, add to queue |
+| `ui/js/hdrfix.js` | Fix washed-out HDR: the options and the live preview |
 | `ui/js/queue.js` | The queue screen |
 | `ui/js/settings.js` | The settings window |
 | `ui/js/player.js` | Auto-next, volume and audio tracks, full screen |
@@ -156,6 +162,7 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `bgprep.rs` | Getting recordings ready for the editor in the background (keyframes, timeline thumbnails, waveform) |
 | `queue.rs` | The export / upload queue and its two lanes |
 | `export.rs` | Lossless clip cutting and joining, whole-recording exports |
+| `hdrfix.rs` | Fix washed-out HDR: converting to SDR, or correcting the colour labels |
 | `immich.rs` | Immich uploads and albums |
 | `media.rs` | Reading video details: length, tracks, keyframes, frame grabs |
 | `tools.rs` | Running ffmpeg / ffprobe |

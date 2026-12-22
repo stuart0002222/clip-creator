@@ -171,7 +171,8 @@ pub fn work_kf(w: &mut Work, t: f64) -> Result<(f64, f64), String> {
 }
 
 /// Clip: cut sections (whole groups of frames), join them seamlessly, name, date, replace the
-/// original. Nothing is re-encoded.
+/// original. Nothing is re-encoded, unless "Fix washed-out HDR" makes an SDR version (then the
+/// joined, still lossless clip is what gets converted).
 pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
     let (src, file_id, out_folder, game, segs, codec, replace, title, date) = {
         let j = lock(jr);
@@ -190,12 +191,33 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
     if !Path::new(&src).is_file() {
         return Err(format!("The recording is missing: {src}"));
     }
+    let (fix, brightness) = {
+        let mut j = lock(jr);
+        j.output2.clear();
+        (j.fix.clone(), j.brightness)
+    };
+    let (to_sdr, keep_hdr) = (
+        fix == "sdr" || fix == "both",
+        fix == "hdr" || fix == "both",
+    );
     let mut w = job_work(jr, fl)?;
-    let result = (|| -> Result<(PathBuf, f64, usize, NaiveDateTime), String> {
+    type Made = (PathBuf, Option<PathBuf>, f64, usize, NaiveDateTime);
+    let result = (|| -> Result<Made, String> {
         go(fl)?;
         // sections were placed on the original's keyframes
         set(jr, "Reading keyframes", None);
         let sinfo = probe(&src)?;
+        let video = sinfo.video.clone().ok_or("No video track found")?;
+        if !fix.is_empty() && video.tagged_hdr() {
+            return Err("This recording is already marked as HDR, so it doesn't need the fix. Export it with \"Fix washed-out HDR\" off.".into());
+        }
+        let relabel = if keep_hdr {
+            crate::hdrfix::relabel_args(&video)?
+        } else {
+            vec![]
+        };
+        // the SDR conversion takes most of the time, so it gets most of the progress bar
+        let (cut, join) = if to_sdr { (0.05, 0.05) } else { (0.35, 0.3) };
         let kfs = source_keyframes(&src, &file_id, sinfo.start)?.pts;
         let file_dur = sinfo.duration;
         go(fl)?;
@@ -244,6 +266,14 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
         let (rec_date, name) = job_name(&src, &game, &title, &date, ".mp4");
         let dest = unique_path(&out, &name);
         let partial = PathBuf::from(format!("{}.partial", dest.display()));
+        // "both": the lossless HDR version is saved next to it, as "... (HDR).mp4"
+        let dest2 = (fix == "both").then(|| {
+            let stem = dest
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            unique_path(&out, &format!("{stem} (HDR).mp4"))
+        });
         let tmp = out.join(format!(".clipcreator-tmp-{}", lock(jr).id));
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         hide(&tmp);
@@ -305,7 +335,7 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
                 let mut onl = |l: &str| {
                     if let Some(t) = progress_secs(l) {
                         lock(jr).progress =
-                            0.3 + 0.35 * ((base + seg_len.min(t.max(0.0))) / total).min(1.0);
+                            0.3 + cut * ((base + seg_len.min(t.max(0.0))) / total).min(1.0);
                     }
                 };
                 let ons = move |pid: u32| lock(&jr2).pid = Some(pid);
@@ -349,16 +379,46 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
             if codec == "hevc" {
                 a.extend(sv(&["-tag:v", "hvc1"]));
             }
+            a.extend(relabel.iter().cloned());
+            let joined = if to_sdr {
+                tmp.join("joined.mp4")
+            } else {
+                partial.clone()
+            };
             a.extend(sv(&["-movflags", "+faststart", "-f", "mp4"]));
-            a.push(partial.display().to_string());
-            let rr = job_ffmpeg(jr, &a, total, 0.65, 0.3)?;
+            a.push(joined.display().to_string());
+            let rr = job_ffmpeg(jr, &a, total, 0.3 + cut, join)?;
             go(fl)?;
             if rr.code != 0 {
                 return Err(format!("Joining sections failed: {}", rr.err));
             }
-            let out_dur = probe(&partial.display().to_string())?.duration;
-            if out_dur < total * 0.9 {
-                return Err(format!("The joined file is shorter than expected ({out_dur:.1}s vs {total:.1}s), so nothing was replaced."));
+            let check = |p: &Path, what: &str| -> Result<(), String> {
+                let d = probe(&p.display().to_string())?.duration;
+                if d < total * 0.9 {
+                    return Err(format!("The {what} file is shorter than expected ({d:.1}s vs {total:.1}s), so nothing was replaced."));
+                }
+                Ok(())
+            };
+            check(&joined, "joined")?;
+            if to_sdr {
+                let from = 0.3 + cut + join;
+                crate::hdrfix::convert(
+                    jr,
+                    fl,
+                    &joined.display().to_string(),
+                    &partial.display().to_string(),
+                    &video,
+                    brightness,
+                    total,
+                    from,
+                    0.97 - from,
+                )?;
+                check(&partial, "converted")?;
+            }
+            if let Some(d2) = &dest2 {
+                // same drive (the temporary folder is inside the output folder), so this is instant
+                std::fs::rename(&joined, d2).map_err(|e| e.to_string())?;
+                let _ = set_file_dates(d2, &rec_date);
             }
             std::fs::rename(&partial, &dest).map_err(|e| e.to_string())?;
             let _ = set_file_dates(&dest, &rec_date);
@@ -366,17 +426,20 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
         })();
         if r.is_err() {
             let _ = std::fs::remove_file(&partial);
+            if let Some(d2) = &dest2 {
+                let _ = std::fs::remove_file(d2);
+            }
         }
         let _ = std::fs::remove_dir_all(&tmp);
         r?;
-        Ok((dest, total, clean.len(), rec_date))
+        Ok((dest, dest2, total, clean.len(), rec_date))
     })();
     // the working copy is no longer needed (only files in the app's temp folder are deleted)
     if in_work_dir(&w.path) {
         let _ = std::fs::remove_file(&w.path);
     }
     lock(jr).prep = None;
-    let (dest, total, sections, rec_date) = result?;
+    let (dest, dest2, total, sections, rec_date) = result?;
 
     let mut replaced = false;
     let local = lock(jr).local;
@@ -397,6 +460,7 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
         let mut j = lock(jr);
         j.output = dest.display().to_string();
         j.out_name = file_name(&j.output);
+        j.output2 = dest2.map(|d| d.display().to_string()).unwrap_or_default();
         j.length = total;
         j.sections = sections as i64;
         j.date = date_str(&rec_date);
@@ -406,6 +470,7 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
         ("source", json!(src)),
         ("output", json!(dest.display().to_string())),
         ("sections", json!(sections)),
+        ("fix", json!(fix)),
         ("length", json!(total)),
         ("replaced", json!(replaced)),
     ]));

@@ -26,7 +26,7 @@ async function openFile(path) {
     L.hidden.delete(path);
   }
   resetPlayer();
-  S.file = { path, name: baseName(path) }; S.fallback = 0; S.date = ''; S.dateManual = null;
+  S.file = { path, name: baseName(path) }; S.fallback = 0; S.date = ''; S.dateManual = null; FX.tagged = false;
   $('#status').classList.add('hidden');
   $('#curfile').textContent = S.file.name; $('#curinfo').textContent = '';
   $('#tabEd').title = 'Editor (Ctrl + 2): ' + S.file.name;
@@ -40,6 +40,7 @@ async function openFile(path) {
     if (!S.file || S.file.path !== path) return;
     const r = st.result;
     S.file = r; S.duration = r.duration; S.kf = toArr(r.keyframes); if (!S.kf.length) S.kf = [0];
+    FX.tagged = !!r.taggedHdr;
     showAutoNext();
     S.codec = r.codec; S.date = r.date || ''; S.dateLabel = r.dateLabel || ''; S.dateCheck = !!r.dateCheck; S.ext = r.ext;
     $('#curinfo').textContent = `${fmt(r.duration, 0)} · ${r.codec.toUpperCase()} · ${r.audioTracks} audio track${r.audioTracks === 1 ? '' : 's'} · ${S.kf.length} keyframes`;
