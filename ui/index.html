@@ -57,7 +57,8 @@
   <!-- ================= EDITOR ================= -->
   <section class="screen hidden" id="editor">
     <div class="stage">
-      <video id="video" preload="auto"></video>
+      <video id="video" preload="auto" crossorigin="anonymous"></video>
+      <canvas id="fxCanvas" class="hidden"></canvas>
       <div class="edtop">
         <button class="round glass" id="backLib" title="Back to the library" aria-label="Back to the library"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg></button>
         <div class="ftitle"><span class="fname" id="curfile"></span><span class="finfo" id="curinfo"></span></div>
@@ -169,6 +170,12 @@
         <div class="datenote hidden" id="dateNote"></div>
       </div>
       <div class="field" id="keepLocalField"><label class="chk"><input type="checkbox" id="keepLocal" checked><span>Save to a folder<br><span class="muted small" id="keepLocalNote"></span></span></label></div>
+      <div class="field hidden" id="fixField"><label class="chk"><input type="checkbox" id="fixHdr"><span>Fix washed-out HDR<br><span class="muted small" id="fixNote"></span></span></label>
+        <div class="fixopts hidden" id="fixOpts">
+          <div class="segctl" id="fixModes"><button data-fix="sdr" title="Convert to an ordinary SDR video">Normal SDR</button><button data-fix="hdr" title="Lossless: only marks the clip as HDR">Keep HDR</button><button data-fix="both" title="An SDR clip and a lossless HDR copy">Both</button></div>
+          <div class="fixbright" id="fixBrightRow"><span class="muted small">Brightness</span><input type="range" id="fixBright" min="60" max="160" step="5" value="100" aria-label="Brightness of the SDR version"><span class="small" id="fixBrightVal">100%</span><button class="linkbtn" id="fixReset">Reset</button></div>
+          <div class="fixfoot"><button class="linkbtn" id="fixCompare" title="Hold to see the recording without the fix">Hold to compare</button><span class="muted small">The preview shows the SDR version. Skies export smoother than they look here.</span></div>
+        </div></div>
       <div class="field"><label class="chk"><input type="checkbox" id="replace"><span>Replace the original</span></label></div>
       <div class="field" id="remuxField"><label class="chk"><input type="checkbox" id="remux"><span>Convert .mkv to .mp4<br><span class="muted small">Lossless: video and audio are copied, not re-encoded</span></span></label></div>
       <div class="field"><label class="chk"><input type="checkbox" id="upload"><span>Upload to Immich<br><span class="muted small" id="immichNote"></span></span></label></div>
@@ -193,6 +200,7 @@
         <li><code>asset.upload</code> to upload clips</li>
         <li><code>asset.read</code> and <code>asset.view</code> for the Queue's <b>In Immich</b> tab (listing, thumbnails, playing)</li>
         <li><code>album.read</code>, <code>album.create</code> and <code>albumAsset.create</code> if you set an album</li>
+        <li><code>stack.create</code> to keep the SDR and HDR versions of a fixed clip together as one video</li>
       </ul>
       <b>Test connection</b> checks the ones it can. The key is stored encrypted for your Windows user.</div>
     <div class="status hidden" id="testResult"></div>
@@ -275,6 +283,7 @@
 <script src="js/select.js"></script>
 <script src="js/editor.js"></script>
 <script src="js/export.js"></script>
+<script src="js/hdrfix.js"></script>
 <script src="js/queue.js"></script>
 <script src="js/immich.js"></script>
 <script src="js/settings.js"></script>

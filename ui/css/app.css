@@ -194,6 +194,7 @@ body.hasSelbar .app.libmode .right{display:flex;position:absolute;grid-column:au
 #editor{padding:0;gap:12px}
 .stage{position:relative;flex:1;min-height:200px;background:#000;border-radius:18px;overflow:hidden;display:flex;align-items:center;justify-content:center}
 video{width:100%;height:100%;object-fit:contain;display:block}
+#fxCanvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:1}
 .edtop{position:absolute;left:0;right:0;top:0;z-index:4;display:flex;align-items:center;gap:8px;padding:12px 14px 34px;background:linear-gradient(rgba(5,5,8,.85),rgba(5,5,8,0))}
 .edtop .ftitle{flex:1;min-width:0;display:flex;flex-direction:column}
 .edtop .fname{font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -484,3 +485,12 @@ body.booting .app{opacity:0;transform:scale(.985)}
 .implayer video{width:100%;max-height:68vh;background:#000;border-radius:10px;display:block;margin:6px 0 8px}
 .permlist{margin:6px 0 8px;padding-left:18px;line-height:1.6}
 #testResult{white-space:pre-line}
+
+/* ---------- fix washed-out HDR ---------- */
+.fixopts{margin:10px 0 0 44px;display:flex;flex-direction:column;gap:9px}
+.fixopts .segctl{flex-wrap:wrap}
+.fixopts .segctl button{padding:0 11px}
+.fixbright{display:flex;align-items:center;gap:8px}
+.fixbright input{flex:1;min-width:0}
+#fixBrightVal{width:38px;text-align:right;font-variant-numeric:tabular-nums}
+.fixfoot{display:flex;flex-direction:column;align-items:flex-start;gap:4px}

@@ -617,13 +617,20 @@ pub struct ExportOpts {
     pub upload: bool,
     /// false = Immich only: nothing is saved in the output folder.
     pub local: bool,
+    /// "Fix washed-out HDR" (see hdrfix), clips only.
+    pub fix: &'static str,
 }
 
 pub fn export_common(b: &Value) -> Result<ExportOpts, String> {
     let game = clean_game_name(b["game"].as_str().unwrap_or(""));
     let local = b["local"].as_bool().unwrap_or(true);
     let mut upload = b["upload"].as_bool().unwrap_or(false);
-    let replace = b["replace"].as_bool().unwrap_or(false);
+    let mut replace = b["replace"].as_bool().unwrap_or(false);
+    let fix = crate::hdrfix::clean_mode(b["fix"].as_str().unwrap_or(""));
+    if fix == "sdr" {
+        // the SDR version holds less than the original, so the original always stays
+        replace = false;
+    }
     if game.is_empty() {
         return Err("Enter a game name".into());
     }
@@ -659,7 +666,9 @@ pub fn export_common(b: &Value) -> Result<ExportOpts, String> {
         c.upload = upload;
     }
     c.keep_local = local;
-    c.replace = replace;
+    if fix.is_empty() {
+        c.replace = replace;
+    }
     if let Some(r) = b["remux"].as_bool() {
         c.remux = r;
     }
@@ -670,6 +679,7 @@ pub fn export_common(b: &Value) -> Result<ExportOpts, String> {
         replace,
         upload,
         local,
+        fix,
     })
 }
 
@@ -730,6 +740,8 @@ pub fn queue_clip(mut req: Request) {
     j.sections = segs.len() as i64;
     j.segments = segs;
     j.codec = codec;
+    j.fix = o.fix.into();
+    j.brightness = crate::hdrfix::clean_brightness(b["brightness"].as_f64());
     j.file_id = open_id;
     j.length = len;
     j.prep = prep;

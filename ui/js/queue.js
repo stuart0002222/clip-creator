@@ -21,7 +21,7 @@ function qUploadLine(j) {
   if (u === 'none') return j.upload ? null : ['<span class="qmuted">Not uploading</span>', null];
   if (u === 'queued') return [j.state === 'done' ? '<span class="qmuted">Waiting to upload</span>' : '<span class="qmuted">Uploads after export</span>', null];
   if (u === 'uploading') {
-    let t = 'Uploading ' + Math.round(j.upProgress * 100) + '%';
+    let t = 'Uploading ' + (j.upPart ? j.upPart + ' · ' : '') + Math.round(j.upProgress * 100) + '%';
     if (j.upSpeed > 0) t += ' · ' + (j.upSpeed / 1e6).toFixed(1) + ' MB/s';
     if (j.upEta >= 0) t += ' · ' + fmt(j.upEta, 0) + ' left';
     return [t, j.upProgress];
@@ -50,7 +50,8 @@ function qItemHTML(j) {
   const sub = j.kind === 'clip'
     ? `Clip · ${j.sections} section${j.sections === 1 ? '' : 's'}${j.length ? ' · ' + fmt(j.length, 0) : ''} · from ${esc(j.sourceName)}`
     : `Whole recording · ${esc(j.sourceName)}`;
-  const where = j.local === false ? ' · Immich only' : '';
+  const fixed = { sdr: ' · fixed to SDR', hdr: ' · marked as HDR', both: ' · SDR and HDR versions' }[j.fix] || '';
+  const where = fixed + (j.local === false ? ' · Immich only' : '');
   const cls = j.state === 'failed' || j.uploadState === 'failed' ? 'failed' : (j.state === 'working' || j.uploadState === 'uploading' ? 'working' : '');
   return `<div class="qitem ${cls}" data-id="${j.id}">${qIcon(j)}` +
     `<div><div class="qtitle">${esc(j.outName || j.title)}</div><div class="qsub">${sub}${where}${j.replace ? ' · replaces original' : ''}</div>${lines.join('')}</div>` +

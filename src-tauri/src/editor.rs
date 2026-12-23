@@ -116,7 +116,7 @@ pub fn open_job(path: String, id: String) -> Result<Value, String> {
         "duration": info.duration, "keyframes": k.pts, "codec": v.codec, "audioTracks": info.audio_count,
         "date": date_str(&rec.date), "dateSource": rec.source,
         "dateLabel": crate::naming::source_label(rec.source), "dateCheck": rec.check(), "size": size,
-        "needPrep": !is_mp4, "hasAudio": info.audio_count > 0, "id": id, "marks": marks,
+        "needPrep": !is_mp4, "hasAudio": info.audio_count > 0, "taggedHdr": v.tagged_hdr(), "id": id, "marks": marks,
     }))
 }
 

@@ -49,12 +49,20 @@ pub struct Job {
     pub recycle_after: bool,
     /// Name to give the file in Immich when it's uploaded straight from the original.
     pub upload_name: String,
+    /// "Fix washed-out HDR": "" (off), "sdr", "hdr" (lossless) or "both" (see hdrfix).
+    pub fix: String,
+    pub brightness: f64,
+    /// With "both": the lossless HDR version that goes with `output`, and its Immich id.
+    pub output2: String,
+    pub asset_id2: String,
     // while running
     pub phase: String,
     pub progress: f64,
     pub pid: Option<u32>,
     pub prep: Option<PrepRef>,
     pub up_total: u64,
+    /// Which of two files is being uploaded, e.g. "1 of 2".
+    pub up_part: String,
     pub up_last_bytes: u64,
     pub up_last_time: Option<Instant>,
     pub up_speed: f64,
@@ -152,6 +160,7 @@ pub fn save() {
                 "State": j.state, "Error": j.error, "Output": j.output, "OutName": j.out_name, "Date": j.date,
                 "Note": j.note, "UploadState": j.upload_state, "Uploaded": j.uploaded, "UploadError": j.upload_error,
                 "Local": j.local, "AssetId": j.asset_id, "RecycleAfter": j.recycle_after, "UploadName": j.upload_name,
+                "Fix": j.fix, "Brightness": j.brightness, "Output2": j.output2, "AssetId2": j.asset_id2,
             })
         })
         .collect();
@@ -210,6 +219,10 @@ pub fn load() {
             asset_id: s("AssetId"),
             recycle_after: x["RecycleAfter"].as_bool().unwrap_or(false),
             upload_name: s("UploadName"),
+            fix: crate::hdrfix::clean_mode(&s("Fix")).into(),
+            brightness: crate::hdrfix::clean_brightness(x["Brightness"].as_f64()),
+            output2: s("Output2"),
+            asset_id2: s("AssetId2"),
             ..Default::default()
         };
         // anything interrupted by closing the app starts again
@@ -273,6 +286,7 @@ pub fn view() -> Value {
             "upload": j.upload, "uploadState": j.upload_state, "uploaded": j.uploaded, "uploadError": j.upload_error,
             "upProgress": (up_p * 10000.0).round() / 10000.0, "upSpeed": up_speed.round(), "upEta": up_eta, "upTotal": j.up_total,
             "local": j.local, "assetId": j.asset_id, "recycleAfter": j.recycle_after,
+            "fix": j.fix, "upPart": j.up_part,
             // with Immich only, the file only exists until the upload is confirmed
             "temp": in_pending_dir(&j.output) && Path::new(&j.output).is_file(),
         }));
@@ -362,6 +376,7 @@ pub fn next_upload() -> Option<(JobRef, Arc<Flags>)> {
             g.upload_state = "uploading".into();
             g.upload_error.clear();
             g.up_total = 0;
+            g.up_part.clear();
             g.up_last_bytes = 0;
             g.up_last_time = None;
             g.up_speed = 0.0;
@@ -391,13 +406,14 @@ pub fn upload_lane() {
                         .into(),
                 );
             }
-            let (output, date, source, name) = {
+            let (output, date, source, name, second) = {
                 let j = lock(&jr);
                 (
                     j.output.clone(),
                     j.date.clone(),
                     j.source.clone(),
                     j.upload_name.clone(),
+                    j.output2.clone(),
                 )
             };
             if !Path::new(&output).is_file() {
@@ -411,7 +427,11 @@ pub fn upload_lane() {
             } else {
                 Some(name.as_str())
             };
-            let r = crate::immich::send(&output, name, &d, &c, Some(&fl))?;
+            let r = if second.is_empty() {
+                crate::immich::send(&output, name, &d, &c, Some(&fl))?
+            } else {
+                upload_pair(&jr, &fl, &output, &second, &d, &c)?
+            };
             add_history(crate::app::map_of(&[
                 ("action", json!("upload")),
                 ("source", json!(source)),
@@ -453,18 +473,94 @@ pub fn upload_lane() {
     }
 }
 
+/// "Keep both": uploads the SDR version and then the lossless HDR one, and stacks them so they
+/// show as one video with the SDR version on top. It only succeeds once Immich has confirmed
+/// both files, because that's what allows the original to go to the Recycle Bin.
+fn upload_pair(
+    jr: &JobRef,
+    fl: &Arc<Flags>,
+    sdr: &str,
+    hdr: &str,
+    date: &chrono::NaiveDateTime,
+    creds: &Creds,
+) -> Result<crate::immich::Sent, String> {
+    if !Path::new(hdr).is_file() {
+        return Err(format!("The file is missing: {hdr}"));
+    }
+    // only the SDR version goes in the album, so the clip isn't in there twice
+    let no_album = Creds {
+        album: String::new(),
+        ..creds.clone()
+    };
+    let mut warnings = vec![];
+    let mut status = String::new();
+    let mut ids = {
+        let j = lock(jr);
+        [j.asset_id.clone(), j.asset_id2.clone()]
+    };
+    for (i, file) in [sdr, hdr].into_iter().enumerate() {
+        if !ids[i].is_empty() {
+            continue; // Immich confirmed this one before the upload was interrupted
+        }
+        {
+            let mut j = lock(jr);
+            j.up_part = format!("{} of 2", i + 1);
+            j.up_total = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+            j.up_last_bytes = 0;
+            j.up_last_time = None;
+            fl.up_sent.store(0, Ordering::SeqCst);
+        }
+        let c = if i == 0 { creds } else { &no_album };
+        let r = crate::immich::send(file, None, date, c, Some(fl))?;
+        if r.asset_id.is_empty() {
+            return Err("Immich didn't confirm the upload".into());
+        }
+        if !r.warning.is_empty() {
+            warnings.push(r.warning);
+        }
+        if i == 0 {
+            status = r.status;
+            lock(jr).asset_id = r.asset_id.clone();
+        } else {
+            lock(jr).asset_id2 = r.asset_id.clone();
+        }
+        ids[i] = r.asset_id;
+        mark_dirty();
+    }
+    // both files are safely in Immich by now, so a stacking problem is only a warning
+    if ids[0] != ids[1] {
+        if let Err(e) = crate::immich::stack(creds, &ids) {
+            warnings.push(format!("Both versions are in Immich, but not stacked: {e}"));
+        }
+    }
+    Ok(crate::immich::Sent {
+        status: if status.is_empty() {
+            "uploaded".into()
+        } else {
+            status
+        },
+        asset_id: ids[0].clone(),
+        warning: warnings.join(" · "),
+    })
+}
+
 /// Immich has the file now: with Immich only, the temporary export is deleted, and the
 /// original goes to the Recycle Bin if "Replace the original" was ticked.
 fn after_upload(jr: &JobRef) {
-    let (local, output, source, recycle) = {
+    let (local, outputs, source, recycle) = {
         let j = lock(jr);
-        (j.local, j.output.clone(), j.source.clone(), j.recycle_after)
+        (
+            j.local,
+            [j.output.clone(), j.output2.clone()],
+            j.source.clone(),
+            j.recycle_after,
+        )
     };
     if local {
         return;
     }
-    if in_pending_dir(&output) {
-        let _ = std::fs::remove_file(&output);
+    for f in outputs.iter().filter(|f| in_pending_dir(f)) {
+        let _ = std::fs::remove_file(f);
     }
     if recycle && Path::new(&source).is_file() {
         match crate::platform::recycle(Path::new(&source)) {
@@ -476,9 +572,12 @@ fn after_upload(jr: &JobRef) {
 
 /// Deletes a job's temporary Immich-only export (when the job is removed before the upload).
 pub fn drop_pending_file(jr: &JobRef) {
-    let out = lock(jr).output.clone();
-    if in_pending_dir(&out) {
-        let _ = std::fs::remove_file(&out);
+    let outs = {
+        let j = lock(jr);
+        [j.output.clone(), j.output2.clone()]
+    };
+    for f in outs.iter().filter(|f| in_pending_dir(f)) {
+        let _ = std::fs::remove_file(f);
     }
 }
 

@@ -22,7 +22,7 @@ function applyKeepLocal() {
 }
 function updateExportUI() {
   const game = $('#game').value.trim() || 'Game';
-  applyKeepLocal();
+  applyKeepLocal(); applyFix();
   $('#outpath').textContent = cfg.outputFolder ? shortPath(cfg.outputFolder, 34) : 'Not set'; $('#outpath').title = cfg.outputFolder || '';
   const ed = UI.screen === 'editor';
   $('#expTitle').textContent = ed ? 'Export clip' : 'Export whole recordings';
@@ -100,7 +100,8 @@ $('#dateNote').addEventListener('click', async e => {
 $('#game').addEventListener('input', updateExportUI);
 ['#replace', '#upload', '#remux'].forEach(id => $(id).addEventListener('change', () => {
   updateExportUI();
-  api('/api/save', { replace: $('#replace').checked, upload: $('#upload').checked, remux: $('#remux').checked }).catch(() => {});
+  // with a fix on, "Replace the original" is only for this clip
+  api('/api/save', { replace: fixMode() ? undefined : $('#replace').checked, upload: $('#upload').checked, remux: $('#remux').checked }).catch(() => {});
 }));
 $('#upload').addEventListener('click', e => { if (!cfg.immichConfigured) { e.preventDefault(); openSettings('immich'); } });
 // Immich only needs Immich: without it, turning the folder off opens Settings instead
@@ -178,12 +179,14 @@ async function exportClip() {
   const game = $('#game').value.trim(), replace = $('#replace').checked, upload = $('#upload').checked, local = keepLocal();
   const len = S.segs.reduce((a, x) => a + x.end - x.start, 0);
   const size = +S.file.size || 0;
-  const est = S.duration ? size * Math.min(1, len / S.duration) : 0;
+  const fix = fixMode();
+  // an SDR version can come out larger than the recording
+  const est = (S.duration ? size * Math.min(1, len / S.duration) : 0) * ({ sdr: 2.5, both: 2.5 }[fix] || 1);
   if (!(await spaceOK(est, S.ext === '.mkv' ? size : 0))) return;
   video.pause(); stopReverse();
   dropPendingMarks(); S.marksLoaded = false;   // the export clears the saved sections
   try {
-    const r = await api('/api/queue/clip', { segments: S.segs.map(x => ({ start: x.start, end: x.end })), game, outputFolder: cfg.outputFolder, replace, upload, local, date: S.dateManual || undefined });
+    const r = await api('/api/queue/clip', { segments: S.segs.map(x => ({ start: x.start, end: x.end })), game, outputFolder: cfg.outputFolder, replace, upload, local, date: S.dateManual || undefined, fix, brightness: FX.bright });
     rememberGame(game);
     S.segs = []; pollQueueSoon(0);
     if (AN.on) { await goNext('clip', r.title); return; }

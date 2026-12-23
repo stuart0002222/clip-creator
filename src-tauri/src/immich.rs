@@ -280,6 +280,18 @@ fn add_to_album(creds: &Creds, album: &str, asset_id: &str) -> Result<(), String
     Ok(())
 }
 
+/// Groups files that are already in Immich into one stack. The first is the one that's shown.
+pub fn stack(creds: &Creds, ids: &[String]) -> Result<(), String> {
+    let c = client(Duration::from_secs(60))?;
+    let body = json!({ "assetIds": ids });
+    let r = call(&c, creds, "POST", "/stacks", Some(body), true)?;
+    match r.code {
+        200 | 201 => Ok(()),
+        403 => Err("the key needs stack.create".into()),
+        _ => Err(error_of(&r)),
+    }
+}
+
 // ---------- browsing what's in Immich ----------
 
 /// Immich asset ids are UUIDs. Anything else is refused before it goes into a URL.
@@ -497,6 +509,16 @@ pub fn test(url: &str, key: &str, album: &str) -> Value {
     if has_album {
         lines.push(format!("{}  album.read (find the album)", mark(album_ok)));
     }
+    // An empty stack is always refused, but a key without the permission is refused differently.
+    let stack_ok = match call(&c, &creds, "POST", "/stacks", Some(json!({ "assetIds": [] })), true) {
+        Ok(r) if r.code == 400 => Some(true),
+        Ok(r) if r.code == 403 => Some(false),
+        _ => None,
+    };
+    lines.push(format!(
+        "{}  stack.create (only for keeping SDR and HDR versions together)",
+        mark(stack_ok)
+    ));
     let unchecked = if has_album {
         "asset.upload, album.create and albumAsset.create"
     } else {
