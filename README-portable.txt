@@ -11,6 +11,9 @@ Library  - your recordings with thumbnails (move the mouse across one to preview
            optionally converted .mkv -> .mp4 losslessly, optionally uploaded to Immich.
 Editor   - mark sections, drag them on the timeline, add the clip to the queue.
            Nothing is re-encoded: sections snap to keyframes and join seamlessly.
+           The one exception is "Fix washed-out HDR", for HDR games that recorded grey
+           and flat: Normal SDR re-encodes the clip (slow in 4K), Keep HDR stays lossless,
+           and Both saves one of each.
            M drops a marker, J/K/L change speed, Ctrl+Z undoes, Up/Down volume,
            V mutes.
            Change any key under Settings > Shortcut keys. F1 or ? lists them all.
