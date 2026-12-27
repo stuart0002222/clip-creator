@@ -69,14 +69,17 @@ if errorlevel 1 (
   echo Check that "licenses\ffmpeg NOTICE.txt" says where its source code can be found.
 )
 if exist "dist\Clip Creator.zip" del /q "dist\Clip Creator.zip"
+if exist "dist\Clip Creator.zip" goto :oldzip
 rem Only the app's own files go in the zip, not Whisper or your transcripts.
 set "ZIP=dist\for-zip"
 if exist "%ZIP%" rmdir /s /q "%ZIP%"
 mkdir "%ZIP%\Clip Creator\licenses"
 for %%F in ("Clip Creator.exe" ffmpeg.exe ffprobe.exe README.txt) do copy /y "%OUT%\%%~F" "%ZIP%\Clip Creator\" >nul
 copy /y "%OUT%\licenses\*" "%ZIP%\Clip Creator\licenses\" >nul
-powershell -NoProfile -Command "Compress-Archive -Path '%ZIP%\Clip Creator' -DestinationPath 'dist\Clip Creator.zip'"
+powershell -NoProfile -Command "Compress-Archive -Path '%ZIP%\Clip Creator' -DestinationPath 'dist\Clip Creator.zip' -ErrorAction Stop"
+set "ZIPPED=%errorlevel%"
 rmdir /s /q "%ZIP%"
+if not "%ZIPPED%"=="0" goto :nozip
 echo.
 echo Done: dist\Clip Creator  (and dist\Clip Creator.zip to share)
 exit /b 0
@@ -109,6 +112,19 @@ exit /b %errorlevel%
 :failed
 echo.
 echo Build failed. Copy the error above and send it to Claude.
+exit /b 1
+
+:oldzip
+echo.
+echo The app is ready in "%OUT%", but "dist\Clip Creator.zip" is still the OLD version.
+echo Another program probably has it open. Don't use that zip: close whatever has it open and
+echo run this again, or copy the files from "%OUT%".
+exit /b 1
+
+:nozip
+echo.
+echo The app is ready in "%OUT%", but the zip couldn't be made. The error is above.
+if exist "dist\Clip Creator.zip" del /q "dist\Clip Creator.zip"
 exit /b 1
 
 :notools
