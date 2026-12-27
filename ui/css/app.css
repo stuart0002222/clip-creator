@@ -300,6 +300,9 @@ video{width:100%;height:100%;object-fit:contain;display:block}
 .folderf{display:flex;gap:6px;align-items:center;position:relative}
 .folderf .path{flex:1;font:12.5px var(--mono);background:var(--card2);border:1px solid var(--border);border-radius:12px;padding:9px 64px 9px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .folderf .linkbtn{position:absolute;right:12px;text-decoration:none;font-weight:600}
+.folderf .linkbtn:has(+ .linkbtn:not(.hidden)){right:62px}
+.folderf:has(.linkbtn + .linkbtn:not(.hidden)) .path{padding-right:116px}
+.chk + .folderf{margin-top:8px}
 .namepreview{font:12px/1.5 var(--mono);background:var(--card2);border:1px dashed var(--border);border-radius:12px;padding:8px 12px;word-break:break-all}
 .exportbtn{width:100%;height:46px;font-size:14px;margin-top:4px;border-radius:23px}
 .status{margin-top:12px;font-size:13px;line-height:1.5}
@@ -556,6 +559,7 @@ button.ckwho:hover{background:color-mix(in srgb,var(--c) 26%,transparent)}
 .ckline .ckw:hover{background:var(--hover)}
 .ckw.low{text-decoration:underline solid var(--warn) 2px}
 .ckw.differs{background:rgba(143,184,255,.2)}
+.ckline .ckw.swap{background:rgba(143,184,255,.45)}
 .ckw.timing{text-decoration:underline dotted var(--accent) 2px}
 .ckw.made{color:var(--err);text-decoration:underline wavy var(--err) 1.5px}
 .ckline .ckw.say{background:var(--accent);color:var(--onaccent)}

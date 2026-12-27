@@ -49,10 +49,10 @@ pub struct Cfg {
     pub tr_auto: bool,
     /// ... and whole recordings exported from the Library.
     pub tr_whole: bool,
-    /// Experimental: when the app opens, transcribe videos added to the library folder since
-    /// `tr_new_since` (milliseconds since 1970).
-    pub tr_new: bool,
-    pub tr_new_since: i64,
+    /// When the app opens, transcribe every video in `tr_open_folder` that has no transcript yet.
+    pub tr_open: bool,
+    /// Empty = the library folder.
+    pub tr_open_folder: String,
     /// Audio track numbers, counted from 1. 0 = not chosen.
     pub tr_mic: i64,
     pub tr_discord: i64,
@@ -65,10 +65,12 @@ pub struct Cfg {
     pub tr_second: bool,
     /// How hard the graphics card works: "full", "balanced" or "light".
     pub tr_gpu: String,
-    /// Put every transcript in one folder instead of beside its clip.
-    pub tr_one_folder: bool,
-    /// That folder, also used for Immich-only clips. Empty = "Transcripts" next to the app.
+    /// Where transcripts go. Empty = "Transcripts" next to the app.
     pub tr_folder: String,
+    /// Keep a video's transcripts together in a zip, instead of as loose files.
+    pub tr_zip: bool,
+    /// Move transcripts over 30 days old to the Recycle Bin.
+    pub tr_clear: bool,
     /// Programs that count as games, and ones that don't (see games.rs).
     pub tr_games: Vec<String>,
     pub tr_not_games: Vec<String>,
@@ -121,9 +123,9 @@ impl Default for Cfg {
             time_zone: crate::naming::DEFAULT_TZ.into(),
             tr_auto: false,
             tr_whole: false,
-            tr_new: false,
+            tr_open: false,
+            tr_open_folder: String::new(),
             tr_second: false,
-            tr_new_since: 0,
             tr_mic: 0,
             tr_discord: 0,
             tr_model: crate::whisper::MODELS[0].into(),
@@ -131,7 +133,8 @@ impl Default for Cfg {
             tr_words_on: true,
             tr_srt: false,
             tr_gpu: "balanced".into(),
-            tr_one_folder: false,
+            tr_zip: true,
+            tr_clear: true,
             tr_folder: String::new(),
             tr_games: vec![],
             tr_not_games: vec![],
@@ -248,9 +251,6 @@ impl Cfg {
         if vnum(&v["TranscriptDefaults"]).is_none() {
             c.tr_model = crate::whisper::MODELS[0].into();
         }
-        if let Some(x) = vnum(&v["TranscribeNewSince"]) {
-            c.tr_new_since = x as i64;
-        }
         if let Some(x) = vstr(&v["WhisperDir"]) {
             c.whisper_dir = x;
         }
@@ -261,11 +261,12 @@ impl Cfg {
         for (k, to) in [
             ("auto", &mut self.tr_auto),
             ("whole", &mut self.tr_whole),
-            ("newOnOpen", &mut self.tr_new),
+            ("onOpen", &mut self.tr_open),
             ("wordsOn", &mut self.tr_words_on),
             ("srt", &mut self.tr_srt),
             ("second", &mut self.tr_second),
-            ("oneFolder", &mut self.tr_one_folder),
+            ("zip", &mut self.tr_zip),
+            ("clearOld", &mut self.tr_clear),
         ] {
             if let Some(x) = vbool(&v[k]) {
                 *to = x;
@@ -288,6 +289,9 @@ impl Cfg {
         if let Some(x) = vstr(&v["folder"]) {
             self.tr_folder = x;
         }
+        if let Some(x) = vstr(&v["openFolder"]) {
+            self.tr_open_folder = x;
+        }
         if v["games"].is_array() {
             self.tr_games = strings(&v["games"]);
         }
@@ -300,9 +304,9 @@ impl Cfg {
     }
     pub fn transcripts(&self) -> Value {
         json!({
-            "auto": self.tr_auto, "whole": self.tr_whole, "newOnOpen": self.tr_new, "second": self.tr_second, "mic": self.tr_mic, "discord": self.tr_discord,
+            "auto": self.tr_auto, "whole": self.tr_whole, "onOpen": self.tr_open, "openFolder": self.tr_open_folder, "second": self.tr_second, "mic": self.tr_mic, "discord": self.tr_discord,
             "model": self.tr_model, "words": self.tr_words, "wordsOn": self.tr_words_on, "srt": self.tr_srt,
-            "gpu": self.tr_gpu, "oneFolder": self.tr_one_folder, "folder": self.tr_folder,
+            "gpu": self.tr_gpu, "folder": self.tr_folder, "zip": self.tr_zip, "clearOld": self.tr_clear,
             "games": self.tr_games, "notGames": self.tr_not_games, "friends": self.tr_friends,
         })
     }
@@ -316,7 +320,7 @@ impl Cfg {
             "Volume": self.volume, "Muted": self.muted, "AutoNext": self.auto_next, "Suggest": self.suggest, "SuggestBefore": self.suggest_before,
             "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg,
             "DateOrder": self.date_order, "NameTemplate": self.name_template, "TimeZone": self.time_zone,
-            "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "TranscribeNewSince": self.tr_new_since, "WhisperDir": self.whisper_dir,
+            "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "WhisperDir": self.whisper_dir,
         })
     }
     pub fn save(&self) {

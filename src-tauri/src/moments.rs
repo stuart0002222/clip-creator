@@ -111,7 +111,7 @@ pub fn after_export(jr: &crate::queue::JobRef) {
         [&output, &twin].into_iter().filter(|c| !c.is_empty()).try_for_each(|c| save(c, length, &moments))
     } else {
         // a new clip, so a file that's already there belongs to an older one with its name
-        let dir = crate::transcribe::folder();
+        let dir = crate::shelf::folder();
         std::fs::create_dir_all(&dir)
             .and_then(|_| write(&free_in(&dir, &stem_of(&name)), &name, length, &moments))
     };

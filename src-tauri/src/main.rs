@@ -20,6 +20,8 @@ mod platform;
 mod queue;
 mod server;
 mod settings;
+mod shelf;
+mod store;
 mod suggest;
 mod tools;
 mod transcribe;
@@ -54,13 +56,16 @@ fn start_background() {
     editor::clear_work_dir();
     settings::update_creds();
     queue::load();
+    shelf::load();
     transcribe::load();
     app::spawn_named("thumbnails", library::thumb_worker);
     app::spawn_named("export lane", queue::export_lane);
     app::spawn_named("upload lane", queue::upload_lane);
     app::spawn_named("queue saver", queue::saver);
     app::spawn_named("transcript lane", transcribe::lane);
-    app::spawn_named("new videos", transcribe::add_new);
+    app::spawn_named("second opinion lane", transcribe::second_lane);
+    app::spawn_named("folder to transcribe", transcribe::on_open);
+    app::spawn_named("old transcripts", shelf::keep_tidy);
     app::spawn_named("background prep", bgprep::worker);
 }
 

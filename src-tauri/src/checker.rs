@@ -9,7 +9,6 @@
 //! What was in the file before keeps its name and meaning. New are "corrections", "speaker" and
 //! "checked" on a line, and "corrected" and "timing_estimated" on a word.
 
-use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -17,8 +16,8 @@ use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 
 use crate::app::*;
-use crate::transcribe::{file_for, ROLES};
-use crate::util::*;
+use crate::store;
+use crate::transcribe::ROLES;
 
 /// Held while transcripts are written, here or by the transcribing lane.
 pub static FILES: Mutex<()> = Mutex::new(());
@@ -97,6 +96,9 @@ pub struct Correction {
     removed: bool,
     #[serde(skip_serializing_if = "off")]
     checked: bool,
+    /// Only some words were swapped for Parakeet's, so the rest of the line can still be doubtful.
+    #[serde(skip_serializing_if = "off")]
+    partly: bool,
 }
 
 fn round3(x: f64) -> f64 {
@@ -359,7 +361,7 @@ fn corrected_line(lines: &[Segment], i: usize, duration: f64, c: &Correction) ->
         Some(name) => s.speaker = Some(name.into()),
         None => {}
     }
-    s.checked |= c.checked || c.text.is_some();
+    s.checked |= c.checked || (c.text.is_some() && !c.partly);
     Some(s)
 }
 
@@ -385,6 +387,7 @@ fn clean(mut c: Correction, line: &Segment) -> Option<Correction> {
     }
     c.speaker = c.speaker.map(|s| tidy(&s)).filter(|s| *s != line.speaker.clone().unwrap_or_default());
     c.checked &= !line.checked;
+    c.partly &= c.text.is_some();
     (c != Correction { line: c.line, ..Default::default() }).then_some(c)
 }
 
@@ -403,8 +406,44 @@ fn sound_of(word: &str) -> String {
     }
 }
 
-/// Where the other program heard something else: (word number, what it heard), "" = nothing.
-fn differences(line: &Segment, other: &[Word]) -> Vec<(usize, String)> {
+/// A stretch of a line where the other program heard something else.
+#[derive(Serialize, Debug, PartialEq)]
+struct Stretch {
+    /// The words it's about: from this one up to, but not including, `to`. The same = none, it
+    /// heard something extra before `from`.
+    from: usize,
+    to: usize,
+    /// What it heard, ready to go in their place. "" = nothing.
+    heard: String,
+}
+
+/// The other program's words, written so they fit where they go: with the punctuation that was
+/// there, and a capital only where there was one or where it isn't just its own sentence starting.
+fn fitted(ours: &[Word], theirs: &[&Word], starts_sentence: bool) -> String {
+    if theirs.is_empty() {
+        return String::new();
+    }
+    let mut text = theirs.iter().map(|w| w.word.as_str()).collect::<Vec<_>>().join(" ");
+    let end = |w: &str| w.trim_end_matches(|c: char| !c.is_alphanumeric()).len();
+    text.truncate(end(&text));
+    if let Some(last) = ours.last() {
+        text.push_str(&last.word[end(&last.word)..]);
+    }
+    let Some(first) = text.chars().next() else { return text };
+    let rest = &text[first.len_utf8()..];
+    let was = ours.first().and_then(|w| w.word.chars().find(|c| c.is_alphabetic()));
+    let is_i = first == 'I' && !rest.starts_with(char::is_alphanumeric);
+    if was.is_some_and(char::is_uppercase) {
+        first.to_uppercase().chain(rest.chars()).collect()
+    } else if starts_sentence && !is_i {
+        first.to_lowercase().chain(rest.chars()).collect()
+    } else {
+        text
+    }
+}
+
+/// Where the other program heard something else.
+fn differences(line: &Segment, other: &[Word]) -> Vec<Stretch> {
     const NEAR: f64 = 0.6;
     let ours: Vec<String> = line.words.iter().map(|w| sound_of(&w.word)).collect();
     let near: Vec<&Word> = other
@@ -446,18 +485,11 @@ fn differences(line: &Segment, other: &[Word]) -> Vec<(usize, String)> {
         if together(&ours, &a) == together(&theirs, &b) {
             return; // "kill joy" and "killjoy"
         }
-        let mut heard: Vec<&str> = b.iter().map(|k| near[*k].word.as_str()).collect();
-        if a.is_empty() {
-            // it heard more here: that's shown on the word before, or on the first one
-            let at = before.unwrap_or(0);
-            match before {
-                Some(_) => heard.insert(0, &line.words[at].word),
-                None => heard.push(&line.words[at].word),
-            }
-            out.push((at, heard.join(" ")));
-        } else {
-            out.extend(a.iter().map(|k| (*k, heard.join(" "))));
-        }
+        let from = a.first().copied().unwrap_or(before.map_or(0, |k| k + 1));
+        let to = from + a.len();
+        let heard: Vec<&Word> = b.iter().map(|k| near[*k]).collect();
+        let starts = b.first().is_some_and(|k| *k == 0 || near[*k - 1].word.ends_with(['.', '?', '!']));
+        out.push(Stretch { from, to, heard: fitted(&line.words[from..to], &heard, starts) });
     };
     let (mut i, mut j) = (n, m);
     let is = |a: f64, b: f64| (a - b).abs() < 1e-9;
@@ -483,7 +515,7 @@ fn differences(line: &Segment, other: &[Word]) -> Vec<(usize, String)> {
     if n > 0 {
         finish(&mut stretch, None);
     }
-    out.sort();
+    out.reverse();
     out
 }
 
@@ -491,8 +523,8 @@ fn differences(line: &Segment, other: &[Word]) -> Vec<(usize, String)> {
 // The files
 // ---------------------------------------------------------------------------------------------
 
-pub fn original_for(out: &str, role: &str) -> PathBuf {
-    file_for(out, role, "original.json")
+fn tail(role: &str, ext: &str) -> String {
+    format!("{role}.{ext}")
 }
 
 fn read(b: &[u8]) -> Result<Transcript, String> {
@@ -502,7 +534,13 @@ fn read(b: &[u8]) -> Result<Transcript, String> {
 
 /// Has this transcript been corrected by hand?
 pub fn corrected(out: &str, role: &str) -> bool {
-    read_json(&file_for(out, role, "json")).is_ok_and(|v| v["corrections"].as_array().is_some_and(|c| !c.is_empty()))
+    store::read(out, &tail(role, "json")).is_some_and(|b| has_corrections(&b))
+}
+
+/// The same for a transcript that's been read.
+pub fn has_corrections(transcript: &[u8]) -> bool {
+    let v: Value = serde_json::from_slice(transcript).unwrap_or(Value::Null);
+    v["corrections"].as_array().is_some_and(|c| !c.is_empty())
 }
 
 struct Opened {
@@ -515,12 +553,12 @@ struct Opened {
 }
 
 fn open(out: &str, role: &str) -> Result<Opened, String> {
-    let f = file_for(out, role, "json");
-    let now = std::fs::read(&f).map_err(|e| format!("Couldn't read {}: {e}", f.display()))?;
+    let name = tail(role, "json");
+    let now = store::read(out, &name).ok_or_else(|| format!("Couldn't read {}", store::shown(out, &name).display()))?;
     let mut t = read(&now)?;
     let corrections = std::mem::take(&mut t.corrections);
     if !corrections.is_empty() {
-        if let Ok(b) = std::fs::read(original_for(out, role)) {
+        if let Some(b) = store::read(out, &tail(role, "original.json")) {
             let mut original = read(&b)?;
             original.corrections.clear();
             if original.clip == t.clip {
@@ -539,7 +577,7 @@ fn version(b: &[u8]) -> String {
 
 fn track(out: &str, role: &str) -> Result<Value, String> {
     let o = open(out, role)?;
-    let second: Option<Transcript> = std::fs::read(file_for(out, role, "parakeet.json")).ok().and_then(|b| read(&b).ok());
+    let second: Option<Transcript> = store::read(out, &tail(role, "parakeet.json")).and_then(|b| read(&b).ok());
     let heard: Option<Vec<Word>> = second.map(|t| t.segments.into_iter().flat_map(|s| s.words).collect());
     let all = &o.original.segments;
     let lines: Vec<Value> = all
@@ -551,16 +589,15 @@ fn track(out: &str, role: &str) -> Result<Value, String> {
                 Some(c) => corrected_line(all, i, o.original.duration, c),
                 None => Some(s.clone()),
             };
-            let differs: Vec<Value> = heard
-                .iter()
-                .flat_map(|h| differences(s, h))
-                .map(|(word, heard)| json!({ "word": word, "heard": heard }))
-                .collect();
+            let differs: Vec<Stretch> = match (&heard, &now) {
+                (Some(h), Some(now)) if !now.checked => differences(now, h),
+                _ => vec![],
+            };
             json!({ "line": i, "start": s.start, "end": s.end, "text": s.text, "now": now, "correction": c, "differs": differs })
         })
         .collect();
     Ok(json!({
-        "role": role, "file": file_for(out, role, "json").display().to_string(), "version": version(&o.now),
+        "role": role, "file": store::shown(out, &tail(role, "json")).display().to_string(), "version": version(&o.now),
         "clip": o.original.clip, "model": o.original.model, "second": heard.is_some(),
         "corrected": !o.corrections.is_empty(), "lines": lines,
     }))
@@ -572,7 +609,7 @@ pub fn load(clip: &str, out: &str) -> Value {
     let _files = lock(&FILES);
     let tracks: Vec<Value> = ROLES
         .iter()
-        .filter(|r| file_for(&out, r, "json").is_file())
+        .filter(|r| store::exists(&out, &tail(r, "json")))
         .map(|r| track(&out, r).unwrap_or_else(|e| json!({ "role": r, "error": e, "lines": [] })))
         .collect();
     json!({ "out": out, "tracks": tracks })
@@ -600,32 +637,34 @@ pub fn save(out: &str, role: &str, seen: &str, changes: Vec<Correction>) -> Resu
     }
     all.sort_by_key(|c| c.line);
 
-    let main = file_for(out, role, "json");
-    let kept = original_for(out, role);
-    let put = |f: &Path, b: &[u8]| write_atomic(f, b).map_err(|e| format!("Couldn't save {}: {e}", f.display()));
+    let [main, kept, sub] = ["json", "original.json", "srt"].map(|e| tail(role, e));
     let result = apply(&o.original, &all);
+    let mut changes: Vec<(&str, Option<Vec<u8>>)> = vec![];
     if !all.is_empty() {
         if !o.kept {
-            put(&kept, &o.now)?;
+            changes.push((&kept, Some(o.now)));
         }
-        put(&main, serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?.as_bytes())?;
+        changes.push((&main, Some(serde_json::to_vec_pretty(&result).map_err(|e| e.to_string())?)));
     } else if o.kept {
         // nothing left: exactly the file it was
-        put(&main, &std::fs::read(&kept).map_err(|e| e.to_string())?)?;
-        let _ = std::fs::remove_file(&kept);
+        let was = store::read(out, &kept).ok_or("The original transcript can't be read")?;
+        changes.push((&main, Some(was)));
+        changes.push((&kept, None));
     }
-    crate::transcribe::corrected_again(out);
-    let sub = file_for(out, role, "srt");
-    if sub.is_file() {
+    if store::exists(out, &sub) {
         let words = result.segments.iter().flat_map(|s| &s.words).map(|w| (w.start, w.end, w.word.as_str()));
-        put(&sub, crate::transcribe::srt(words).as_bytes())?;
+        changes.push((&sub, Some(crate::transcribe::srt(words).into_bytes())));
     }
+    let changes: Vec<(&str, Option<&[u8]>)> = changes.iter().map(|(t, d)| (*t, d.as_deref())).collect();
+    store::change(out, &changes)?;
+    crate::transcribe::corrected_again(out);
     track(out, role)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::{read_json, s};
 
     fn line(words: &[(&str, f64, f64)]) -> Segment {
         let text = words.iter().map(|w| w.0).collect::<Vec<_>>().join(" ");
@@ -710,11 +749,42 @@ mod tests {
         let heard = |l: &Segment, other: &[(&str, f64, f64)]| differences(l, &line(other).words);
         let l = sample();
         assert!(heard(&l, &[("Push", 1.0, 1.3), ("the", 1.3, 1.4), ("van", 1.4, 1.6), ("dle", 1.6, 1.9), ("now.", 3.0, 3.3)]).is_empty());
-        assert_eq!(heard(&l, &[("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandal", 1.4, 1.9), ("now", 3.0, 3.3)]), [(2, s("vandal"))]);
+        let is = |from: usize, to: usize, heard: &str| Stretch { from, to, heard: s(heard) };
+        assert_eq!(heard(&l, &[("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandal", 1.4, 1.9), ("now", 3.0, 3.3)]), [is(2, 3, "vandal")]);
         // more, less, and the end of the line before this one
-        assert_eq!(heard(&l, &[("ok", 0.4, 0.7), ("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandle", 1.4, 1.9), ("right", 2.0, 2.4)]), [(3, s("right"))]);
-        assert_eq!(heard(&l, &[("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandle", 1.4, 1.9), ("right", 2.0, 2.4), ("now", 3.0, 3.3)]), [(2, s("vandle right"))]);
-        assert_eq!(differences(&l, &[]).len(), 4);
+        assert_eq!(heard(&l, &[("ok", 0.4, 0.7), ("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandle", 1.4, 1.9), ("right", 2.0, 2.4)]), [is(3, 4, "right")]);
+        assert_eq!(heard(&l, &[("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandle", 1.4, 1.9), ("right", 2.0, 2.4), ("now", 3.0, 3.3)]), [is(3, 3, "right")]);
+        assert_eq!(differences(&l, &[]), [is(0, 4, "")]);
+        // two places in one line, one of them split differently
+        assert_eq!(
+            heard(&l, &[("Bush", 1.0, 1.3), ("the", 1.3, 1.4), ("van", 1.4, 1.6), ("doll.", 1.6, 1.9), ("now", 3.0, 3.3)]),
+            [is(0, 1, "bush"), is(2, 3, "van doll")]
+        );
+    }
+
+    #[test]
+    fn swapped_words_fit_in() {
+        let l = line(&[("No,", 1.0, 1.3), ("the", 1.3, 1.4), ("main", 1.4, 1.9), ("gate.", 1.9, 2.3)]);
+        let fit = |from: usize, to: usize, theirs: &[&str], starts: bool| {
+            let w: Vec<Word> = theirs.iter().map(|t| Word { word: s(*t), ..Default::default() }).collect();
+            fitted(&l.words[from..to], &w.iter().collect::<Vec<_>>(), starts)
+        };
+        assert_eq!(fit(0, 1, &["oh."], true), "Oh,");
+        assert_eq!(fit(3, 4, &["great"], false), "great.");
+        assert_eq!(fit(2, 3, &["Many."], true), "many");
+        assert_eq!(fit(2, 3, &["Stormy"], false), "Stormy");
+        assert_eq!(fit(2, 3, &["I'm", "in"], true), "I'm in");
+        assert_eq!(fit(2, 2, &["Very,"], true), "very");
+        assert_eq!(fit(3, 4, &[], false), "");
+    }
+
+    #[test]
+    fn a_partly_corrected_line_can_still_be_doubtful() {
+        let l = Segment { text: s("push the vandle now"), ..sample() };
+        let c = Correction { text: Some(s("push the vandal now")), partly: true, ..Default::default() };
+        let one = |c: &Correction| corrected_line(std::slice::from_ref(&l), 0, 9.0, c).unwrap().checked;
+        assert!(!one(&c));
+        assert!(one(&Correction { partly: false, ..c.clone() }) && one(&Correction { checked: true, ..c }));
     }
 
     #[test]
@@ -722,25 +792,25 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("checker-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("clip").display().to_string();
-        let main = file_for(&out, "discord", "json");
+        let main = store::loose_for(&out, "discord.json");
         // a field this version doesn't know, and formatting of its own
         let before = r#"{ "clip":"clip.mp4","track":"discord","model":"m","language":"en","duration":9.0,"later":7,
           "segments":[{"start":1.0,"end":1.5,"text":"helo there","words":[{"word":"helo","start":1.0,"end":1.2,"confidence":0.3,"new":"x"},{"word":"there","start":1.2,"end":1.5,"confidence":0.9,"timing_suspect":true}]},
           {"start":4.0,"end":4.5,"text":"Thank you.","words":[{"word":"Thank","start":4.0,"end":4.2,"confidence":0.2},{"word":"you.","start":4.2,"end":4.5,"confidence":0.2}]}]}"#;
         std::fs::write(&main, before).unwrap();
-        std::fs::write(file_for(&out, "discord", "srt"), "old").unwrap();
+        std::fs::write(store::loose_for(&out, "discord.srt"), "old").unwrap();
         let ver = || version(&std::fs::read(&main).unwrap());
         let change = |line: usize, text: &str, who: &str| Correction { line, text: Some(s(text)), speaker: Some(s(who)), ..Default::default() };
 
         save(&out, "discord", &ver(), vec![change(0, " hello  there ", "Alex"), change(1, "", "")]).unwrap();
         assert!(corrected(&out, "discord"));
-        assert_eq!(std::fs::read_to_string(original_for(&out, "discord")).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(store::loose_for(&out, "discord.original.json")).unwrap(), before);
         let v = read_json(&main).unwrap();
         assert_eq!(v["later"], 7);
         assert_eq!(v["segments"].as_array().unwrap().len(), 1);
         assert_eq!((&v["segments"][0]["text"], &v["segments"][0]["speaker"]), (&json!("hello there"), &json!("Alex")));
         assert_eq!(v["segments"][0]["words"][1], json!({ "word": "there", "start": 1.2, "end": 1.5, "confidence": 0.9, "timing_suspect": true }));
-        let srt = std::fs::read_to_string(file_for(&out, "discord", "srt")).unwrap();
+        let srt = std::fs::read_to_string(store::loose_for(&out, "discord.srt")).unwrap();
         assert!(srt.contains("hello") && !srt.contains("Thank"), "{srt}");
 
         // an old view of the file can't overwrite it
@@ -750,11 +820,11 @@ mod tests {
         assert_eq!(read_json(&main).unwrap()["segments"][1]["text"], "Thank you.");
         save(&out, "discord", &ver(), vec![change(0, "helo there", "")]).unwrap();
         assert_eq!(std::fs::read_to_string(&main).unwrap(), before);
-        assert!(!original_for(&out, "discord").exists() && !corrected(&out, "discord"));
+        assert!(!store::loose_for(&out, "discord.original.json").exists() && !corrected(&out, "discord"));
 
         // moved without its original: still counts as corrected, and nothing is lost
         save(&out, "discord", &ver(), vec![change(0, "hello there", "Alex")]).unwrap();
-        std::fs::remove_file(original_for(&out, "discord")).unwrap();
+        std::fs::remove_file(store::loose_for(&out, "discord.original.json")).unwrap();
         save(&out, "discord", &ver(), vec![change(1, "", "")]).unwrap();
         let v = read_json(&main).unwrap();
         assert_eq!((&v["segments"][0]["text"], &v["segments"][0]["speaker"]), (&json!("hello there"), &json!("Alex")));

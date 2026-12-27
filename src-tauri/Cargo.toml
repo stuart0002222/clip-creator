@@ -1,6 +1,6 @@
 [package]
 name = "clip-creator"
-version = "1.5.0"
+version = "1.6.0"
 description = "Clip Creator: cut, rename and upload game recordings losslessly"
 edition = "2021"
 license = "MIT"
@@ -22,6 +22,7 @@ tiny_http = "0.12"
 regex = "1"
 sha1 = "0.10"
 sha2 = "0.10"
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 chrono = "0.4"
 chrono-tz = "0.10"
 rfd = "0.15"

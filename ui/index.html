@@ -140,7 +140,7 @@
           <span style="flex:1"></span>
           <button class="round" id="ckUndo" title="Undo (Ctrl + Z)" aria-label="Undo"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/></svg></button>
           <button class="pillbtn" id="ckNext" title="Next doubtful line (D)">Next doubt</button></div>
-        <div class="cklegend" id="ckLegend"><span data-d="low"><i class="ckw low">word</i> Whisper unsure</span><span data-d="differs"><i class="ckw differs">word</i> Parakeet differs</span><span data-d="timing"><i class="ckw timing">word</i> time may be wrong</span><span data-d="made"><i class="ckw made">word</i> possibly made up</span></div>
+        <div class="cklegend" id="ckLegend"><span data-d="low"><i class="ckw low">word</i> Whisper unsure</span><span data-d="differs"><i class="ckw differs">word</i> Parakeet differs (right-click to use its words)</span><span data-d="timing"><i class="ckw timing">word</i> time may be wrong</span><span data-d="made"><i class="ckw made">word</i> possibly made up</span></div>
       </div>
       <div id="ckList"></div>
       <label class="chk small ckfoot"><input type="checkbox" id="ckSolo" checked><span>Hear only the voice's own track <span class="muted">(without game sound)</span></span></label>
@@ -257,6 +257,8 @@
       <div class="trbox" id="trWhisper"></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trAuto"><span>Transcribe clips automatically after they're saved<br><span class="muted small">In the background, one at a time. You can keep making and uploading clips. While a game is running, it waits.</span></span></label></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trWhole"><span>Whole recordings too<br><span class="muted small">Recordings exported whole from the Library. They can take a long time. You can always add one by hand instead.</span></span></label></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trOpen"><span>Transcribe every video in a folder when Clip Creator opens<br><span class="muted small">Videos that already have a transcript are skipped, and so is a video that's still being recorded. The newest go first. Clips you make yourself always go before these.</span></span></label>
+        <div class="folderf hidden" id="trOpenRow"><div class="path" id="trOpenPath"></div><button class="linkbtn" id="trOpenBtn">Change</button><button class="linkbtn" id="trOpenReset">Reset</button></div></div>
       <div class="trtwo">
         <div class="field"><div class="lab muted small">Your microphone</div><select id="trMic" class="sel"></select></div>
         <div class="field"><div class="lab muted small">Discord</div><select id="trDiscord" class="sel"></select></div>
@@ -267,22 +269,24 @@
         <div class="field"><div class="lab muted small">Whisper model</div><select id="trModel" class="sel"></select></div>
         <div class="field"><div class="lab muted small">Graphics card use</div><select id="trGpu" class="sel"><option value="full">Full: fastest</option><option value="balanced">Balanced: pauses between pieces</option><option value="light">Light: longer pauses</option></select></div>
       </div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trSecond"><span>Second opinion: also run Parakeet<br><span class="muted small">Another program listens to each track after Whisper and writes what it hears in <code>&lt;clip&gt;.mic.parakeet.json</code> and <code>&lt;clip&gt;.discord.parakeet.json</code>. Lines where the two differ are worth checking. It uses the processor, not the graphics card. Whisper's own files don't change.</span></span></label>
+      <div class="field"><label class="chk"><input type="checkbox" id="trSecond"><span>Second opinion: also run Parakeet<br><span class="muted small">Another program listens to each track after Whisper and writes what it hears in files of its own (<code>.parakeet.json</code>). Lines where the two differ are worth checking. Whisper's words stay as they are. If Parakeet hears a word that Whisper may have made up, that mark goes away, and the word's time is put right if it was off. It uses the processor, not the graphics card, so it works on one video while Whisper does the next.</span></span></label>
         <div class="small" id="trSecondBox" style="margin-top:8px"></div></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trWordsOn"><span>Use my word list</span></label>
         <textarea id="trWords" rows="3" spellcheck="false" placeholder="Friends' names, gamertags, game terms, slang. Separate them with commas or new lines."></textarea>
         <div class="small" id="trWordCount"></div>
         <div class="muted small">Helps Whisper spell these words, on both tracks. Keep it short. If it starts inserting words nobody said, switch it off and redo the clip to compare.</div></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trSrt"><span>Save subtitle files (.srt) too, with one word per subtitle</span></label></div>
-      <div class="field"><div class="lab muted small">Where transcripts go</div><select id="trWhere" class="sel"><option value="beside">Beside each clip</option><option value="one">All in one folder</option></select>
-        <div class="muted small" id="trWhereNote" style="margin-top:8px"></div>
-        <div class="folderf"><div class="path" id="trFolderPath"></div><button class="linkbtn" id="trFolderBtn">Change</button><button class="linkbtn" id="trFolderReset">Reset</button></div></div>
+      <div class="field"><div class="lab muted small">Where transcripts go</div>
+        <div class="folderf"><div class="path" id="trFolderPath"></div><button class="linkbtn" id="trFolderBtn">Change</button><button class="linkbtn" id="trFolderReset">Reset</button></div>
+        <div class="muted small" style="margin-top:8px">Clips go into the folder Clips inside it, and whole recordings into Recordings. Transcripts you already have stay where they are.</div></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trZip"><span>Zip each video's transcripts together<br><span class="muted small">One zip file per video, with everything written about it. The video itself is never in it. Off: the same files, loose. This is for new transcripts only.</span></span></label></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trTidy"><span>Move transcripts over 30 days old to the Recycle Bin<br><span class="muted small">Only in the folder above. Transcripts you've corrected stay, and videos are never touched. A video whose transcript was cleared isn't transcribed again by itself.</span></span></label>
+        <div class="muted small" id="trCleared"></div></div>
       <div class="trtwo">
         <div class="field"><div class="lab muted small">Also wait for these programs</div><textarea id="trGames" rows="2" spellcheck="false" placeholder="mygame.exe"></textarea></div>
         <div class="field"><div class="lab muted small">Don't wait for these</div><textarea id="trNotGames" rows="2" spellcheck="false" placeholder="notagame.exe"></textarea></div>
       </div>
       <div class="muted small">Games from Steam, Epic, Riot, GOG, Xbox, EA, Ubisoft and Rockstar are noticed by their folder, others if Windows knows them as games. Add any that are missed, one per line.</div>
-      <div class="field" style="margin-top:18px"><label class="chk"><input type="checkbox" id="trNew"><span>Experimental: transcribe new videos when Clip Creator opens<br><span class="muted small">Each time it opens, videos added to your library folder since the last time go into the queue. Videos that are there when you switch this on aren't included, and a video that's still being recorded waits until the next time.</span></span></label></div>
     </div>
     <div data-pane="markers" class="hidden">
       <p class="muted" style="margin-top:4px">Press the marker key while watching to mark a moment. The key is <b>Add marker</b> under Shortcut keys. The times are also saved beside the recording as <code>&lt;name&gt;.moments.json</code>, in seconds from its start, and a clip you export gets its own file with the times inside that clip. Turning a marker into a section uses this much video around it (then snaps to keyframes, so it can be a little more):</p>
