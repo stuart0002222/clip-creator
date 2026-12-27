@@ -1,0 +1,628 @@
+//! Whisper itself: installing it into the app's own folder, and running it.
+//!
+//! The Whisper folder holds a private copy of Python with WhisperX (python), the models
+//! (models) and the script that does the work (worker.py, built into the exe). It's put next to
+//! Clip Creator.exe, or in %LOCALAPPDATA%\ClipCreator if that folder can't be written to.
+//! Nothing outside it is changed, and deleting it removes Whisper completely.
+
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::app::*;
+use crate::tools::*;
+use crate::util::*;
+
+pub const MODELS: [&str; 2] = ["large-v3", "large-v3-turbo"];
+const WORKER: &str = include_str!("../whisper/worker.py");
+const REQUIREMENTS: &str = include_str!("../whisper/requirements.txt");
+/// Python from python.org, as published on nuget.org (runs from any folder, no installer).
+const PYTHON_URL: &str =
+    "https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg";
+const PYTHON_SHA256: &str = "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8";
+/// PyTorch with the graphics card libraries (CUDA 12.8), so no NVIDIA toolkit is needed.
+const TORCH_INDEX: &str = "https://download.pytorch.org/whl/cu128";
+const PACKAGES: [&str; 3] = [
+    "torch==2.8.0+cu128",
+    "torchaudio==2.8.0+cu128",
+    "torchvision==0.23.0+cu128",
+];
+/// Free space the install needs, with room for unpacking.
+const NEEDS_BYTES: i64 = 15_000_000_000;
+/// The longest path inside the Whisper folder is about 155 characters, and Windows stops at 259.
+const LONGEST_ROOT: usize = 100;
+
+// ---------------------------------------------------------------------------------------------
+// Folders
+// ---------------------------------------------------------------------------------------------
+
+fn can_write(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let t = dir.join(".clipcreator-write-test");
+    let ok = std::fs::write(&t, b"").is_ok();
+    let _ = std::fs::remove_file(&t);
+    ok
+}
+
+/// A folder next to the app, or in %LOCALAPPDATA%\ClipCreator if the app's folder is read-only.
+pub fn app_folder(name: &str) -> PathBuf {
+    if can_write(&paths().exe_dir) {
+        paths().exe_dir.join(name)
+    } else {
+        local_folder(name)
+    }
+}
+
+fn local_folder(name: &str) -> PathBuf {
+    paths()
+        .thumb_dir
+        .parent()
+        .unwrap_or(&paths().exe_dir)
+        .join(name)
+}
+
+fn has_packages(root: &Path) -> bool {
+    root.join("packages.ok").is_file()
+}
+
+/// Where Whisper is, or where it would be installed.
+pub fn root() -> PathBuf {
+    if let Some(d) = std::env::var_os("CLIPCREATOR_WHISPER") {
+        return PathBuf::from(d);
+    }
+    let next_to_app = paths().exe_dir.join("Whisper");
+    if has_packages(&next_to_app) {
+        return next_to_app;
+    }
+    // a new version unzipped into another folder keeps using the Whisper of the old one
+    let last = lock(&st().cfg).whisper_dir.clone();
+    if !last.is_empty() && has_packages(Path::new(&last)) {
+        return PathBuf::from(last);
+    }
+    let d = app_folder("Whisper");
+    if d.display().to_string().chars().count() > LONGEST_ROOT {
+        return local_folder("Whisper");
+    }
+    d
+}
+
+fn python(root: &Path) -> PathBuf {
+    match std::env::var_os("CLIPCREATOR_WHISPER_PYTHON") {
+        Some(p) => PathBuf::from(p),
+        None => root.join("python").join("python.exe"),
+    }
+}
+
+fn packages_version() -> String {
+    let mut h = Sha256::new();
+    h.update(REQUIREMENTS.as_bytes());
+    h.update(PACKAGES.join(" ").as_bytes());
+    h.update(PYTHON_SHA256.as_bytes());
+    hex(&h.finalize())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn has_model(root: &Path, model: &str) -> bool {
+    root.join("models").join(model).join("downloaded.ok").is_file()
+}
+
+/// Ready to transcribe with this model?
+pub fn ready(model: &str) -> bool {
+    let r = root();
+    has_packages(&r) && has_model(&r, model)
+}
+
+fn folder_size(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    rd.flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => folder_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Installing
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Install {
+    running: bool,
+    phase: String,
+    /// 0 to 1, or -1 when there's no telling
+    progress: f64,
+    error: String,
+    warning: String,
+    pid: Option<u32>,
+}
+
+static INSTALL: Mutex<Option<Install>> = Mutex::new(None);
+static CANCEL: AtomicBool = AtomicBool::new(false);
+
+fn install<R>(f: impl FnOnce(&mut Install) -> R) -> R {
+    f(lock(&INSTALL).get_or_insert_with(Install::default))
+}
+
+pub fn installing() -> bool {
+    install(|i| i.running)
+}
+
+pub fn status() -> Value {
+    let r = root();
+    let mut v = install(|i| {
+        json!({ "installing": i.running, "phase": i.phase, "progress": i.progress,
+                "error": i.error, "warning": i.warning })
+    });
+    v["folder"] = json!(r.display().to_string());
+    v["installed"] = json!(has_packages(&r));
+    v["outdated"] = json!(std::fs::read_to_string(r.join("packages.ok"))
+        .map(|t| t.trim() != packages_version())
+        .unwrap_or(false));
+    v["models"] = json!(MODELS
+        .iter()
+        .filter(|m| has_model(&r, m))
+        .collect::<Vec<_>>());
+    v
+}
+
+fn go() -> Result<(), String> {
+    if CANCEL.load(Ordering::SeqCst) || stopping() {
+        Err("Stopped".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn phase(text: &str, progress: f64) {
+    install(|i| {
+        i.phase = text.into();
+        i.progress = progress;
+    });
+}
+
+/// Installs whatever is still missing for this model, in the background.
+pub fn start_install(model: &str) -> Result<(), String> {
+    if !MODELS.contains(&model) {
+        return Err("Unknown model".into());
+    }
+    let busy = install(|i| {
+        let was = i.running;
+        if !was {
+            *i = Install {
+                running: true,
+                phase: "Starting".into(),
+                progress: -1.0,
+                ..Default::default()
+            };
+        }
+        was
+    });
+    if busy {
+        return Err("Whisper is already being installed".into());
+    }
+    CANCEL.store(false, Ordering::SeqCst);
+    let model = model.to_string();
+    spawn_named("whisper install", move || {
+        let r = std::panic::catch_unwind(|| run_install(&model))
+            .unwrap_or_else(|_| Err("The install stopped unexpectedly".into()));
+        install(|i| {
+            i.running = false;
+            i.pid = None;
+            i.phase.clear();
+            if let Err(e) = r {
+                i.error = if CANCEL.load(Ordering::SeqCst) {
+                    "Stopped. Install again to carry on.".into()
+                } else {
+                    e
+                };
+            }
+        });
+    });
+    Ok(())
+}
+
+pub fn cancel_install() {
+    CANCEL.store(true, Ordering::SeqCst);
+    if let Some(pid) = install(|i| i.pid) {
+        kill_pid(pid);
+    }
+}
+
+fn run_install(model: &str) -> Result<(), String> {
+    let r = root();
+    std::fs::create_dir_all(&r).map_err(|e| format!("Can't create {}: {e}", r.display()))?;
+    if cfg!(not(windows)) && std::env::var_os("CLIPCREATOR_WHISPER_PYTHON").is_none() {
+        return Err("Whisper can only be installed on Windows".into());
+    }
+    let marker = r.join("packages.ok");
+    let current = std::fs::read_to_string(&marker)
+        .map(|t| t.trim() == packages_version())
+        .unwrap_or(false);
+    let tmp = r.join("tmp");
+    let res = (|| {
+        if !current {
+            let free = free_space(&r.display().to_string());
+            if free >= 0 && free < NEEDS_BYTES {
+                return Err(format!(
+                    "Whisper needs about {} GB free on this drive, and there's {} GB.",
+                    NEEDS_BYTES / 1_000_000_000,
+                    free / 1_000_000_000
+                ));
+            }
+            let _ = std::fs::remove_dir_all(&tmp);
+            std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+            if !python(&r).is_file() {
+                get_python(&r, &tmp)?;
+            }
+            go()?;
+            let pip = [
+                "-I", "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
+                "--no-cache-dir", "--no-deps", "--only-binary", ":all:",
+            ];
+            let mut a: Vec<String> = pip.iter().map(|x| x.to_string()).collect();
+            a.extend(["--index-url".to_string(), TORCH_INDEX.to_string()]);
+            a.extend(PACKAGES.iter().map(|x| x.to_string()));
+            phase("Step 2 of 4: downloading the graphics card libraries (about 3.5 GB, the longest step)", -1.0);
+            python_step(&r, &tmp, &a)?;
+            let req = tmp.join("requirements.txt");
+            std::fs::write(&req, REQUIREMENTS).map_err(|e| e.to_string())?;
+            let mut a: Vec<String> = pip.iter().map(|x| x.to_string()).collect();
+            a.extend(["--index-url", "https://pypi.org/simple", "--require-hashes", "-r"].map(String::from));
+            a.push(req.display().to_string());
+            phase("Step 3 of 4: installing WhisperX", -1.0);
+            python_step(&r, &tmp, &a)?;
+            let c = worker_answer(&r, &tmp, &["--check"])?;
+            if c["cuda"].as_bool() != Some(true) {
+                install(|i| i.warning = "Whisper is installed, but it can't use an NVIDIA graphics card here. Update the NVIDIA driver and try again.".into());
+            }
+            std::fs::write(&marker, packages_version()).map_err(|e| e.to_string())?;
+        }
+        go()?;
+        if !has_model(&r, model) {
+            std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+            let folder = r.join("models").join(model);
+            let size = if model == "large-v3" { 3.09e9 } else { 1.62e9 };
+            let text = format!("Step 4 of 4: downloading the {model} model ({:.1} GB)", size / 1e9);
+            phase(&text, 0.0);
+            let done = std::sync::Arc::new(AtomicBool::new(false));
+            let (d2, f2) = (done.clone(), folder.clone());
+            std::thread::spawn(move || {
+                while !d2.load(Ordering::SeqCst) {
+                    phase(&text, (folder_size(&f2) as f64 / size).min(0.99));
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            });
+            let got = worker_answer(&r, &tmp, &["--fetch", model]);
+            done.store(true, Ordering::SeqCst);
+            got?;
+            std::fs::write(folder.join("downloaded.ok"), b"").map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    res?;
+    let mut c = lock(&st().cfg);
+    c.whisper_dir = r.display().to_string();
+    c.save();
+    Ok(())
+}
+
+/// Downloads Python, checks it's the exact file expected, and unpacks it.
+fn get_python(root: &Path, tmp: &Path) -> Result<(), String> {
+    phase("Step 1 of 4: downloading Python", 0.0);
+    let mut resp = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(600))
+        .build()
+        .and_then(|c| c.get(PYTHON_URL).send())
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Couldn't download Python: {e}"))?;
+    let total = resp.content_length().unwrap_or(14_500_000) as f64;
+    let mut data = Vec::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        go()?;
+        let n = resp
+            .read(&mut buf)
+            .map_err(|e| format!("Couldn't download Python: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&buf[..n]);
+        phase("Step 1 of 4: downloading Python", (data.len() as f64 / total).min(1.0));
+    }
+    if hex(&Sha256::digest(&data)) != PYTHON_SHA256 {
+        return Err("The Python download was damaged. Try again.".into());
+    }
+    let zip = tmp.join("python.zip");
+    std::fs::write(&zip, &data).map_err(|e| e.to_string())?;
+    // Windows' own tar.exe opens zip files too
+    let tar = Path::new(&std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()))
+        .join("System32\\tar.exe");
+    let out = run_tool(
+        &tar,
+        &[
+            "-xf".into(),
+            zip.display().to_string(),
+            "-C".into(),
+            tmp.display().to_string(),
+            "tools".into(),
+        ],
+        None,
+        None,
+    )?;
+    if out.code != 0 {
+        return Err(format!("Couldn't unpack Python: {}", out.err));
+    }
+    let to = root.join("python");
+    let _ = std::fs::remove_dir_all(&to);
+    std::fs::rename(tmp.join("tools"), &to).map_err(|e| format!("Couldn't unpack Python: {e}"))
+}
+
+/// The Whisper folder's Python, hidden, at low priority and kept to its own folder.
+fn command(root: &Path, tmp: Option<&Path>) -> std::process::Command {
+    let was = LOW_PRIORITY.with(|l| l.replace(true));
+    let mut c = hidden_command(&python(root));
+    LOW_PRIORITY.with(|l| l.set(was));
+    if let Some(t) = tmp {
+        c.env("TEMP", t).env("TMP", t);
+    }
+    for k in ["PYTHONPATH", "PYTHONHOME", "PIP_CONFIG_FILE"] {
+        c.env_remove(k);
+    }
+    c.env("PYTHONUTF8", "1");
+    c
+}
+
+fn python_step(root: &Path, tmp: &Path, args: &[String]) -> Result<String, String> {
+    go()?;
+    let log = root.join("install.log");
+    let err = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .map_err(|e| e.to_string())?;
+    let mut child = command(root, Some(tmp))
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(err)
+        .spawn()
+        .map_err(|e| format!("Couldn't start Python: {e}"))?;
+    let pid = child.id();
+    lock(children()).insert(pid);
+    install(|i| i.pid = Some(pid));
+    if go().is_err() {
+        kill_pid(pid);
+    }
+    let mut out = String::new();
+    if let Some(mut o) = child.stdout.take() {
+        let _ = o.read_to_string(&mut out);
+    }
+    let status = child.wait();
+    lock(children()).remove(&pid);
+    install(|i| i.pid = None);
+    go()?;
+    if status.map(|s| s.success()).unwrap_or(false) {
+        return Ok(out);
+    }
+    if let Some(m) = json_lines(&out).iter().find_map(|v| v["message"].as_str()) {
+        return Err(m.to_string());
+    }
+    Err(format!(
+        "{} (details in {})",
+        last_line(&log).unwrap_or_else(|| "That step failed".into()),
+        log.display()
+    ))
+}
+
+fn worker_answer(root: &Path, tmp: &Path, args: &[&str]) -> Result<Value, String> {
+    let mut a = worker_args(root)?;
+    a.extend(args.iter().map(|x| x.to_string()));
+    let out = python_step(root, tmp, &a)?;
+    json_lines(&out)
+        .pop()
+        .ok_or_else(|| "Whisper gave no answer".into())
+}
+
+fn worker_args(root: &Path) -> Result<Vec<String>, String> {
+    let w = root.join("worker.py");
+    std::fs::write(&w, WORKER).map_err(|e| format!("Can't write to {}: {e}", root.display()))?;
+    Ok(vec![
+        "-I".into(),
+        "-u".into(),
+        w.display().to_string(),
+        "--root".into(),
+        root.display().to_string(),
+    ])
+}
+
+fn json_lines(t: &str) -> Vec<Value> {
+    t.lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn last_line(p: &Path) -> Option<String> {
+    let b = std::fs::read(p).ok()?;
+    let t = String::from_utf8_lossy(&b);
+    t.lines()
+        .map(|l| l.trim())
+        .rfind(|l| !l.is_empty())
+        .map(|l| l.chars().take(300).collect())
+}
+
+/// Deletes Whisper and its models (only the things the install made).
+pub fn uninstall() -> Result<(), String> {
+    if installing() {
+        return Err("Stop the install first".into());
+    }
+    let r = root();
+    let _ = std::fs::remove_file(r.join("packages.ok"));
+    for d in ["python", "models", "tmp"] {
+        let p = r.join(d);
+        if p.exists() {
+            std::fs::remove_dir_all(&p).map_err(|e| format!("Couldn't delete {}: {e}", p.display()))?;
+        }
+    }
+    for f in ["worker.py", "worker.log", "install.log"] {
+        let _ = std::fs::remove_file(r.join(f));
+    }
+    let _ = std::fs::remove_dir(&r); // only if nothing else is in there
+    Ok(())
+}
+
+/// Measures a word list with the model's own tokenizer: (length, limit). None if no model has
+/// been downloaded yet, so it can't be measured.
+pub fn count_words(words: &str) -> Option<(i64, i64)> {
+    let r = root();
+    let model = MODELS.iter().find(|m| ready(m))?;
+    let mut a = worker_args(&r).ok()?;
+    a.extend(["--count".to_string(), model.to_string()]);
+    let mut child = command(&r, None)
+        .args(&a)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let _ = child.stdin.take()?.write_all(words.as_bytes());
+    let out = child.wait_with_output().ok()?;
+    let v = json_lines(&String::from_utf8_lossy(&out.stdout)).pop()?;
+    Some((v["count"].as_i64()?, v["limit"].as_i64()?))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Running
+// ---------------------------------------------------------------------------------------------
+
+/// A running Whisper. Ending it is what frees the graphics card's memory.
+pub struct Whisper {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    answers: Receiver<Value>,
+    log: PathBuf,
+}
+
+impl Whisper {
+    pub fn start() -> Result<Whisper, String> {
+        let r = root();
+        let args = worker_args(&r)?;
+        let log = r.join("worker.log");
+        let err = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+        let mut child = command(&r, None)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(err)
+            .spawn()
+            .map_err(|e| format!("Couldn't start Whisper: {e}"))?;
+        lock(children()).insert(child.id());
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let (tx, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            if let Some(o) = stdout {
+                for l in std::io::BufReader::new(o).lines().map_while(Result::ok) {
+                    if let Ok(v) = serde_json::from_str::<Value>(&l) {
+                        if tx.send(v).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        Ok(Whisper {
+            child,
+            stdin,
+            answers,
+            log,
+        })
+    }
+
+    /// Transcribes one track. `keep_going` is asked twice a second; an error from it stops
+    /// Whisper on the spot. Returns the segments, timed from the start of the audio.
+    pub fn transcribe(
+        &mut self,
+        audio: &Path,
+        model: &str,
+        words: &str,
+        gpu_use: &str,
+        on_progress: &dyn Fn(f64, &str),
+        keep_going: &mut dyn FnMut() -> Result<(), String>,
+    ) -> Result<Value, String> {
+        let id = format!("{}", TOKENS.fetch_add(1, Ordering::SeqCst));
+        let job = json!({ "id": id, "audio": audio.display().to_string(), "model": model, "words": words, "use": gpu_use });
+        let sent = self
+            .stdin
+            .as_mut()
+            .map(|i| writeln!(i, "{job}").and_then(|_| i.flush()).is_ok());
+        if sent != Some(true) {
+            return Err(self.died());
+        }
+        let mut seen = VecDeque::new();
+        loop {
+            keep_going()?;
+            match self.answers.recv_timeout(Duration::from_millis(500)) {
+                Ok(v) => seen.push_back(v),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return Err(self.died()),
+            }
+            while let Some(v) = seen.pop_front() {
+                let message = || v["message"].as_str().unwrap_or("Whisper failed").to_string();
+                match v["event"].as_str() {
+                    Some("fatal") => return Err(message()),
+                    _ if v["id"].as_str() != Some(id.as_str()) => {}
+                    Some("progress") => on_progress(
+                        v["value"].as_f64().unwrap_or(0.0),
+                        v["phase"].as_str().unwrap_or(""),
+                    ),
+                    Some("result") => return Ok(v["segments"].clone()),
+                    Some("error") => return Err(message()),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn died(&self) -> String {
+        format!(
+            "Whisper stopped unexpectedly: {} (details in {})",
+            last_line(&self.log).unwrap_or_else(|| "no message".into()),
+            self.log.display()
+        )
+    }
+
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for Whisper {
+    fn drop(&mut self) {
+        self.stdin = None;
+        let pid = self.child.id();
+        if self.alive() {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+        lock(children()).remove(&pid);
+    }
+}

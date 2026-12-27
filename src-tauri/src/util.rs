@@ -19,9 +19,12 @@ pub struct Paths {
     /// Exports kept only until Immich confirms the upload ("Immich only"). Unlike work_dir,
     /// this is not cleared at startup, so a clip waiting to upload survives a restart.
     pub pending_dir: PathBuf,
+    /// Sound copied out of Immich-only clips, until it's transcribed. Also kept over restarts.
+    pub sound_dir: PathBuf,
     pub settings: PathBuf,
     pub history: PathBuf,
     pub queue: PathBuf,
+    pub transcripts: PathBuf,
 }
 
 pub static PATHS: OnceLock<Paths> = OnceLock::new();
@@ -49,16 +52,19 @@ pub fn paths() -> &'static Paths {
         let thumb_dir = local.join("thumbs");
         let work_dir = std::env::temp_dir().join("ClipCreatorApp");
         let pending_dir = local.join("waiting-for-immich");
-        for d in [&data_dir, &thumb_dir, &work_dir, &pending_dir] {
+        let sound_dir = local.join("waiting-for-whisper");
+        for d in [&data_dir, &thumb_dir, &work_dir, &pending_dir, &sound_dir] {
             let _ = std::fs::create_dir_all(d);
         }
         Paths {
             settings: data_dir.join("ClipCreator.settings.json"),
             history: data_dir.join("ClipCreator.history.jsonl"),
             queue: data_dir.join("ClipCreator.queue.json"),
+            transcripts: data_dir.join("ClipCreator.transcripts.json"),
             exe_dir,
             thumb_dir,
             pending_dir,
+            sound_dir,
             work_dir,
         }
     })

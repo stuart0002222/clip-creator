@@ -125,6 +125,7 @@ $('#lib').addEventListener('contextmenu', e => {
   const items = many ? [
     { head: `${many.length} recordings selected` },
     { icon: '&#9635;', label: 'Export selected whole…', run: () => $('#selExport').click() },
+    { icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe(targets) },
     { icon: '&#8635;', label: 'Remake previews', run: () => remakeThumbs(targets) },
     'sep',
     { icon: '&#9745;', label: 'Select all', key: 'Ctrl+A', run: selectAll },
@@ -136,6 +137,7 @@ $('#lib').addEventListener('contextmenu', e => {
     { icon: '&#9998;', label: 'Open in editor', disabled: !!f.queued, run: () => openFile(path) },
     { icon: '&#9654;', label: 'Play in default player', run: () => openExternal(path) },
     { icon: '&#9635;', label: 'Export whole…', disabled: !!f.queued, run: () => { L.sel = new Set([path]); applySel(); $('#selExport').click(); } },
+    { icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe([path]) },
     { icon: '&#128193;', label: 'Show in folder', run: () => api('/api/reveal', { path }).catch(() => {}) },
     'sep',
     { icon: L.sel.has(path) ? '&#9744;' : '&#9745;', label: L.sel.has(path) ? 'Deselect' : 'Select for export', run: () => { toggleSel(path); L.lastClicked = path; updateLibInfo(); } },
@@ -165,6 +167,7 @@ $('#qlist').addEventListener('contextmenu', e => {
   if (out) items.push(
     { icon: '&#9654;', label: j.assetId ? 'Play the file' : 'Play', run: () => openExternal(j.output) },
     { icon: '&#128193;', label: 'Show in folder', run: () => api('/api/reveal', { path: j.output }).catch(() => {}) },
+    ...(j.local !== false ? [{ icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe([j.output]) }] : []),
     { icon: '&#10697;', label: 'Copy file path', run: () => copyText(j.output, 'Path') });
   else items.push({ icon: '&#128193;', label: 'Show original in folder', run: () => api('/api/reveal', { path: j.source }).catch(() => {}) });
   items.push('sep');

@@ -8,6 +8,7 @@ mod bgprep;
 mod editor;
 mod export;
 mod extras;
+mod games;
 mod hdrfix;
 mod immich;
 mod library;
@@ -18,7 +19,9 @@ mod queue;
 mod server;
 mod settings;
 mod tools;
+mod transcribe;
 mod util;
+mod whisper;
 
 use std::sync::OnceLock;
 
@@ -48,10 +51,12 @@ fn start_background() {
     editor::clear_work_dir();
     settings::update_creds();
     queue::load();
+    transcribe::load();
     app::spawn_named("thumbnails", library::thumb_worker);
     app::spawn_named("export lane", queue::export_lane);
     app::spawn_named("upload lane", queue::upload_lane);
     app::spawn_named("queue saver", queue::saver);
+    app::spawn_named("transcript lane", transcribe::lane);
     app::spawn_named("background prep", bgprep::worker);
 }
 
@@ -62,6 +67,7 @@ fn shutdown() {
         return;
     }
     st().stop.store(true, Ordering::SeqCst);
+    whisper::cancel_install();
     // stop whatever is running; interrupted items go back to waiting
     for (j, f) in queue::snapshot() {
         f.cancel.store(true, Ordering::SeqCst);
@@ -105,6 +111,7 @@ fn shutdown() {
         }
     }
     queue::save();
+    transcribe::save();
     tools::kill_all_children();
     std::thread::sleep(Duration::from_millis(300));
     editor::clear_work_dir();

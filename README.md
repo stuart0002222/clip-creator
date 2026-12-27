@@ -68,6 +68,20 @@ queue.
   clip together). Test connection
   checks the ones it can without uploading anything.
 
+**Transcripts**
+- After a clip is saved, your microphone and Discord tracks can be transcribed separately with
+  Whisper large-v3, on your own PC. Nothing is uploaded. Each word gets a start, an end and a
+  confidence, in `<clip>.mic.json` and `<clip>.discord.json` beside the clip. Optional `.srt` files
+  have one word per subtitle.
+- Install it with one button in Settings > Transcripts (NVIDIA graphics card needed). Choose the
+  tracks there (you can listen to each one), the model, how hard the graphics card works, and a
+  short word list of names and slang.
+- It runs in its own lane, one clip at a time, next to exports and uploads. It waits while a game is
+  running, unless you press **Transcribe now**, and frees the graphics memory when it's done.
+- Transcribe existing clips from the Queue's Transcripts tab, or right-click recordings in the Library.
+- **Immich only** clips have their sound copied out before the upload, and their transcripts go into
+  the `Transcripts` folder next to the app (you can change it).
+
 **Look and feel**
 - A dark "Cinema" design: floating panels, one violet accent, and short fades for screens,
   menus, dialogs and toasts. Animations switch off when Windows' "Animation effects" setting
@@ -140,6 +154,7 @@ Thumbnails and keyframe lists are already shared (`%LOCALAPPDATA%\ClipCreator\th
 | `ui/js/export.js` | The export panel: game name, output folder, add to queue |
 | `ui/js/hdrfix.js` | Fix washed-out HDR: the options and the live preview |
 | `ui/js/queue.js` | The queue screen |
+| `ui/js/transcripts.js` | Transcripts: the Queue's tab, adding clips, the settings |
 | `ui/js/settings.js` | The settings window |
 | `ui/js/player.js` | Auto-next, volume and audio tracks, full screen |
 | `ui/js/menus.js` | Deleting (with Undo), right-click menus, window behaviour |
@@ -164,13 +179,21 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `export.rs` | Lossless clip cutting and joining, whole-recording exports |
 | `hdrfix.rs` | Fix washed-out HDR: converting to SDR, or correcting the colour labels |
 | `immich.rs` | Immich uploads and albums |
+| `transcribe.rs` | Transcripts: their queue and lane, reading one track, the files they're saved in |
+| `whisper.rs` | Installing Whisper into the app's folder, and running it |
+| `games.rs` | Is a game running? (transcribing waits for it) |
 | `media.rs` | Reading video details: length, tracks, keyframes, frame grabs |
 | `tools.rs` | Running ffmpeg / ffprobe |
 | `naming.rs` | Recording dates (file name, inside the file, Modified, Created), time zone, name template |
 | `util.rs` | Folders, JSON files, file ids, moving files, history |
 | `platform.rs` | Windows bits: API key encryption, Recycle Bin, Explorer, shortcuts, notifications |
 
-Settings, history and the queue: `%APPDATA%\ClipCreator`. Temporary working copies:
+`src-tauri/whisper/` has the Python script that runs Whisper (`worker.py`) and the exact packages it's
+installed with (`requirements.txt`). Both are built into the exe.
+
+Settings, history and the queues: `%APPDATA%\ClipCreator`. Whisper and its models: `Whisper`, and
+Immich-only transcripts: `Transcripts`, both next to `Clip Creator.exe` (or in
+`%LOCALAPPDATA%\ClipCreator` if that folder can't be written to). `build-portable.cmd` keeps both. Temporary working copies:
 `%TEMP%\ClipCreatorApp` (cleared on start and exit).
 
 ## How the lossless cut works
@@ -183,6 +206,10 @@ recordings are first copied to MP4 (also lossless), because cutting MP4 is exact
 ## Licence
 
 Clip Creator is released under the [MIT licence](LICENSE).
+
+Whisper isn't part of the download. If you install it from Settings, it comes from python.org's
+package, PyTorch, PyPI and Hugging Face, each under its own licence (WhisperX is BSD, faster-whisper
+and the Whisper models are MIT).
 
 The portable zip also contains `ffmpeg.exe` and `ffprobe.exe` from
 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/). They are separate programs licensed under the

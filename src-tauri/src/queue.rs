@@ -337,6 +337,13 @@ pub fn export_lane() {
             }
         }))
         .unwrap_or_else(|_| Err("The export stopped unexpectedly".into()));
+        if res.is_ok() {
+            // Before the upload may start: an Immich-only clip is deleted after it, so its sound
+            // is copied out now. Whatever goes wrong here never affects the clip.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::transcribe::after_export(&jr)
+            }));
+        }
         let mut j = lock(&jr);
         j.phase.clear();
         j.pid = None;

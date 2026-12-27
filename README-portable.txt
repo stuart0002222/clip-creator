@@ -24,8 +24,19 @@ Queue    - exports and Immich uploads run in the background while you keep worki
            Switch off "Save to a folder" to send exports straight to Immich; the
            Queue's "In Immich" tab shows and plays what's already there.
 
-Settings, history and the queue are saved in %APPDATA%\ClipCreator, so replacing this
-folder with a newer version keeps them. Thumbnails are cached in
+Transcripts - turn your microphone and Discord tracks into text with a time for every word,
+           on this PC only. Install Whisper under Settings > Transcripts (needs an NVIDIA
+           graphics card, about 7 GB to download). Choose which audio track is your
+           microphone and which is Discord, then switch on automatic transcripts, or
+           right-click a recording and choose Transcribe. Each clip gets
+           <clip name>.mic.json and <clip name>.discord.json beside it. Clips that only go
+           to Immich get theirs in the Transcripts folder here. The Queue's Transcripts tab
+           shows how they're doing. They wait while a game is running.
+
+Updating - unzip the new version over this folder. Settings, history and the queue are saved
+           in %APPDATA%\ClipCreator, and Whisper and your transcripts stay in this folder in
+           "Whisper" and "Transcripts". Don't delete those two folders with the old version.
+Thumbnails are cached in
 %LOCALAPPDATA%\ClipCreator\thumbs.
 
 Licences are in the "licenses" folder: Clip Creator is MIT. ffmpeg.exe and ffprobe.exe are

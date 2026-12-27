@@ -9,12 +9,15 @@ const IM = { tab: 'jobs', scope: '', items: [], next: null, loading: false, load
 function showQueueTab(tab) {
   IM.tab = tab;
   document.querySelectorAll('#qtabs button').forEach(b => b.classList.toggle('on', b.dataset.qtab === tab));
-  const im = tab === 'immich';
-  $('#qlist').classList.toggle('hidden', im);
+  const im = tab === 'immich', tr = tab === 'transcripts';
+  $('#qlist').classList.toggle('hidden', im || tr);
+  $('#trView').classList.toggle('hidden', !tr);
   $('#imView').classList.toggle('hidden', !im);
-  document.querySelectorAll('.qjobsonly').forEach(x => x.classList.toggle('hidden', im));
+  document.querySelectorAll('.qjobsonly').forEach(x => x.classList.toggle('hidden', im || tr));
+  document.querySelectorAll('.qtronly').forEach(x => x.classList.toggle('hidden', !tr));
   document.querySelectorAll('.qimonly').forEach(x => x.classList.toggle('hidden', !im));
-  if (im) {
+  if (tr) { $('#qnote').classList.add('hidden'); renderTranscripts(); pollTranscriptsSoon(0); }
+  else if (im) {
     $('#qnote').classList.add('hidden');
     $('#imScope').classList.toggle('hidden', !cfg.immichAlbum);
     if (!IM.scope) IM.scope = cfg.immichAlbum ? 'album' : 'all';

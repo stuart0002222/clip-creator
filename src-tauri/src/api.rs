@@ -66,6 +66,12 @@ pub fn handle(mut req: Request) {
             send_range(req, path)
         }
 
+        "/media/listen" => {
+            let n = query(&url, "track").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+            let f = paths().work_dir.join(format!("listen-{n}.m4a"));
+            send_range(req, Some(f.display().to_string()))
+        }
+
         "/api/state" => {
             let mut s = settings::get_state();
             s["openPath"] = match lock(&st().pending_open).take() {
@@ -381,6 +387,7 @@ pub fn handle(mut req: Request) {
             std::thread::spawn(move || crate::platform::notify(&title, &text));
             ok(req)
         }
+        p if p.starts_with("/api/tr/") => transcripts(req, &p["/api/tr/".len()..].to_string()),
         "/api/open" => open(req),
         "/api/delete" => delete(req),
         "/api/rethumb" => {
@@ -941,4 +948,111 @@ pub fn names(mut req: Request) {
         }
     });
     send_json(req, json!({ "names": out }), 200)
+}
+
+/// Transcripts and Whisper (see transcribe.rs and whisper.rs).
+fn transcripts(mut req: Request, what: &str) {
+    use crate::{transcribe as tr, whisper};
+    let b = body(&mut req);
+    let text = |k: &str| b[k].as_str().unwrap_or("").to_string();
+    let list = |k: &str| -> Vec<String> {
+        arr(&b[k])
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect()
+    };
+    let model = || lock(&st().cfg).tr_model.clone();
+    let r: Result<Value, String> = match what {
+        "view" => Ok(tr::view()),
+        "action" => tr::action(&text("id"), &text("action")).map(|_| json!({ "ok": true })),
+        "scan" => Ok(tr::scan(&list("clips"))),
+        "add" => tr::add(
+            &list("clips"),
+            [b["mic"].as_i64().unwrap_or(0), b["discord"].as_i64().unwrap_or(0)],
+            b["redo"].as_bool().unwrap_or(false),
+        )
+        .map(|(added, skipped, queued)| json!({ "added": added, "skipped": skipped, "queued": queued })),
+        "pick" => {
+            // clips, a folder of clips, or the folder transcripts go into
+            let start = {
+                let c = lock(&st().cfg);
+                if c.output_folder.is_empty() { c.source_folder.clone() } else { c.output_folder.clone() }
+            };
+            let mut d = rfd::FileDialog::new();
+            if Path::new(&start).is_dir() {
+                d = d.set_directory(&start);
+            }
+            let folder = |d: rfd::FileDialog, t: &str| with_parent(d.set_title(t)).pick_folder();
+            Ok(match text("what").as_str() {
+                "folder" => match folder(d, "Folder with clips to transcribe") {
+                    Some(f) => json!({ "clips": tr::videos_in(&f), "folder": f.display().to_string() }),
+                    None => json!({ "canceled": true }),
+                },
+                "out" => match folder(d, "Where should transcripts go?") {
+                    Some(f) => json!({ "folder": f.display().to_string() }),
+                    None => json!({ "canceled": true }),
+                },
+                _ => {
+                    let d = d.set_title("Clips to transcribe").add_filter("Videos", &["mp4", "mkv"]);
+                    match with_parent(d).pick_files() {
+                        Some(f) => json!({ "clips": f.iter().map(|p| p.display().to_string()).collect::<Vec<_>>() }),
+                        None => json!({ "canceled": true }),
+                    }
+                }
+            })
+        }
+        "tracks" => Ok(tr::track_check(&text("clip"))),
+        "listen" => tr::listen(b["track"].as_i64().unwrap_or(0)).map(|(_, peak)| json!({ "peak": peak })),
+        "count" => Ok(match whisper::count_words(&tr::word_list(&text("words"))) {
+            Some((n, limit)) => json!({ "count": n, "limit": limit }),
+            None => json!({ "count": null }),
+        }),
+        "install" => whisper::start_install(&b["model"].as_str().map(String::from).unwrap_or_else(model))
+            .map(|_| json!({ "ok": true })),
+        "cancel-install" => {
+            whisper::cancel_install();
+            Ok(json!({ "ok": true }))
+        }
+        "uninstall" => whisper::uninstall().map(|_| json!({ "ok": true })),
+        "not-a-game" => {
+            let mut c = lock(&st().cfg);
+            let n = crate::games::clean_name(&text("name"));
+            c.tr_games.retain(|g| crate::games::clean_name(g) != n);
+            if !n.is_empty() && !c.tr_not_games.contains(&n) {
+                c.tr_not_games.push(n);
+            }
+            c.save();
+            Ok(c.transcripts())
+        }
+        "settings" => save_transcript_settings(&b),
+        _ => return fail(req, "not found", 404),
+    };
+    match r {
+        Ok(v) => send_json(req, v, 200),
+        Err(e) => fail(req, e, 400),
+    }
+}
+
+fn save_transcript_settings(b: &Value) -> Result<Value, String> {
+    let mut c = lock(&st().cfg).clone();
+    c.read_transcripts(b);
+    if c.tr_auto {
+        crate::transcribe::check_tracks([c.tr_mic, c.tr_discord])?;
+    }
+    // a list that's too long would be cut off without a word, so it isn't accepted
+    if b["words"].is_string() {
+        if let Some((n, limit)) =
+            crate::whisper::count_words(&crate::transcribe::word_list(&c.tr_words))
+        {
+            if n > limit {
+                return Err(format!(
+                    "The word list is too long for Whisper: {n} of {limit}. Take some words out."
+                ));
+            }
+        }
+    }
+    let mut now = lock(&st().cfg);
+    now.read_transcripts(b);
+    now.save();
+    Ok(now.transcripts())
 }
