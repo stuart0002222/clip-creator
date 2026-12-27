@@ -603,9 +603,12 @@ fn track(out: &str, role: &str) -> Result<Value, String> {
     }))
 }
 
-/// Both transcripts of a clip. `out` says where they are, "" = work it out.
+/// Both transcripts of a clip. `out` says where they are, "" = work it out. They can turn up
+/// somewhere else later (a whole recording's go into another folder), so when there's nothing at
+/// `out`, it's worked out again.
 pub fn load(clip: &str, out: &str) -> Value {
-    let out = if out.is_empty() { crate::transcribe::find_out(clip) } else { out.to_string() };
+    let there = ROLES.iter().any(|r| store::exists(out, &tail(r, "json")));
+    let out = if out.is_empty() || (!there && !clip.is_empty()) { crate::transcribe::find_out(clip) } else { out.to_string() };
     let _files = lock(&FILES);
     let tracks: Vec<Value> = ROLES
         .iter()
