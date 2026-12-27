@@ -1,6 +1,12 @@
 [workspace]
 members = ["src-tauri"]
 resolver = "2"
+exclude = ["vendor"]
+
+# tiny_http 0.12.0 with one fix: some connections were never answered when several opened at once
+# (see vendor/tiny_http/src/util/task_pool.rs)
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
 
 [profile.release]
 opt-level = 3

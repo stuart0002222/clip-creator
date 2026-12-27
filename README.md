@@ -94,10 +94,11 @@ queue.
 - Optional second opinion, off by default: NVIDIA's Parakeet (`parakeet-tdt-0.6b-v2`, CC BY 4.0, a 0.65 GB
   download) also listens to each track, on the processor. Its text goes into `<clip>.mic.parakeet.json` and
   `<clip>.discord.parakeet.json`, in the same layout, so the two can be compared.
-- **Check and correct:** press **Check transcript** in the queue or the right-click menu, or switch the editor's side
+- **Check and correct:** press **View transcript** in the queue or the right-click menu, or switch the editor's side
   panel to **Transcript**. Click a line to hear it, edit its words, take it out, and pick who said each Discord
   line from your list of names. Doubtful words are highlighted: Whisper was unsure (below 50%), the time may be
-  wrong, possibly made up, or Parakeet heard something else.
+  wrong, possibly made up, or Parakeet heard something else. Right-click those last ones to use Parakeet's words.
+- Right-click a clip or a finished transcript to save its transcript files as a zip.
 - Corrections go into the same `.json` (and `.srt`). Untouched words keep their times, and a retyped word takes the time of the one it
   replaces. The file as Whisper wrote it is kept as `<clip>.mic.original.json`, so every line can go back, and a
   redo asks before it replaces corrections. New fields, only there when used: `"speaker"` and `"checked"` on a
@@ -218,6 +219,9 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `naming.rs` | Recording dates (file name, inside the file, Modified, Created), time zone, name template |
 | `util.rs` | Folders, JSON files, file ids, moving files, history |
 | `platform.rs` | Windows bits: API key encryption, Recycle Bin, Explorer, shortcuts, notifications |
+
+`vendor/tiny_http/` is the web server library tiny_http 0.12.0 (MIT or Apache-2.0) with one fix, so the window can't
+hang when it opens several connections at once.
 
 `src-tauri/whisper/` has the Python script that runs Whisper (`worker.py`) and the exact packages it's
 installed with (`requirements.txt`). Both are built into the exe.

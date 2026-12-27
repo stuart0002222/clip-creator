@@ -18,6 +18,7 @@ function trStateLine(j) {
   if (j.state === 'done') return '<span class="qok">Done</span>' + (j.note ? `<div class="qwarn">Check it: ${esc(j.note)}.</div>` : '');
   if (j.state === 'failed') return `<span class="qerr">Failed: ${esc(j.error)}</span>`;
   if (j.state === 'canceled') return '<span class="qmuted">Canceled</span>';
+  if (j.second) return `<span class="qmuted">Whisper is done. Waiting for Parakeet's second opinion</span>`;
   return `<span class="qmuted">Waiting${j.now ? ', starts even if a game is running' : ''}</span>`;
 }
 function trItemHTML(j) {
@@ -26,7 +27,7 @@ function trItemHTML(j) {
   if (j.state === 'waiting' && !j.now) b.push(btn('now', 'Transcribe now', 'primary'));
   if (trActive(j)) b.push(btn('cancel', 'Cancel'));
   if (j.state === 'failed' || j.state === 'canceled') b.push(btn('retry', 'Retry', 'primary'));
-  if (j.file) b.push(btn('check', 'Check transcript', j.state === 'done' ? 'primary' : ''));
+  if (j.file) b.push(btn('check', 'View transcript', j.state === 'done' ? 'primary' : ''));
   if (j.file) b.push(btn('reveal', 'Show in folder'));
   if (j.canRedo && !trActive(j)) b.push(btn('redo', 'Redo'));
   if (j.state !== 'working') b.push(btn('remove', 'Remove'));
@@ -200,15 +201,15 @@ $('#trAddGo').onclick = async () => {
 // ---------- settings ----------
 function openTranscriptsPane() {
   const t = trSet();
-  $('#trAuto').checked = !!t.auto; $('#trWhole').checked = !!t.whole; $('#trNew').checked = !!t.newOnOpen;
+  $('#trAuto').checked = !!t.auto; $('#trWhole').checked = !!t.whole; $('#trOpen').checked = !!t.onOpen;
   trackOptions('#trMic', [], t.mic, 'Not set');
   trackOptions('#trDiscord', [], t.discord, 'Not set');
   $('#trModel').innerHTML = Object.entries(TR_MODELS).map(([id, [name]]) => `<option value="${id}"${id === t.model ? ' selected' : ''}>${name}</option>`).join('');
   $('#trGpu').value = t.gpu || 'balanced';
   $('#trWords').value = t.words || ''; $('#trWordsOn').checked = t.wordsOn !== false;
   $('#trSrt').checked = !!t.srt; $('#trSecond').checked = !!t.second;
-  $('#trWhere').value = t.oneFolder ? 'one' : 'beside';
-  TR.folder = t.folder || '';
+  $('#trZip').checked = t.zip !== false; $('#trTidy').checked = t.clearOld !== false;
+  TR.folder = t.folder || ''; TR.openFolder = t.openFolder || '';
   $('#trGames').value = toArr(t.games).join('\n'); $('#trNotGames').value = toArr(t.notGames).join('\n');
   $('#trErr').classList.add('hidden');
   $('#trTracks').innerHTML = '';
@@ -218,17 +219,31 @@ function openTranscriptsPane() {
 function transcriptsPaneValues() {
   const lines = s => $(s).value.split('\n').map(x => x.trim()).filter(Boolean);
   return {
-    auto: $('#trAuto').checked, whole: $('#trWhole').checked, newOnOpen: $('#trNew').checked, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
+    auto: $('#trAuto').checked, whole: $('#trWhole').checked, onOpen: $('#trOpen').checked, openFolder: TR.openFolder, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
     model: $('#trModel').value, gpu: $('#trGpu').value, words: $('#trWords').value, wordsOn: $('#trWordsOn').checked,
-    srt: $('#trSrt').checked, second: $('#trSecond').checked, oneFolder: $('#trWhere').value === 'one', folder: TR.folder, games: lines('#trGames'), notGames: lines('#trNotGames'),
+    srt: $('#trSrt').checked, second: $('#trSecond').checked, folder: TR.folder, zip: $('#trZip').checked, clearOld: $('#trTidy').checked, games: lines('#trGames'), notGames: lines('#trNotGames'),
   };
 }
 function showTrFolder() {
   $('#trFolderPath').textContent = TR.folder || (TR.view ? TR.view.defaultFolder : 'Transcripts, next to Clip Creator');
   $('#trFolderReset').classList.toggle('hidden', !TR.folder);
-  $('#trWhereNote').textContent = $('#trWhere').value === 'one' ? 'All transcripts go into this folder:' : 'Clips that only go to Immich have no place of their own, so their transcripts go into this folder:';
+  $('#trOpenRow').classList.toggle('hidden', !$('#trOpen').checked);
+  $('#trOpenPath').textContent = TR.openFolder || cfg.sourceFolder || 'Your library folder';
+  $('#trOpenReset').classList.toggle('hidden', !TR.openFolder);
+  const n = TR.view ? TR.view.cleared : 0;
+  $('#trCleared').textContent = n ? `${n === 1 ? 'The transcripts of 1 video' : `The transcripts of ${n} videos`} went to the Recycle Bin since Clip Creator opened.` : '';
 }
-$('#trWhere').addEventListener('change', showTrFolder);
+$('#trOpen').addEventListener('change', showTrFolder);
+$('#trOpenBtn').onclick = async () => { const r = await api('/api/tr/pick', { what: 'open' }).catch(() => ({})); if (r.folder) { TR.openFolder = r.folder; showTrFolder(); } };
+$('#trOpenReset').onclick = () => { TR.openFolder = ''; showTrFolder(); };
+// Switching that on can put a lot in the queue, so say how much first. False = don't save.
+async function trOpenAgreed() {
+  const was = trSet();
+  if (!$('#trOpen').checked || (was.onOpen && (was.openFolder || '') === TR.openFolder)) return true;
+  const { count, folder } = await api('/api/tr/open-count', { folder: TR.openFolder }, 120000);
+  if (!count) return true; // nothing to warn about
+  return confirmBox(`Transcribe ${count === 1 ? '1 video' : count + ' videos'}?`, `${count === 1 ? 'It goes' : 'They go'} into the queue now, the newest first:<br><b>${esc(folder)}</b><br><br>${count > 1 ? 'That can take a long time. ' : ''}It runs in the background, waits while a game is running, and your own clips go first. You can cancel it in the queue.`, count === 1 ? 'Transcribe it' : 'Transcribe them');
+}
 $('#trFolderBtn').onclick = async () => { const r = await api('/api/tr/pick', { what: 'out' }).catch(() => ({})); if (r.folder) { TR.folder = r.folder; showTrFolder(); } };
 $('#trFolderReset').onclick = () => { TR.folder = ''; showTrFolder(); };
 

@@ -96,6 +96,9 @@ pub struct Correction {
     removed: bool,
     #[serde(skip_serializing_if = "off")]
     checked: bool,
+    /// Only some words were swapped for Parakeet's, so the rest of the line can still be doubtful.
+    #[serde(skip_serializing_if = "off")]
+    partly: bool,
 }
 
 fn round3(x: f64) -> f64 {
@@ -358,7 +361,7 @@ fn corrected_line(lines: &[Segment], i: usize, duration: f64, c: &Correction) ->
         Some(name) => s.speaker = Some(name.into()),
         None => {}
     }
-    s.checked |= c.checked || c.text.is_some();
+    s.checked |= c.checked || (c.text.is_some() && !c.partly);
     Some(s)
 }
 
@@ -384,6 +387,7 @@ fn clean(mut c: Correction, line: &Segment) -> Option<Correction> {
     }
     c.speaker = c.speaker.map(|s| tidy(&s)).filter(|s| *s != line.speaker.clone().unwrap_or_default());
     c.checked &= !line.checked;
+    c.partly &= c.text.is_some();
     (c != Correction { line: c.line, ..Default::default() }).then_some(c)
 }
 
@@ -402,8 +406,44 @@ fn sound_of(word: &str) -> String {
     }
 }
 
-/// Where the other program heard something else: (word number, what it heard), "" = nothing.
-fn differences(line: &Segment, other: &[Word]) -> Vec<(usize, String)> {
+/// A stretch of a line where the other program heard something else.
+#[derive(Serialize, Debug, PartialEq)]
+struct Stretch {
+    /// The words it's about: from this one up to, but not including, `to`. The same = none, it
+    /// heard something extra before `from`.
+    from: usize,
+    to: usize,
+    /// What it heard, ready to go in their place. "" = nothing.
+    heard: String,
+}
+
+/// The other program's words, written so they fit where they go: with the punctuation that was
+/// there, and a capital only where there was one or where it isn't just its own sentence starting.
+fn fitted(ours: &[Word], theirs: &[&Word], starts_sentence: bool) -> String {
+    if theirs.is_empty() {
+        return String::new();
+    }
+    let mut text = theirs.iter().map(|w| w.word.as_str()).collect::<Vec<_>>().join(" ");
+    let end = |w: &str| w.trim_end_matches(|c: char| !c.is_alphanumeric()).len();
+    text.truncate(end(&text));
+    if let Some(last) = ours.last() {
+        text.push_str(&last.word[end(&last.word)..]);
+    }
+    let Some(first) = text.chars().next() else { return text };
+    let rest = &text[first.len_utf8()..];
+    let was = ours.first().and_then(|w| w.word.chars().find(|c| c.is_alphabetic()));
+    let is_i = first == 'I' && !rest.starts_with(char::is_alphanumeric);
+    if was.is_some_and(char::is_uppercase) {
+        first.to_uppercase().chain(rest.chars()).collect()
+    } else if starts_sentence && !is_i {
+        first.to_lowercase().chain(rest.chars()).collect()
+    } else {
+        text
+    }
+}
+
+/// Where the other program heard something else.
+fn differences(line: &Segment, other: &[Word]) -> Vec<Stretch> {
     const NEAR: f64 = 0.6;
     let ours: Vec<String> = line.words.iter().map(|w| sound_of(&w.word)).collect();
     let near: Vec<&Word> = other
@@ -445,18 +485,11 @@ fn differences(line: &Segment, other: &[Word]) -> Vec<(usize, String)> {
         if together(&ours, &a) == together(&theirs, &b) {
             return; // "kill joy" and "killjoy"
         }
-        let mut heard: Vec<&str> = b.iter().map(|k| near[*k].word.as_str()).collect();
-        if a.is_empty() {
-            // it heard more here: that's shown on the word before, or on the first one
-            let at = before.unwrap_or(0);
-            match before {
-                Some(_) => heard.insert(0, &line.words[at].word),
-                None => heard.push(&line.words[at].word),
-            }
-            out.push((at, heard.join(" ")));
-        } else {
-            out.extend(a.iter().map(|k| (*k, heard.join(" "))));
-        }
+        let from = a.first().copied().unwrap_or(before.map_or(0, |k| k + 1));
+        let to = from + a.len();
+        let heard: Vec<&Word> = b.iter().map(|k| near[*k]).collect();
+        let starts = b.first().is_some_and(|k| *k == 0 || near[*k - 1].word.ends_with(['.', '?', '!']));
+        out.push(Stretch { from, to, heard: fitted(&line.words[from..to], &heard, starts) });
     };
     let (mut i, mut j) = (n, m);
     let is = |a: f64, b: f64| (a - b).abs() < 1e-9;
@@ -482,7 +515,7 @@ fn differences(line: &Segment, other: &[Word]) -> Vec<(usize, String)> {
     if n > 0 {
         finish(&mut stretch, None);
     }
-    out.sort();
+    out.reverse();
     out
 }
 
@@ -556,11 +589,10 @@ fn track(out: &str, role: &str) -> Result<Value, String> {
                 Some(c) => corrected_line(all, i, o.original.duration, c),
                 None => Some(s.clone()),
             };
-            let differs: Vec<Value> = heard
-                .iter()
-                .flat_map(|h| differences(s, h))
-                .map(|(word, heard)| json!({ "word": word, "heard": heard }))
-                .collect();
+            let differs: Vec<Stretch> = match (&heard, &now) {
+                (Some(h), Some(now)) if !now.checked => differences(now, h),
+                _ => vec![],
+            };
             json!({ "line": i, "start": s.start, "end": s.end, "text": s.text, "now": now, "correction": c, "differs": differs })
         })
         .collect();
@@ -717,11 +749,42 @@ mod tests {
         let heard = |l: &Segment, other: &[(&str, f64, f64)]| differences(l, &line(other).words);
         let l = sample();
         assert!(heard(&l, &[("Push", 1.0, 1.3), ("the", 1.3, 1.4), ("van", 1.4, 1.6), ("dle", 1.6, 1.9), ("now.", 3.0, 3.3)]).is_empty());
-        assert_eq!(heard(&l, &[("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandal", 1.4, 1.9), ("now", 3.0, 3.3)]), [(2, s("vandal"))]);
+        let is = |from: usize, to: usize, heard: &str| Stretch { from, to, heard: s(heard) };
+        assert_eq!(heard(&l, &[("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandal", 1.4, 1.9), ("now", 3.0, 3.3)]), [is(2, 3, "vandal")]);
         // more, less, and the end of the line before this one
-        assert_eq!(heard(&l, &[("ok", 0.4, 0.7), ("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandle", 1.4, 1.9), ("right", 2.0, 2.4)]), [(3, s("right"))]);
-        assert_eq!(heard(&l, &[("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandle", 1.4, 1.9), ("right", 2.0, 2.4), ("now", 3.0, 3.3)]), [(2, s("vandle right"))]);
-        assert_eq!(differences(&l, &[]).len(), 4);
+        assert_eq!(heard(&l, &[("ok", 0.4, 0.7), ("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandle", 1.4, 1.9), ("right", 2.0, 2.4)]), [is(3, 4, "right")]);
+        assert_eq!(heard(&l, &[("push", 1.0, 1.3), ("the", 1.3, 1.4), ("vandle", 1.4, 1.9), ("right", 2.0, 2.4), ("now", 3.0, 3.3)]), [is(3, 3, "right")]);
+        assert_eq!(differences(&l, &[]), [is(0, 4, "")]);
+        // two places in one line, one of them split differently
+        assert_eq!(
+            heard(&l, &[("Bush", 1.0, 1.3), ("the", 1.3, 1.4), ("van", 1.4, 1.6), ("doll.", 1.6, 1.9), ("now", 3.0, 3.3)]),
+            [is(0, 1, "bush"), is(2, 3, "van doll")]
+        );
+    }
+
+    #[test]
+    fn swapped_words_fit_in() {
+        let l = line(&[("No,", 1.0, 1.3), ("the", 1.3, 1.4), ("main", 1.4, 1.9), ("gate.", 1.9, 2.3)]);
+        let fit = |from: usize, to: usize, theirs: &[&str], starts: bool| {
+            let w: Vec<Word> = theirs.iter().map(|t| Word { word: s(*t), ..Default::default() }).collect();
+            fitted(&l.words[from..to], &w.iter().collect::<Vec<_>>(), starts)
+        };
+        assert_eq!(fit(0, 1, &["oh."], true), "Oh,");
+        assert_eq!(fit(3, 4, &["great"], false), "great.");
+        assert_eq!(fit(2, 3, &["Many."], true), "many");
+        assert_eq!(fit(2, 3, &["Stormy"], false), "Stormy");
+        assert_eq!(fit(2, 3, &["I'm", "in"], true), "I'm in");
+        assert_eq!(fit(2, 2, &["Very,"], true), "very");
+        assert_eq!(fit(3, 4, &[], false), "");
+    }
+
+    #[test]
+    fn a_partly_corrected_line_can_still_be_doubtful() {
+        let l = Segment { text: s("push the vandle now"), ..sample() };
+        let c = Correction { text: Some(s("push the vandal now")), partly: true, ..Default::default() };
+        let one = |c: &Correction| corrected_line(std::slice::from_ref(&l), 0, 9.0, c).unwrap().checked;
+        assert!(!one(&c));
+        assert!(one(&Correction { partly: false, ..c.clone() }) && one(&Correction { checked: true, ..c }));
     }
 
     #[test]

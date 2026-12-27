@@ -31,7 +31,7 @@ fn inside(out: &str, tail: &str) -> String {
     format!("{}.{tail}", file_name(out))
 }
 
-type Files = Vec<(String, Vec<u8>)>;
+pub type Files = Vec<(String, Vec<u8>)>;
 
 /// Everything in a zip, by name.
 pub fn unzip(p: &Path) -> Result<Files, String> {
@@ -50,7 +50,7 @@ pub fn unzip(p: &Path) -> Result<Files, String> {
 
 pub fn zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
-    let how = zip::write::SimpleFileOptions::default();
+    let how = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for (name, data) in files {
         z.start_file(name.as_str(), how).map_err(|e| e.to_string())?;
         z.write_all(data).map_err(|e| e.to_string())?;
@@ -73,6 +73,17 @@ pub fn read(out: &str, tail: &str) -> Option<Vec<u8>> {
 pub fn exists(out: &str, tail: &str) -> bool {
     let p = zip_for(out);
     loose_for(out, tail).is_file() || (p.is_file() && unzip(&p).is_ok_and(|f| f.iter().any(|(n, _)| *n == inside(out, tail))))
+}
+
+/// Every file a video has, with its name.
+pub fn all(out: &str) -> Files {
+    let _files = lock(&crate::checker::FILES);
+    TAILS.iter().filter_map(|t| Some((inside(out, t), read(out, t)?))).collect()
+}
+
+/// Saves a copy of them as a zip file.
+pub fn save_zip(files: &[(String, Vec<u8>)], to: &Path) -> Result<(), String> {
+    zip(files).and_then(|b| write_atomic(to, &b).map_err(|e| e.to_string())).map_err(|e| format!("Couldn't save {}: {e}", to.display()))
 }
 
 /// Is there anything at this place?
@@ -119,4 +130,40 @@ pub fn change(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String
         }
     }
     zip(&files).and_then(|b| write_atomic(&p, &b).map_err(|e| e.to_string())).map_err(|e| failed(&p, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zipped_and_loose_are_the_same() {
+        let dir = std::env::temp_dir().join(format!("store-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |n: &str| dir.join(n).display().to_string();
+        let (a, b) = (at("a.b é"), at("loose"));
+        // what's there decides, not the setting
+        std::fs::write(zip_for(&a), zip(&[("a.b é.mic.json".into(), b"old".to_vec()), ("note.txt".into(), b"mine".to_vec())]).unwrap()).unwrap();
+        std::fs::write(loose_for(&b, "mic.json"), "old").unwrap();
+        std::fs::write(dir.join("loose.mp4"), "video").unwrap();
+        std::fs::write(dir.join("loose2.mic.json"), "another").unwrap();
+        for out in [&a, &b] {
+            change(out, &[("mic.json", Some(b"new")), ("mic.original.json", Some(b"old")), ("discord.srt", None)]).unwrap();
+            assert_eq!(read(out, "mic.json").unwrap(), b"new");
+            assert!(exists(out, "mic.original.json") && !exists(out, "discord.srt") && taken(out));
+            let names: Vec<String> = all(out).into_iter().map(|(n, _)| n).collect();
+            assert_eq!(names, [inside(out, "mic.json"), inside(out, "mic.original.json")]);
+            change(out, &[("mic.original.json", None)]).unwrap();
+            assert!(!exists(out, "mic.original.json"));
+        }
+        assert_eq!((shown(&a, "mic.json"), shown(&b, "mic.json")), (zip_for(&a), loose_for(&b, "mic.json")));
+        assert!(!zip_for(&b).exists() && !loose_for(&a, "mic.json").exists());
+        // something else in the zip stays in it
+        assert!(unzip(&zip_for(&a)).unwrap().contains(&("note.txt".into(), b"mine".to_vec())));
+        // a zip that can't be read is never written over
+        std::fs::write(zip_for(&a), "broken").unwrap();
+        assert!(change(&a, &[("mic.json", Some(b"new"))]).is_err() && read(&a, "mic.json").is_none());
+        assert_eq!(std::fs::read(zip_for(&a)).unwrap(), b"broken");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

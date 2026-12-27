@@ -138,7 +138,7 @@ $('#lib').addEventListener('contextmenu', e => {
     { icon: '&#9654;', label: 'Play in default player', run: () => openExternal(path) },
     { icon: '&#9635;', label: 'Export whole…', disabled: !!f.queued, run: () => { L.sel = new Set([path]); applySel(); $('#selExport').click(); } },
     { icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe([path]) },
-    { icon: '&#8220;', label: 'Check transcript', disabled: !!f.queued, run: () => openChecker(path) },
+    ...transcriptItems(path, '', '', !!f.queued),
     { icon: '&#128193;', label: 'Show in folder', run: () => api('/api/reveal', { path }).catch(() => {}) },
     'sep',
     { icon: L.sel.has(path) ? '&#9744;' : '&#9745;', label: L.sel.has(path) ? 'Deselect' : 'Select for export', run: () => { toggleSel(path); L.lastClicked = path; updateLibInfo(); } },
@@ -154,6 +154,42 @@ async function remakeThumbs(paths) {
   try { await api('/api/rethumb', { paths }); } catch (e) { flash(e.message); return; }
   loadFiles();
 }
+// What you can do with a clip's transcript. out: where it is, if that's known.
+// Without a path the clip is only in Immich.
+function transcriptItems(path, out, name, busy) {
+  return [
+    { icon: '&#8220;', label: 'View transcript', disabled: busy, run: () => openChecker(path, out, name) },
+    { icon: '&#8681;', label: 'Download as zip…', run: () => saveTranscriptZip(path, out) },
+  ];
+}
+async function saveTranscriptZip(clip, out) {
+  try {
+    const r = await api('/api/tr/zip', { clip, out });
+    if (r.path) toast(`Saved <b>${esc(baseName(r.path))}</b>`, { kind: 'ok', action: 'Show in folder', onAction: () => api('/api/reveal', { path: r.path }).catch(() => {}) });
+  } catch (e) { flash(e.message, 'warn'); }
+}
+// transcript in the queue
+$('#trList').addEventListener('contextmenu', e => {
+  const card = e.target.closest('.qitem'); if (!card) return;
+  e.preventDefault();
+  const j = TR.jobs.find(x => x.id === card.dataset.id); if (!j) return;
+  // the buttons on the card do the same, so both always agree
+  const press = act => () => { const b = document.querySelector(`#trList .qitem[data-id="${j.id}"] [data-act="${act}"]`); if (b) b.click(); };
+  const has = act => !!card.querySelector(`[data-act="${act}"]`);
+  const clip = j.soundOnly ? '' : j.clip;
+  openMenu(e.clientX, e.clientY, [
+    { head: j.name },
+    ...(j.file ? [...transcriptItems(clip, j.out, j.name),
+      { icon: '&#128193;', label: 'Open folder', run: () => api('/api/reveal', { path: j.file }).catch(() => {}) }] : []),
+    ...(clip ? [{ icon: '&#9654;', label: 'Play the clip', run: () => openExternal(clip) }] : []),
+    'sep',
+    ...(has('now') ? [{ icon: '&#9654;', label: 'Transcribe now', run: press('now') }] : []),
+    ...(has('retry') ? [{ icon: '&#8635;', label: 'Retry', run: press('retry') }] : []),
+    ...(has('redo') ? [{ icon: '&#8635;', label: 'Redo…', run: press('redo') }] : []),
+    ...(has('cancel') ? [{ icon: '&#10005;', label: 'Cancel', run: press('cancel') }] : []),
+    ...(has('remove') ? [{ icon: '&#128465;', label: 'Remove from list', run: press('remove') }] : []),
+  ]);
+});
 // queue item
 $('#qlist').addEventListener('contextmenu', e => {
   const card = e.target.closest('.qitem'); if (!card) return;
@@ -168,7 +204,7 @@ $('#qlist').addEventListener('contextmenu', e => {
   if (out) items.push(
     { icon: '&#9654;', label: j.assetId ? 'Play the file' : 'Play', run: () => openExternal(j.output) },
     { icon: '&#128193;', label: 'Show in folder', run: () => api('/api/reveal', { path: j.output }).catch(() => {}) },
-    ...(j.local !== false ? [{ icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe([j.output]) }, { icon: '&#8220;', label: 'Check transcript', run: () => openChecker(j.output) }] : []),
+    ...(j.local !== false ? [{ icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe([j.output]) }, ...transcriptItems(j.output)] : []),
     { icon: '&#10697;', label: 'Copy file path', run: () => copyText(j.output, 'Path') });
   else items.push({ icon: '&#128193;', label: 'Show original in folder', run: () => api('/api/reveal', { path: j.source }).catch(() => {}) });
   items.push('sep');
