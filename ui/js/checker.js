@@ -37,6 +37,9 @@ function ckSwapped(l, d) {
   let k = 0;
   for (const w of l.now.words) { const a = Math.max(k, text.indexOf(w.word, k)); k = a + w.word.length; at.push([a, k]); }
   const a = d.from < at.length ? at[d.from][0] : text.length, b = d.to > d.from ? at[d.to - 1][1] : a;
+  // a word added at the end of the line goes before its full stop
+  const stop = d.to === d.from && d.from === at.length && /[.?!…]+$/.exec(text.trim());
+  if (stop) return `${text.trim().slice(0, stop.index)} ${/[.?!…]$/.test(d.heard) ? d.heard : d.heard + stop[0]}`;
   return `${text.slice(0, a)}${d.to > d.from ? d.heard : ` ${d.heard} `}${text.slice(b)}`.split(/\s+/).filter(Boolean).join(' ');
 }
 async function ckSwap(k, word) {
