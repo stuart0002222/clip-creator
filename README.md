@@ -70,7 +70,7 @@ queue.
 
 **Transcripts**
 - After a clip is saved, your microphone and Discord tracks can be transcribed separately with
-  Whisper large-v3, on your own PC. Nothing is uploaded. Each word gets a start, an end and a
+  Whisper (large-v3-turbo, or large-v3), on your own PC. Nothing is uploaded. Each word gets a start, an end and a
   confidence, in `<clip>.mic.json` and `<clip>.discord.json` beside the clip. Optional `.srt` files
   have one word per subtitle.
 - Install it with one button in Settings > Transcripts (NVIDIA graphics card needed). Choose the
@@ -208,8 +208,8 @@ recordings are first copied to MP4 (also lossless), because cutting MP4 is exact
 Clip Creator is released under the [MIT licence](LICENSE).
 
 Whisper isn't part of the download. If you install it from Settings, it comes from python.org's
-package, PyTorch, PyPI and Hugging Face, each under its own licence (WhisperX is BSD, faster-whisper
-and the Whisper models are MIT).
+package, PyPI and Hugging Face, each under its own licence (faster-whisper and the Whisper models
+are MIT, the graphics card libraries are NVIDIA's).
 
 The portable zip also contains `ffmpeg.exe` and `ffprobe.exe` from
 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/). They are separate programs licensed under the

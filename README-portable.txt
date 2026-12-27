@@ -26,7 +26,7 @@ Queue    - exports and Immich uploads run in the background while you keep worki
 
 Transcripts - turn your microphone and Discord tracks into text with a time for every word,
            on this PC only. Install Whisper under Settings > Transcripts (needs an NVIDIA
-           graphics card, about 7 GB to download). Choose which audio track is your
+           graphics card, about 3 GB to download). Choose which audio track is your
            microphone and which is Discord, then switch on automatic transcripts, or
            right-click a recording and choose Transcribe. Each clip gets
            <clip name>.mic.json and <clip name>.discord.json beside it. Clips that only go

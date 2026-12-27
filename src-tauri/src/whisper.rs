@@ -1,6 +1,6 @@
 //! Whisper itself: installing it into the app's own folder, and running it.
 //!
-//! The Whisper folder holds a private copy of Python with WhisperX (python), the models
+//! The Whisper folder holds a private copy of Python with faster-whisper (python), the models
 //! (models) and the script that does the work (worker.py, built into the exe). It's put next to
 //! Clip Creator.exe, or in %LOCALAPPDATA%\ClipCreator if that folder can't be written to.
 //! Nothing outside it is changed, and deleting it removes Whisper completely.
@@ -21,22 +21,15 @@ use crate::app::*;
 use crate::tools::*;
 use crate::util::*;
 
-pub const MODELS: [&str; 2] = ["large-v3", "large-v3-turbo"];
+pub const MODELS: [&str; 2] = ["large-v3-turbo", "large-v3"];
 const WORKER: &str = include_str!("../whisper/worker.py");
 const REQUIREMENTS: &str = include_str!("../whisper/requirements.txt");
 /// Python from python.org, as published on nuget.org (runs from any folder, no installer).
 const PYTHON_URL: &str =
     "https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg";
 const PYTHON_SHA256: &str = "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8";
-/// PyTorch with the graphics card libraries (CUDA 12.8), so no NVIDIA toolkit is needed.
-const TORCH_INDEX: &str = "https://download.pytorch.org/whl/cu128";
-const PACKAGES: [&str; 3] = [
-    "torch==2.8.0+cu128",
-    "torchaudio==2.8.0+cu128",
-    "torchvision==0.23.0+cu128",
-];
 /// Free space the install needs, with room for unpacking.
-const NEEDS_BYTES: i64 = 15_000_000_000;
+const NEEDS_BYTES: i64 = 8_000_000_000;
 /// The longest path inside the Whisper folder is about 155 characters, and Windows stops at 259.
 const LONGEST_ROOT: usize = 100;
 
@@ -106,7 +99,6 @@ fn python(root: &Path) -> PathBuf {
 fn packages_version() -> String {
     let mut h = Sha256::new();
     h.update(REQUIREMENTS.as_bytes());
-    h.update(PACKAGES.join(" ").as_bytes());
     h.update(PYTHON_SHA256.as_bytes());
     hex(&h.finalize())
 }
@@ -119,10 +111,15 @@ pub fn has_model(root: &Path, model: &str) -> bool {
     root.join("models").join(model).join("downloaded.ok").is_file()
 }
 
+/// Are the installed packages the ones this version of the app works with?
+fn up_to_date(root: &Path) -> bool {
+    std::fs::read_to_string(root.join("packages.ok")).is_ok_and(|t| t.trim() == packages_version())
+}
+
 /// Ready to transcribe with this model?
 pub fn ready(model: &str) -> bool {
     let r = root();
-    has_packages(&r) && has_model(&r, model)
+    up_to_date(&r) && has_model(&r, model)
 }
 
 fn folder_size(dir: &Path) -> u64 {
@@ -172,9 +169,7 @@ pub fn status() -> Value {
     });
     v["folder"] = json!(r.display().to_string());
     v["installed"] = json!(has_packages(&r));
-    v["outdated"] = json!(std::fs::read_to_string(r.join("packages.ok"))
-        .map(|t| t.trim() != packages_version())
-        .unwrap_or(false));
+    v["outdated"] = json!(has_packages(&r) && !up_to_date(&r));
     v["models"] = json!(MODELS
         .iter()
         .filter(|m| has_model(&r, m))
@@ -252,12 +247,9 @@ fn run_install(model: &str) -> Result<(), String> {
         return Err("Whisper can only be installed on Windows".into());
     }
     let marker = r.join("packages.ok");
-    let current = std::fs::read_to_string(&marker)
-        .map(|t| t.trim() == packages_version())
-        .unwrap_or(false);
     let tmp = r.join("tmp");
     let res = (|| {
-        if !current {
+        if !up_to_date(&r) {
             let free = free_space(&r.display().to_string());
             if free >= 0 && free < NEEDS_BYTES {
                 return Err(format!(
@@ -268,6 +260,18 @@ fn run_install(model: &str) -> Result<(), String> {
             }
             let _ = std::fs::remove_dir_all(&tmp);
             std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+            if has_packages(&r) {
+                // an earlier version's packages: start clean, so nothing it used is left behind
+                std::fs::write(&marker, "updating").map_err(|e| e.to_string())?;
+                phase("Removing the old version", -1.0);
+                let old = r.join("python");
+                if old.exists() {
+                    std::fs::remove_dir_all(&old).map_err(|e| format!("Couldn't delete {}: {e}", old.display()))?;
+                }
+                for d in ["align", "torch", "matplotlib"] {
+                    let _ = std::fs::remove_dir_all(r.join("models").join(d));
+                }
+            }
             if !python(&r).is_file() {
                 get_python(&r, &tmp)?;
             }
@@ -276,17 +280,12 @@ fn run_install(model: &str) -> Result<(), String> {
                 "-I", "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
                 "--no-cache-dir", "--no-deps", "--only-binary", ":all:",
             ];
-            let mut a: Vec<String> = pip.iter().map(|x| x.to_string()).collect();
-            a.extend(["--index-url".to_string(), TORCH_INDEX.to_string()]);
-            a.extend(PACKAGES.iter().map(|x| x.to_string()));
-            phase("Step 2 of 4: downloading the graphics card libraries (about 3.5 GB, the longest step)", -1.0);
-            python_step(&r, &tmp, &a)?;
             let req = tmp.join("requirements.txt");
             std::fs::write(&req, REQUIREMENTS).map_err(|e| e.to_string())?;
             let mut a: Vec<String> = pip.iter().map(|x| x.to_string()).collect();
             a.extend(["--index-url", "https://pypi.org/simple", "--require-hashes", "-r"].map(String::from));
             a.push(req.display().to_string());
-            phase("Step 3 of 4: installing WhisperX", -1.0);
+            phase("Step 2 of 3: installing Whisper (about 1.3 GB)", -1.0);
             python_step(&r, &tmp, &a)?;
             let c = worker_answer(&r, &tmp, &["--check"])?;
             if c["cuda"].as_bool() != Some(true) {
@@ -299,7 +298,7 @@ fn run_install(model: &str) -> Result<(), String> {
             std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
             let folder = r.join("models").join(model);
             let size = if model == "large-v3" { 3.09e9 } else { 1.62e9 };
-            let text = format!("Step 4 of 4: downloading the {model} model ({:.1} GB)", size / 1e9);
+            let text = format!("Step 3 of 3: downloading the {model} model ({:.1} GB)", size / 1e9);
             phase(&text, 0.0);
             let done = std::sync::Arc::new(AtomicBool::new(false));
             let (d2, f2) = (done.clone(), folder.clone());
@@ -326,7 +325,7 @@ fn run_install(model: &str) -> Result<(), String> {
 
 /// Downloads Python, checks it's the exact file expected, and unpacks it.
 fn get_python(root: &Path, tmp: &Path) -> Result<(), String> {
-    phase("Step 1 of 4: downloading Python", 0.0);
+    phase("Step 1 of 3: downloading Python", 0.0);
     let mut resp = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(600))
         .build()
@@ -345,7 +344,7 @@ fn get_python(root: &Path, tmp: &Path) -> Result<(), String> {
             break;
         }
         data.extend_from_slice(&buf[..n]);
-        phase("Step 1 of 4: downloading Python", (data.len() as f64 / total).min(1.0));
+        phase("Step 1 of 3: downloading Python", (data.len() as f64 / total).min(1.0));
     }
     if hex(&Sha256::digest(&data)) != PYTHON_SHA256 {
         return Err("The Python download was damaged. Try again.".into());
@@ -512,12 +511,26 @@ pub fn count_words(words: &str) -> Option<(i64, i64)> {
 // Running
 // ---------------------------------------------------------------------------------------------
 
+/// How long Whisper may say nothing before it counts as stuck, in half seconds: 5 minutes while
+/// it loads, 10 while it works. Counted in waits, so time the PC spends asleep doesn't count.
+const QUIET_LOADING: u32 = 5 * 60 * 2;
+const QUIET_WORKING: u32 = 10 * 60 * 2;
+
 /// A running Whisper. Ending it is what frees the graphics card's memory.
 pub struct Whisper {
     child: Child,
     stdin: Option<ChildStdin>,
     answers: Receiver<Value>,
     log: PathBuf,
+    stuck: bool,
+}
+
+fn quiet_limit(loading: bool) -> u32 {
+    // "CLIPCREATOR_WHISPER_QUIET" (in half seconds) is for testing
+    static TEST: std::sync::LazyLock<Option<u32>> = std::sync::LazyLock::new(|| {
+        std::env::var("CLIPCREATOR_WHISPER_QUIET").ok()?.parse().ok()
+    });
+    TEST.unwrap_or(if loading { QUIET_LOADING } else { QUIET_WORKING })
 }
 
 impl Whisper {
@@ -554,6 +567,7 @@ impl Whisper {
             stdin,
             answers,
             log,
+            stuck: false,
         })
     }
 
@@ -578,11 +592,25 @@ impl Whisper {
             return Err(self.died());
         }
         let mut seen = VecDeque::new();
+        let (mut quiet, mut loading) = (0, true);
         loop {
             keep_going()?;
             match self.answers.recv_timeout(Duration::from_millis(500)) {
-                Ok(v) => seen.push_back(v),
-                Err(RecvTimeoutError::Timeout) => continue,
+                Ok(v) => {
+                    quiet = 0;
+                    seen.push_back(v);
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    quiet += 1;
+                    if quiet >= quiet_limit(loading) {
+                        self.stuck = true;
+                        return Err(format!(
+                            "Whisper got stuck while {} and was stopped (details in {})",
+                            if loading { "loading" } else { "transcribing" },
+                            self.log.display()
+                        ));
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => return Err(self.died()),
             }
             while let Some(v) = seen.pop_front() {
@@ -590,10 +618,11 @@ impl Whisper {
                 match v["event"].as_str() {
                     Some("fatal") => return Err(message()),
                     _ if v["id"].as_str() != Some(id.as_str()) => {}
-                    Some("progress") => on_progress(
-                        v["value"].as_f64().unwrap_or(0.0),
-                        v["phase"].as_str().unwrap_or(""),
-                    ),
+                    Some("progress") => {
+                        let phase = v["phase"].as_str().unwrap_or("");
+                        loading = phase.starts_with("Loading");
+                        on_progress(v["value"].as_f64().unwrap_or(0.0), phase)
+                    }
                     Some("result") => return Ok(v["segments"].clone()),
                     Some("error") => return Err(message()),
                     _ => {}
@@ -608,6 +637,11 @@ impl Whisper {
             last_line(&self.log).unwrap_or_else(|| "no message".into()),
             self.log.display()
         )
+    }
+
+    /// It stopped answering, so it can't be used again.
+    pub fn stuck(&self) -> bool {
+        self.stuck
     }
 
     pub fn alive(&mut self) -> bool {

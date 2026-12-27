@@ -55,6 +55,8 @@ pub struct Job {
     pub created: String,
     pub state: String, // waiting | working | done | failed | canceled
     pub error: String,
+    /// Something to look at in a finished transcript.
+    pub note: String,
     // while running
     pub phase: String,
     pub progress: f64,
@@ -99,7 +101,7 @@ pub fn save() {
                 "Id": j.id, "Clip": j.clip, "Name": j.name, "Out": j.out, "Twin": j.twin,
                 "Parts": j.parts.iter().map(|p| json!({ "Track": p.track, "Done": p.done, "Sound": p.sound, "Problem": p.problem })).collect::<Vec<_>>(),
                 "Redo": j.redo, "Now": j.now, "SoundOnly": j.sound_only, "Shift": j.shift, "Duration": j.duration,
-                "Created": j.created, "State": if j.state == "working" { "waiting" } else { &j.state }, "Error": j.error,
+                "Created": j.created, "State": if j.state == "working" { "waiting" } else { &j.state }, "Error": j.error, "Note": j.note,
             })
         })
         .collect();
@@ -143,6 +145,7 @@ pub fn load() {
                 created: s("Created"),
                 state: s("State"),
                 error: s("Error"),
+                note: s("Note"),
                 ..Default::default()
             })),
             Arc::new(AtomicBool::new(false)),
@@ -236,6 +239,47 @@ fn onto_video(segments: &Value, shift: f64, duration: f64) -> Vec<Segment> {
         });
     }
     out
+}
+
+/// How often in a row counts as unusual: 10 times for one word, 5 for a phrase.
+fn unusual(words_in_phrase: usize) -> usize {
+    if words_in_phrase == 1 { 10 } else { 5 }
+}
+
+/// The longest run of the same word or phrase (up to 10 words) over and over, if it's unusually
+/// long. Whisper can get stuck repeating itself, but people do it too, so it's only pointed out.
+fn long_repeat(segments: &[Segment]) -> Option<String> {
+    let words: Vec<(&Word, String)> = segments
+        .iter()
+        .flat_map(|s| &s.words)
+        .map(|w| (w, w.word.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()))
+        .filter(|(_, plain)| !plain.is_empty())
+        .collect();
+    let mut best: Option<(usize, usize, usize)> = None; // words covered, first word, phrase length
+    for n in 1..=10 {
+        let mut same = 0; // how many words in a row match the one n before
+        for i in n..=words.len() {
+            if i < words.len() && words[i].1 == words[i - n].1 {
+                same += 1;
+                continue;
+            }
+            // on a tie the shorter phrase wins ("no", not "no no")
+            if same / n + 1 >= unusual(n) && best.is_none_or(|b| same + n > b.0) {
+                best = Some((same + n, i - same - n, n));
+            }
+            same = 0;
+        }
+    }
+    let (covered, first, n) = best?;
+    let phrase: Vec<&str> = words[first..first + n].iter().map(|w| w.1.as_str()).collect();
+    let at = words[first].0.start as u64;
+    Some(format!(
+        "repeats \u{201c}{}\u{201d} {} times in a row at {}:{:02}",
+        phrase.join(" "),
+        covered / n,
+        at / 60,
+        at % 60
+    ))
 }
 
 /// Subtitles with one word each.
@@ -630,6 +674,9 @@ pub fn lane() {
             j.phase = "Starting".into();
             j.progress = 0.0;
             j.error.clear();
+            if !j.parts.iter().any(|p| p.done) {
+                j.note.clear();
+            }
         }
         cancel.store(false, Ordering::SeqCst);
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -728,7 +775,7 @@ fn run(
         let show = |p: f64, phase: &str| {
             let mut j = lock(jr);
             j.progress = from + p / wanted;
-            j.phase = format!("{label}: {}", phase.to_lowercase());
+            j.phase = format!("{label}: {phase}");
         };
         show(0.0, "Reading the sound");
         let kept = !part.sound.is_empty();
@@ -754,20 +801,37 @@ fn run(
             }
             let w = whisper.as_mut().unwrap();
             let v = w.transcribe(&sound, model, &words, &use_, &show, &mut || keep_going())?;
-            write(&job, role, model, onto_video(&v, shift, duration), duration, srt_on)
+            let segments = onto_video(&v, shift, duration);
+            let repeat = long_repeat(&segments);
+            write(&job, role, model, segments, duration, srt_on)?;
+            Ok(repeat)
         })();
         if !kept {
             let _ = std::fs::remove_file(&sound);
         }
         match result {
-            Ok(()) => {
-                lock(jr).parts[i].done = true;
+            Ok(repeat) => {
+                {
+                    let mut j = lock(jr);
+                    j.parts[i].done = true;
+                    if let Some(r) = repeat {
+                        let gap = if j.note.is_empty() { "" } else { ". " };
+                        j.note = format!("{}{gap}{label} {r}", j.note);
+                    }
+                }
                 save();
                 if kept {
                     let _ = std::fs::remove_file(&sound);
                 }
             }
             Err(e) if e == CANCELED || e == PAUSED => return Err(e),
+            // the other track would get stuck as well
+            Err(e) if whisper.as_ref().is_some_and(|w| w.stuck()) => {
+                *whisper = None;
+                lock(&LANE).loaded = false;
+                problems.push(format!("{label}: {e}"));
+                break;
+            }
             // the other track may still work
             Err(e) => problems.push(format!("{label}: {e}")),
         }
@@ -844,7 +908,7 @@ pub fn view() -> Value {
                 .map(|i| file_for(&j.out, ROLES[i], "json").display().to_string())
                 .next();
             json!({
-                "id": j.id, "clip": j.clip, "name": j.name, "state": j.state, "error": j.error,
+                "id": j.id, "clip": j.clip, "name": j.name, "state": j.state, "error": j.error, "note": j.note,
                 "phase": j.phase, "progress": round3(j.progress), "now": j.now, "soundOnly": j.sound_only,
                 "mic": j.parts[0].track, "discord": j.parts[1].track,
                 "micDone": j.parts[0].done, "discordDone": j.parts[1].done,
@@ -1024,6 +1088,23 @@ mod tests {
         assert_eq!((s[0].words[1].start, s[0].words[1].end), (0.9, 1.3));
         // nothing cut off: the text stays exactly as Whisper wrote it
         assert_eq!(onto_video(&heard(), 0.0, 10.0)[0].text, "Oh fuck, run!");
+    }
+
+    #[test]
+    fn long_repeats_are_pointed_out() {
+        let said = |text: &str| {
+            let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0 });
+            // in several segments, as a run can go on from one to the next
+            let all: Vec<Word> = words.collect();
+            all.chunks(4).map(|w| Segment { start: 0.0, end: 1.0, text: String::new(), words: w.to_vec() }).collect::<Vec<_>>()
+        };
+        assert_eq!(long_repeat(&said("oh no no no no no no he's behind you")), None);
+        assert_eq!(long_repeat(&said("go go go go")), None);
+        assert_eq!(long_repeat(&[]), None);
+        let stuck = format!("oh {}run", "No, ".repeat(12));
+        assert_eq!(long_repeat(&said(&stuck)).unwrap(), "repeats \u{201c}no\u{201d} 12 times in a row at 0:01");
+        let phrase = format!("{}bye", "thank you. ".repeat(6));
+        assert_eq!(long_repeat(&said(&phrase)).unwrap(), "repeats \u{201c}thank you\u{201d} 6 times in a row at 0:00");
     }
 
     #[test]
