@@ -48,6 +48,14 @@ BESIDE = 0.15
 # are, and in any case below SILENT.
 SILENT_BELOW = 45.0
 SILENT = -65.0
+# A start time moves by up to this many seconds. It only moves further when that puts the word
+# directly before the next one (closer than this) and there's clear speech at the new time.
+FAR = 0.3
+CLEAR_VOICE = 0.5
+# A whole line is doubtful when its loudest sound is this many dB below the track's usual words,
+# more than half of it is silent, and there's a voice in less than a quarter of it. Somebody who
+# just talks quietly has a voice under most of their words.
+FAINT_LINE = 12.0
 
 # Answers go to the real standard output. Anything the libraries print goes to standard error.
 _out = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n")
@@ -105,15 +113,18 @@ def read_words(found):
                     "written": w.word,  # with its space, for the text of a segment
                 }
             )
+            if words[-1]["start"] != round(w.start, 3):
+                words[-1]["start_raw"] = round(w.start, 3)
     return words
 
 
 def check_against_sound(words, audio):
-    """Compares the words with the sound under them. Nothing is deleted, and no time is guessed.
+    """Compares the words with the sound under them, and corrects start times. Nothing is deleted.
 
-    A word that starts in the pause before it gets its start moved to where the voice begins, if
-    that's within the word itself. Otherwise words are only marked:
-    timing_suspect      nobody speaks where the word is, so it was said somewhere else (or not at all)
+    A word that starts in the pause before it gets its start moved to where the voice begins. A word
+    left behind before a pause moves to the voice right before the next word. FAR says when a longer
+    move is allowed. Whisper's own time stays in "start_raw". The rest is only marked:
+    timing_suspect      nobody speaks where the word is, or the voice begins too far away to be sure
     possibly_invented   there's almost no sound there
     """
     import numpy as np
@@ -129,14 +140,34 @@ def check_against_sound(words, audio):
     x = audio[: len(audio) // 320 * 320].reshape(-1, 320)
     level = 10 * np.log10((x**2).mean(axis=1) + 1e-10)
 
+    def loudness(start, end):
+        return level[max(int(start * 50), 0) : int(end * 50) + 1]
+
     def loudest(start, end):
-        part = level[max(int(start * 50), 0) : int(end * 50) + 1]
+        part = loudness(start, end)
         return float(part.max()) if len(part) else -100.0
 
     talking = [loudest(w["start"], w["end"]) for w in words if voice[frame(w["start"]) : frame(w["end"]) + 1].any()]
-    silence = max(float(np.median(talking)) - SILENT_BELOW, SILENT) if talking else SILENT
+    usual = float(np.median(talking)) if talking else None
+    silence = max(usual - SILENT_BELOW, SILENT) if talking else SILENT
 
-    for i, w in enumerate(words):
+    def move(w, start, end, following):
+        """Moves the word, or marks it if that's too far to be sure."""
+        start, end = round(max(w["start"], start), 3), round(end, 3)
+        if start == w["start"]:
+            return
+        if start - w["start"] > FAR:
+            # the detector takes a moment to be sure, longer than a word like "I"
+            heard = sure[frame(start) : frame(end + 0.1) + 1]
+            if following is None or following - end >= FAR or not (heard >= CLEAR_VOICE).any():
+                w["timing_suspect"] = True
+                return
+        w.setdefault("start_raw", w["start"])
+        w["start"], w["end"] = start, end
+
+    # from the last word to the first, so the word after each one is already in its place
+    for i in range(len(words) - 1, -1, -1):
+        w = words[i]
         first, last = frame(w["start"]), min(frame(w["end"]) + 1, len(voice))
         begins, quiet = None, 0
         for k in range(first, last):
@@ -150,38 +181,69 @@ def check_against_sound(words, audio):
         heard = sum(voice[first:last]) * seconds
         # the voice that begins right at the end of the word, if any
         beside = next((k * seconds for k in range(last, frame(w["end"] + BESIDE) + 1) if k < len(voice) and voice[k]), None)
-        following = words[i + 1]["start"] if i + 1 < len(words) else len(audio) / RATE
+        following = words[i + 1]["start"] if i + 1 < len(words) else None
+        until = len(audio) / RATE if following is None else following
         if begins is not None:
             # the detector is a touch late
-            w["start"] = round(max(w["start"], min(begins - 0.03, w["end"] - 0.05)), 3)
-        elif quiet * seconds >= 0.1 and beside is not None and following > beside + 0.03:
+            move(w, min(begins - 0.03, w["end"] - 0.05), w["end"], following)
+        elif quiet * seconds >= 0.1 and beside is not None and until > beside + 0.03:
             # Whisper ended the word just as it began
-            w["start"] = round(max(w["start"], beside - 0.03), 3)
-            w["end"] = round(max(w["end"], min(following, w["start"] + 0.3)), 3)
+            start = max(w["start"], beside - 0.03)
+            move(w, start, max(w["end"], min(until, start + 0.3)), following)
         elif not (sure[max(first - 3, 0) : last + 3] >= FAINT_VOICE).any() or (
             # or it starts under the end of the word before, then runs on into a pause
             quiet * seconds >= 0.4 and heard <= 0.35 and beside is None
         ):
-            w["timing_suspect"] = True
+            # where the voice that leads into the next word begins, if there's room for a word
+            k = frame(following) if following is not None else 0
+            while k > last and voice[k - 1]:
+                k -= 1
+            start = k * seconds - 0.03
+            if following is not None and k > last and 0.08 <= following - start <= 0.6:
+                move(w, start, following, following)
+            else:
+                w["timing_suspect"] = True
+
+    for w in words:
         if loudest(w["start"] - 0.1, w["end"] + 0.1) < silence:
             w["possibly_invented"] = True
+    for line in split_at_pauses(words):
+        under = np.concatenate([loudness(w["start"], w["end"]) for w in line])
+        voiced = np.concatenate([voice[frame(w["start"]) : frame(w["end"]) + 1] for w in line])
+        if usual is None or not len(under) or not len(voiced):
+            continue
+        if under.max() < usual - FAINT_LINE and (under < SILENT).mean() > 0.5 and voiced.mean() < 0.25:
+            for w in line:
+                w["possibly_invented"] = True
 
 
-def make_segments(words):
-    """One segment, split wherever there's more than a second between two words."""
+def split_at_pauses(words):
+    """The words in lines, with a new line wherever there's more than a second between two words."""
     out = []
     for w in words:
         if not out or w["start"] - out[-1][-1]["end"] > 1.0:
             out.append([])
         out[-1].append(w)
+    return out
+
+
+def make_segments(parts):
+    """The segments, from the words of each of Whisper's own segments."""
+    parts = [list(part) for part in parts if part]
+    # a last word that was moved up to the first word of the next segment belongs there
+    for part, after in zip(parts, parts[1:]):
+        w = part[-1]
+        if w["start"] - w.get("start_raw", w["start"]) > FAR and after[0]["start"] - w["end"] < FAR:
+            after.insert(0, part.pop())
     return [
         {
-            "start": part[0]["start"],
-            "end": part[-1]["end"],
-            "text": "".join(w["written"] for w in part).strip(),
-            "words": [{k: v for k, v in w.items() if k != "written"} for w in part],
+            "start": line[0]["start"],
+            "end": line[-1]["end"],
+            "text": "".join(w["written"] for w in line).strip(),
+            "words": [{k: v for k, v in w.items() if k != "written"} for w in line],
         }
-        for part in out
+        for part in parts
+        for line in split_at_pauses(part)
     ]
 
 
@@ -265,7 +327,7 @@ class Worker:
         if not words:
             return []
         check_against_sound(words, audio)
-        return [segment for part in out if part for segment in make_segments(part)]
+        return make_segments(out)
 
 
 def plain_error(e):

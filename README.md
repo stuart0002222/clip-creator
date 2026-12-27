@@ -81,6 +81,9 @@ queue.
 - A line is split wherever there's more than a second between two words. A word where nobody speaks gets
   `"timing_suspect": true`, and one with almost no sound under it `"possibly_invented": true`. Both are
   only there when they're true.
+- A word that Whisper starts too early, in the pause before it, is moved to where the voice begins. By more
+  than 0.3 seconds only if there's clear speech there and the next word follows within 0.3 seconds. Otherwise
+  it keeps its time and gets `"timing_suspect": true`. A moved word has Whisper's own start in `"start_raw"`.
 - Install it with one button in Settings > Transcripts (NVIDIA graphics card needed). Choose the
   tracks there (you can listen to each one), the model, how hard the graphics card works, and a
   short word list of names and slang.

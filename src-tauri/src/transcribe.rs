@@ -202,6 +202,9 @@ struct Word {
     /// There's almost no sound under the word. Only written when true.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     possibly_invented: bool,
+    /// Whisper's own start time. Only written when the start was corrected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_raw: Option<f64>,
 }
 
 fn round3(x: f64) -> f64 {
@@ -224,11 +227,13 @@ fn onto_video(segments: &Value, shift: f64, duration: f64) -> Vec<Segment> {
                 confidence: num(&w["confidence"]),
                 timing_suspect: w["timing_suspect"] == true,
                 possibly_invented: w["possibly_invented"] == true,
+                start_raw: w["start_raw"].as_f64().map(|t| t - shift),
             })
             .filter(|w| w.end > 0.0 && w.start < end)
             .map(|w| Word {
                 start: round3(w.start.max(0.0)),
                 end: round3(w.end.min(end)),
+                start_raw: w.start_raw.map(|t| round3(t.max(0.0))).filter(|t| *t != round3(w.start.max(0.0))),
                 ..w
             })
             .collect();
@@ -1158,7 +1163,7 @@ mod tests {
     #[test]
     fn long_repeats_are_pointed_out() {
         let said = |text: &str| {
-            let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0, timing_suspect: false, possibly_invented: false });
+            let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0, timing_suspect: false, possibly_invented: false, start_raw: None });
             // in several segments, as a run can go on from one to the next
             let all: Vec<Word> = words.collect();
             all.chunks(4).map(|w| Segment { start: 0.0, end: 1.0, text: String::new(), words: w.to_vec() }).collect::<Vec<_>>()
@@ -1186,6 +1191,13 @@ mod tests {
         assert!(text.contains(r#""end":0.02,"confidence":0.9}"#), "{text}");
         assert!(text.contains(r#""confidence":0.99,"timing_suspect":true}"#), "{text}");
         assert!(text.contains(r#""confidence":0.0,"possibly_invented":true}"#), "{text}");
+        // a corrected start keeps the one Whisper gave, moved onto the video like the other times
+        let mut moved = heard();
+        moved[0]["words"][1]["start_raw"] = json!(0.25);
+        let text = serde_json::to_string(&onto_video(&moved, 0.0, 2.0)).unwrap();
+        assert!(text.contains(r#""confidence":0.99,"start_raw":0.25}"#), "{text}");
+        assert_eq!(text.matches("start_raw").count(), 1);
+        assert_eq!(onto_video(&moved, 0.1, 2.0)[0].words.iter().filter_map(|w| w.start_raw).collect::<Vec<_>>(), [0.15]);
         let none = Transcript { segments: onto_video(&json!([]), 0.0, 2.0), ..t };
         assert!(serde_json::to_string(&none).unwrap().ends_with(r#""segments":[]}"#));
     }
