@@ -8,7 +8,7 @@ const ov = $('#ov'), thumb = $('#thumb');
 
 const S = { file: null, duration: 0, kf: [], segs: [], sel: -1, viewStart: 0, viewDur: 1,
             codec: '', date: '', dateLabel: '', dateCheck: false, dateManual: null, ext: '', busy: false, playSections: false, fallback: 0,
-            markers: [], strip: null, wave: new Uint8Array(0), waveLoud: 256, waveMid: 256, undo: [], redo: [], marksLoaded: false,
+            markers: [], strip: null, waves: [], wave: new Uint8Array(0), waveNote: '', waveLoud: 256, waveMid: 256, undo: [], redo: [], marksLoaded: false,
             msel: new Set() };   // msel: several sections selected at once (Ctrl / Shift click, Ctrl+A)
 const UI = { screen: 'library' };
 const L = { files: [], sel: new Set(), lastClicked: null, filter: '', view: 'grid', tw: 360, folder: '',

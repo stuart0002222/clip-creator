@@ -67,6 +67,9 @@ pub struct Track {
     pub title: String,
     pub state: String, // waiting | running | done | error
     pub path: String,
+    /// this track's own waveform (track 1's is `Extra::wave`)
+    pub wave_state: String, // none | waiting | running | done | error
+    pub wave: Vec<u8>,
 }
 
 #[derive(Default)]

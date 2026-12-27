@@ -99,11 +99,14 @@ pub fn handle(mut req: Request) {
         }
         "/api/extras" => {
             let x = lock(&st().extra);
+            // one per audio track, in order
+            let mut waves = vec![json!({ "state": x.wave_state, "length": x.wave.len() })];
+            waves.extend(x.tracks.iter().skip(1).map(|t| json!({ "state": t.wave_state, "length": t.wave.len() })));
             let v = json!({
                 "id": x.id,
                 "strip": { "state": x.strip_state, "n": x.strip_n, "per": x.strip_per },
                 "tracks": x.tracks.iter().map(|t| json!({ "index": t.index, "title": t.title, "state": t.state })).collect::<Vec<_>>(),
-                "wave": { "state": x.wave_state, "rate": 20, "length": x.wave.len() },
+                "waves": waves,
                 "error": x.error,
             });
             drop(x);
@@ -114,11 +117,18 @@ pub fn handle(mut req: Request) {
             let from: usize = query(&url, "from")
                 .and_then(|f| f.parse().ok())
                 .unwrap_or(0);
+            let track: usize = query(&url, "track")
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(0);
             let x = lock(&st().extra);
-            let len = x.wave.len();
+            let wave: &[u8] = match track {
+                0 => &x.wave,
+                n => x.tracks.iter().find(|t| t.index == n).map(|t| t.wave.as_slice()).unwrap_or(&[]),
+            };
+            let len = wave.len();
             let from = if from > len { len } else { from };
-            let data = base64::engine::general_purpose::STANDARD.encode(&x.wave[from..]);
-            let v = json!({ "id": x.id, "state": x.wave_state, "rate": 20, "from": from, "total": len, "data": data });
+            let data = base64::engine::general_purpose::STANDARD.encode(&wave[from..]);
+            let v = json!({ "id": x.id, "track": track, "rate": 20, "from": from, "total": len, "data": data });
             drop(x);
             send_json(req, v, 200)
         }

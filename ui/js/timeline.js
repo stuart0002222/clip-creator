@@ -59,6 +59,7 @@ function renderBackground(w, h, dpr) {
       g.fillRect(x, mid - hh / 2, 1, hh);
     }
   }
+  if (S.waveNote) { g.fillStyle = '#A9A8B6'; g.fillText(S.waveNote, 10, TL.waveTop + TL.waveH / 2 + 4); }
   // keyframe ticks
   const a = S.kf;
   if (a.length > 1 && (S.duration / a.length) * pps >= 5) {

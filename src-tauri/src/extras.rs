@@ -73,6 +73,8 @@ pub fn tracks_thread(token: u64, id: String, src: String) {
                 "running".into()
             },
             path: String::new(),
+            wave_state: if i == 0 { "none" } else { "waiting" }.into(),
+            wave: vec![],
         })
         .collect();
     {
@@ -140,6 +142,15 @@ pub fn tracks_thread(token: u64, id: String, src: String) {
         }
     };
     let r = run_tool(&ff, &a, None, Some(&start));
+    let ok = matches!(&r, Ok(o) if o.code == 0);
+    for t in tracks.iter_mut().skip(1) {
+        t.state = if ok && Path::new(&t.path).is_file() {
+            "done".into()
+        } else {
+            t.wave_state = "error".into();
+            "error".into()
+        };
+    }
     let mut x = lock(&st().extra);
     if x.token != token {
         for t in &tracks {
@@ -150,15 +161,55 @@ pub fn tracks_thread(token: u64, id: String, src: String) {
         return;
     }
     x.tracks_pid = None;
-    let ok = matches!(&r, Ok(o) if o.code == 0);
-    for t in tracks.iter_mut().skip(1) {
-        t.state = if ok && Path::new(&t.path).is_file() {
-            "done".into()
-        } else {
-            "error".into()
-        };
+    x.tracks = tracks.clone();
+    drop(x);
+    for t in tracks.iter().skip(1).filter(|t| t.state == "done") {
+        if !track_wave(token, &id, t, &start) {
+            return;
+        }
     }
-    x.tracks = tracks;
+}
+
+/// The waveform of a track other than the first, made from its own small file (kept, like
+/// the first track's). Returns false once another recording has been opened.
+fn track_wave(token: u64, id: &str, t: &Track, on_start: &dyn Fn(u32)) -> bool {
+    let set = |state: &str, wave: Option<Vec<u8>>| {
+        let mut x = lock(&st().extra);
+        if x.token != token {
+            return false;
+        }
+        if let Some(own) = x.tracks.iter_mut().find(|o| o.index == t.index) {
+            own.wave_state = state.into();
+            if let Some(w) = wave {
+                own.wave = w;
+            }
+        }
+        true
+    };
+    let wf = thumb_file(&format!("{id}.wave{}", t.index));
+    if let Ok(b) = std::fs::read(&wf) {
+        return set("done", Some(b));
+    }
+    if !set("running", None) {
+        return false;
+    }
+    let mut partial = |buf: &[u8]| {
+        set("running", Some(buf.to_vec()));
+    };
+    let res = compute_wave(&t.path, &mut partial, on_start);
+    let mut x = lock(&st().extra);
+    if x.token != token {
+        return false;
+    }
+    x.tracks_pid = None;
+    drop(x);
+    match res {
+        Ok(data) => {
+            let _ = std::fs::write(&wf, &data);
+            set("done", Some(data))
+        }
+        Err(_) => set("error", None),
+    }
 }
 
 pub fn extras_thread(token: u64, id: String, src: String, dur: f64, has_audio: bool) {
@@ -239,7 +290,7 @@ pub fn extras_thread(token: u64, id: String, src: String, dur: f64, has_audio: b
     }
 }
 
-/// The waveform: one loudness value (0-255) per 1/20 s of the first audio track.
+/// The waveform: one loudness value (0-255) per 1/20 s of the file's first audio track.
 /// `partial` gets what's done so far now and then.
 pub fn compute_wave(
     src: &str,

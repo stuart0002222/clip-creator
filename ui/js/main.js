@@ -46,6 +46,7 @@ function hideSplash(ready) {
 async function init() {
   cfg = await api('/api/state');
   MEDIA = cfg.mediaBase || '';
+  $('#appVer').textContent = cfg.version ? 'v' + cfg.version : '';
   cfg.gameNames = toArr(cfg.gameNames);
   fillGames();
   $('#game').value = cfg.lastGame || '';
