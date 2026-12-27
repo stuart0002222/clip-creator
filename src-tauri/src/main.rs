@@ -13,6 +13,7 @@ mod hdrfix;
 mod immich;
 mod library;
 mod media;
+mod moments;
 mod naming;
 mod platform;
 mod queue;
@@ -57,6 +58,7 @@ fn start_background() {
     app::spawn_named("upload lane", queue::upload_lane);
     app::spawn_named("queue saver", queue::saver);
     app::spawn_named("transcript lane", transcribe::lane);
+    app::spawn_named("new videos", transcribe::add_new);
     app::spawn_named("background prep", bgprep::worker);
 }
 

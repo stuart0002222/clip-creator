@@ -43,6 +43,7 @@ function renderTranscripts() {
   $('#trNote').innerHTML = note;
   $('#trNote').classList.toggle('hidden', !note);
   $('#trNow').classList.toggle('hidden', !TR.jobs.some(j => j.state === 'waiting' && !j.now));
+  $('#trCancelAll').classList.toggle('hidden', !waiting);
   $('#trList').innerHTML = TR.jobs.length ? TR.jobs.map(trItemHTML).join('')
     : '<div class="qempty">No transcripts yet.<br>Add clips here, or switch on automatic transcripts in Settings.<br>They run in the background while you keep making and uploading clips.</div>';
 }
@@ -56,7 +57,7 @@ async function pollTranscripts() {
     if (!$('#settingsModal').classList.contains('hidden')) renderWhisperBox();
     const n = TR.jobs.filter(trActive).length, failed = TR.jobs.some(j => j.state === 'failed');
     $('#trCount').textContent = n || (failed ? '!' : '');
-    updateQueueChips();
+    updateQueueChips(); showAutoTranscribe();
   }
 }
 function pollTranscriptsSoon(ms) {
@@ -96,7 +97,27 @@ $('#trNote').addEventListener('click', async e => {
   pollTranscriptsSoon(0);
 });
 $('#trNow').onclick = () => trAction('', 'nowAll');
+$('#trCancelAll').onclick = () => trAction('', 'cancelAll');
 $('#trClear').onclick = () => trAction('', 'clear');
+
+// ---------- the tickbox in the editor ----------
+// The same setting as in Settings > Transcripts, saved straight away.
+const AUTO_TR = { error: '' };
+function showAutoTranscribe() {
+  const on = !!trSet().auto, v = TR.view;
+  $('#autoTr').checked = on;
+  let note = AUTO_TR.error;
+  if (!note && on && v && !v.ready && !v.whisper.installing)
+    note = (v.whisper.outdated ? 'Whisper needs an update first.' : v.whisper.installed ? `The ${v.model} model isn't downloaded yet.` : "Whisper isn't installed yet.") + ' Clips wait in the queue until then.';
+  $('#autoTrNote').innerHTML = note ? esc(note) + ' <button class="linkbtn">Set up in Settings</button>' : '';
+}
+$('#autoTr').addEventListener('change', async e => {
+  AUTO_TR.error = '';
+  try { cfg.transcripts = await api('/api/tr/settings', { auto: e.target.checked }); }
+  catch (err) { AUTO_TR.error = err.message; }
+  showAutoTranscribe();
+});
+$('#autoTrNote').addEventListener('click', e => { if (e.target.closest('button')) { e.preventDefault(); AUTO_TR.error = ''; openSettings('transcripts'); } });
 
 // ---------- adding clips ----------
 async function trPick(what) {
@@ -157,7 +178,7 @@ $('#trAddGo').onclick = async () => {
 // ---------- settings ----------
 function openTranscriptsPane() {
   const t = trSet();
-  $('#trAuto').checked = !!t.auto; $('#trWhole').checked = !!t.whole;
+  $('#trAuto').checked = !!t.auto; $('#trWhole').checked = !!t.whole; $('#trNew').checked = !!t.newOnOpen;
   trackOptions('#trMic', [], t.mic, 'Not set');
   trackOptions('#trDiscord', [], t.discord, 'Not set');
   $('#trModel').innerHTML = Object.entries(TR_MODELS).map(([id, [name]]) => `<option value="${id}"${id === t.model ? ' selected' : ''}>${name}</option>`).join('');
@@ -175,7 +196,7 @@ function openTranscriptsPane() {
 function transcriptsPaneValues() {
   const lines = s => $(s).value.split('\n').map(x => x.trim()).filter(Boolean);
   return {
-    auto: $('#trAuto').checked, whole: $('#trWhole').checked, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
+    auto: $('#trAuto').checked, whole: $('#trWhole').checked, newOnOpen: $('#trNew').checked, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
     model: $('#trModel').value, gpu: $('#trGpu').value, words: $('#trWords').value, wordsOn: $('#trWordsOn').checked,
     srt: $('#trSrt').checked, oneFolder: $('#trWhere').value === 'one', folder: TR.folder, games: lines('#trGames'), notGames: lines('#trNotGames'),
   };

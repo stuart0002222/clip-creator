@@ -39,8 +39,21 @@ if errorlevel 1 (
   if errorlevel 1 goto :failed
 )
 
-"%CARGO%" tauri build --no-bundle
+rem Rust writes the folders it was built in into the app. These are replaced by short names, so an
+rem app that's shared doesn't show your Windows user name or folders.
+set "CARGOHOME=%CARGO_HOME%"
+if not defined CARGOHOME set "CARGOHOME=%USERPROFILE%\.cargo"
+set "PLAIN=build.rustflags=['--remap-path-prefix=%CD%=clip-creator','--remap-path-prefix=%USERPROFILE%=home','--remap-path-prefix=%CARGOHOME%=cargo']"
+"%CARGO%" tauri build --no-bundle -- --config "%PLAIN%"
 if errorlevel 1 goto :failed
+
+rem Make sure: neither the Windows user folder nor this folder may be in the finished app.
+powershell -NoProfile -Command "$t = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes('target\release\clip-creator.exe')) -replace [char]0, ''; foreach ($p in $env:USERPROFILE, (Get-Location).Path) { if ($t.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -ge 0) { exit 1 } }"
+if errorlevel 1 (
+  echo.
+  echo The app still contains folder names from this PC, so nothing was copied to "dist".
+  exit /b 1
+)
 
 set "OUT=dist\Clip Creator"
 rem The app's folder is updated in place, never emptied: Whisper (several GB) and your

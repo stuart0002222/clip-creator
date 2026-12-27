@@ -196,6 +196,12 @@ struct Word {
     start: f64,
     end: f64,
     confidence: f64,
+    /// Nobody speaks where the word is, so its time is probably wrong. Only written when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    timing_suspect: bool,
+    /// There's almost no sound under the word. Only written when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    possibly_invented: bool,
 }
 
 fn round3(x: f64) -> f64 {
@@ -216,6 +222,8 @@ fn onto_video(segments: &Value, shift: f64, duration: f64) -> Vec<Segment> {
                 start: num(&w["start"]) - shift,
                 end: num(&w["end"]) - shift,
                 confidence: num(&w["confidence"]),
+                timing_suspect: w["timing_suspect"] == true,
+                possibly_invented: w["possibly_invented"] == true,
             })
             .filter(|w| w.end > 0.0 && w.start < end)
             .map(|w| Word {
@@ -422,6 +430,53 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool) -> Result<(usize, usi
         added += 1;
     }
     Ok((added, skipped, queued))
+}
+
+/// Was this file changed or put here after `since`? A copied file keeps its old Modified date, so
+/// the Created date counts too. (milliseconds since 1970)
+fn added_after(m: &std::fs::Metadata, since: i64) -> bool {
+    [m.modified(), m.created()]
+        .into_iter()
+        .flatten()
+        .any(|t| chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis() > since)
+}
+
+/// Experimental, off by default: when the app opens, videos that were added to the library folder
+/// since the last look go into the queue. Ones with a transcript are skipped.
+pub fn add_new() {
+    let (on, since, folder, tracks) = {
+        let c = lock(&st().cfg);
+        (c.tr_new, c.tr_new_since, c.source_folder.clone(), [c.tr_mic, c.tr_discord])
+    };
+    if !on || check_tracks(tracks).is_err() {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(&folder) else {
+        return; // e.g. a drive that isn't connected: they're still new next time
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    for e in rd.flatten() {
+        if stopping() {
+            return;
+        }
+        let path = e.path().display().to_string();
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file()
+            || !matches!(ext_lower(&path).as_str(), ".mp4" | ".mkv")
+            || !added_after(&m, since)
+            || !crate::bgprep::settled(&m)
+        {
+            continue;
+        }
+        // videos that aren't recordings may not have these tracks
+        let count = probe(&path).map(|p| p.audio_count).unwrap_or(0) as i64;
+        let has = tracks.map(|t| if t <= count { t } else { 0 });
+        let _ = add(&[path], has, false);
+    }
+    // a file that's still being written stays new, so it's found next time
+    let mut c = lock(&st().cfg);
+    c.tr_new_since = c.tr_new_since.max(now - crate::bgprep::SETTLE.as_millis() as i64);
+    c.save();
 }
 
 /// Which of these clips already have transcripts, and the first one's audio tracks.
@@ -945,6 +1000,16 @@ pub fn action(id: &str, what: &str) -> Result<(), String> {
         save();
         return Ok(());
     }
+    if what == "cancelAll" {
+        for (j, _) in snapshot() {
+            let mut j = lock(&j);
+            if j.state == "waiting" {
+                j.state = "canceled".into();
+            }
+        }
+        save();
+        return Ok(());
+    }
     if what == "clear" {
         lock(&LANE).jobs.retain(|(j, _)| {
             let j = lock(j);
@@ -1093,7 +1158,7 @@ mod tests {
     #[test]
     fn long_repeats_are_pointed_out() {
         let said = |text: &str| {
-            let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0 });
+            let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0, timing_suspect: false, possibly_invented: false });
             // in several segments, as a run can go on from one to the next
             let all: Vec<Word> = words.collect();
             all.chunks(4).map(|w| Segment { start: 0.0, end: 1.0, text: String::new(), words: w.to_vec() }).collect::<Vec<_>>()
@@ -1113,6 +1178,14 @@ mod tests {
         let text = serde_json::to_string(&t).unwrap();
         assert!(text.starts_with(r#"{"clip":"a.mp4","track":"mic","model":"large-v3","language":"en","duration":2.0,"segments":[{"start":0.01,"end":1.5,"text":"Oh fuck, run!","words":[{"word":"Oh","start":0.01,"end":0.02,"confidence":0.9}"#), "{text}");
         assert!(text.contains(r#""confidence":0.0}"#));
+        // the marks come after the fields that were always there, and only on the words they're about
+        let mut marked = heard();
+        marked[0]["words"][1]["timing_suspect"] = json!(true);
+        marked[0]["words"][2]["possibly_invented"] = json!(true);
+        let text = serde_json::to_string(&onto_video(&marked, 0.0, 2.0)).unwrap();
+        assert!(text.contains(r#""end":0.02,"confidence":0.9}"#), "{text}");
+        assert!(text.contains(r#""confidence":0.99,"timing_suspect":true}"#), "{text}");
+        assert!(text.contains(r#""confidence":0.0,"possibly_invented":true}"#), "{text}");
         let none = Transcript { segments: onto_video(&json!([]), 0.0, 2.0), ..t };
         assert!(serde_json::to_string(&none).unwrap().ends_with(r#""segments":[]}"#));
     }

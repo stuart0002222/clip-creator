@@ -259,6 +259,11 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
             return Err("No sections to export".into());
         }
         let total: f64 = clean.iter().map(|c| c.end_pts - kfs[c.si]).sum();
+        let pieces: Vec<(f64, f64)> = clean.iter().map(|c| (kfs[c.si], c.end_pts)).collect();
+        {
+            let mut j = lock(jr);
+            j.clip_moments = crate::moments::onto_clip(&j.moments, &pieces);
+        }
 
         let out = PathBuf::from(&out_folder);
         std::fs::create_dir_all(&out)
@@ -449,7 +454,10 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
     } else if replace {
         set(jr, "Sending the original to the Recycle Bin", None);
         match crate::platform::recycle(Path::new(&src)) {
-            Ok(()) => replaced = true,
+            Ok(()) => {
+                replaced = true;
+                crate::moments::recycle_with(&src);
+            }
             Err(e) => lock(jr).note = format!("Couldn't move the original to the Recycle Bin: {e}"),
         }
     }
@@ -602,10 +610,12 @@ pub fn whole_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
             if let Err(e) = crate::platform::recycle(Path::new(&src)) {
                 lock(jr).note = format!("original not moved to the Recycle Bin: {e}");
             }
+            crate::moments::recycle_with(&src);
         }
     } else if replace {
         set(jr, "Moving", None);
         move_file(Path::new(&src), &dest).map_err(|e| e.to_string())?;
+        crate::moments::recycle_with(&src);
     } else {
         set(jr, "Copying", None);
         std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;

@@ -99,11 +99,14 @@ pub fn handle(mut req: Request) {
         }
         "/api/extras" => {
             let x = lock(&st().extra);
+            // one per audio track, in order
+            let mut waves = vec![json!({ "state": x.wave_state, "length": x.wave.len() })];
+            waves.extend(x.tracks.iter().skip(1).map(|t| json!({ "state": t.wave_state, "length": t.wave.len() })));
             let v = json!({
                 "id": x.id,
                 "strip": { "state": x.strip_state, "n": x.strip_n, "per": x.strip_per },
                 "tracks": x.tracks.iter().map(|t| json!({ "index": t.index, "title": t.title, "state": t.state })).collect::<Vec<_>>(),
-                "wave": { "state": x.wave_state, "rate": 20, "length": x.wave.len() },
+                "waves": waves,
                 "error": x.error,
             });
             drop(x);
@@ -114,11 +117,18 @@ pub fn handle(mut req: Request) {
             let from: usize = query(&url, "from")
                 .and_then(|f| f.parse().ok())
                 .unwrap_or(0);
+            let track: usize = query(&url, "track")
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(0);
             let x = lock(&st().extra);
-            let len = x.wave.len();
+            let wave: &[u8] = match track {
+                0 => &x.wave,
+                n => x.tracks.iter().find(|t| t.index == n).map(|t| t.wave.as_slice()).unwrap_or(&[]),
+            };
+            let len = wave.len();
             let from = if from > len { len } else { from };
-            let data = base64::engine::general_purpose::STANDARD.encode(&x.wave[from..]);
-            let v = json!({ "id": x.id, "state": x.wave_state, "rate": 20, "from": from, "total": len, "data": data });
+            let data = base64::engine::general_purpose::STANDARD.encode(&wave[from..]);
+            let v = json!({ "id": x.id, "track": track, "rate": 20, "from": from, "total": len, "data": data });
             drop(x);
             send_json(req, v, 200)
         }
@@ -598,6 +608,7 @@ pub fn delete(mut req: Request) {
         match res {
             Ok(()) => {
                 deleted += 1;
+                crate::moments::recycle_with(&p);
                 if let Some(id) = id {
                     library::forget_cache(&id);
                 }
@@ -733,6 +744,12 @@ pub fn queue_clip(mut req: Request) {
     let r = naming::rules();
     let rec = naming::stamp_or_manual(&src, b["date"].as_str(), &r);
     let len: f64 = segs.iter().map(|(a, b)| b - a).sum();
+    let moments: Vec<f64> = arr(&b["markers"]).iter().filter_map(|x| x.as_f64()).collect();
+    if b["markers"].is_array() {
+        // the export clears the editor's own copy, so the file beside the recording must be right
+        let duration = lock(&st().ed).duration;
+        let _ = crate::moments::save(&src, duration, &moments);
+    }
     let mut j = queue::new_job();
     j.kind = "clip".into();
     j.title = naming::render_name(&r.template, &o.game, &rec.date, &src, ".mp4");
@@ -746,6 +763,7 @@ pub fn queue_clip(mut req: Request) {
     j.local = o.local;
     j.sections = segs.len() as i64;
     j.segments = segs;
+    j.moments = moments;
     j.codec = codec;
     j.fix = o.fix.into();
     j.brightness = crate::hdrfix::clean_brightness(b["brightness"].as_f64());
@@ -809,6 +827,7 @@ pub fn queue_whole(mut req: Request) {
         j.upload = o.upload;
         j.local = o.local;
         j.remux = remux;
+        j.moments = editor::markers_of(&f);
         queue::add(j);
         added += 1;
     }
@@ -1036,7 +1055,7 @@ fn transcripts(mut req: Request, what: &str) {
 fn save_transcript_settings(b: &Value) -> Result<Value, String> {
     let mut c = lock(&st().cfg).clone();
     c.read_transcripts(b);
-    if c.tr_auto {
+    if c.tr_auto || c.tr_new {
         crate::transcribe::check_tracks([c.tr_mic, c.tr_discord])?;
     }
     // a list that's too long would be cut off without a word, so it isn't accepted
@@ -1052,7 +1071,12 @@ fn save_transcript_settings(b: &Value) -> Result<Value, String> {
         }
     }
     let mut now = lock(&st().cfg);
+    let was = now.tr_new;
     now.read_transcripts(b);
+    if now.tr_new && !was {
+        // what's in the library already isn't new
+        now.tr_new_since = chrono::Utc::now().timestamp_millis();
+    }
     now.save();
     Ok(now.transcripts())
 }

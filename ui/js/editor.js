@@ -11,7 +11,7 @@ function resetPlayer() {
   resetTracks();
   S.marksLoaded = false;
   S.duration = 0; S.kf = []; S.segs = []; clearSecSel(); S.playSections = false;
-  S.markers = []; S.strip = null; S.wave = new Uint8Array(0); S.waveLoud = 256; S.waveMid = 256; S.undo = []; S.redo = [];
+  S.markers = []; S.strip = null; S.waves = []; showTrackWave(); S.undo = []; S.redo = [];
   bgDirty(); dirtySegs = true; renderList(); renderMarkers(); updateUndoButtons(); updateSpeed();
   showOverlay('Open a recording from the Library.', null);
 }

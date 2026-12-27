@@ -45,6 +45,8 @@ queue.
   to normal SDR (re-encoded, with a live preview and a brightness slider), keep it as HDR by
   only correcting its colour labels (lossless), or keep both. The original is always kept
   when only an SDR version is made.
+- Markers are also saved beside the recording as `<name>.moments.json` (seconds from its start). An exported clip
+  gets its own, with the times inside that clip. Immich-only clips: in the transcripts folder.
 - Markers, J/K/L speed, undo/redo, volume, separate audio tracks, full screen and auto-next.
 - Every shortcut key can be changed. Press F1 or ? to see them all.
 
@@ -73,12 +75,17 @@ queue.
   Whisper (large-v3-turbo, or large-v3), on your own PC. Nothing is uploaded. Each word gets a start, an end and a
   confidence, in `<clip>.mic.json` and `<clip>.discord.json` beside the clip. Optional `.srt` files
   have one word per subtitle.
+- A line is split wherever there's more than a second between two words. A word where nobody speaks gets
+  `"timing_suspect": true`, and one with almost no sound under it `"possibly_invented": true`. Both are
+  only there when they're true.
 - Install it with one button in Settings > Transcripts (NVIDIA graphics card needed). Choose the
   tracks there (you can listen to each one), the model, how hard the graphics card works, and a
   short word list of names and slang.
 - It runs in its own lane, one clip at a time, next to exports and uploads. It waits while a game is
   running, unless you press **Transcribe now**, and frees the graphics memory when it's done.
 - Transcribe existing clips from the Queue's Transcripts tab, or right-click recordings in the Library.
+- Experimental, off by default: when the app opens, transcribe videos added to the library folder since
+  the last time (Settings > Transcripts, at the bottom).
 - **Immich only** clips have their sound copied out before the upload, and their transcripts go into
   the `Transcripts` folder next to the app (you can change it).
 
@@ -180,6 +187,7 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `hdrfix.rs` | Fix washed-out HDR: converting to SDR, or correcting the colour labels |
 | `immich.rs` | Immich uploads and albums |
 | `transcribe.rs` | Transcripts: their queue and lane, reading one track, the files they're saved in |
+| `moments.rs` | Editor markers saved beside clips for other programs |
 | `whisper.rs` | Installing Whisper into the app's folder, and running it |
 | `games.rs` | Is a game running? (transcribing waits for it) |
 | `media.rs` | Reading video details: length, tracks, keyframes, frame grabs |

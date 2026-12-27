@@ -15,7 +15,7 @@
 </div>
 <div class="app">
   <header>
-    <div class="hside"><div class="brand"><img src="/icon.png" width="28" height="28" alt=""><h1>Clip Creator</h1></div></div>
+    <div class="hside"><div class="brand"><img src="/icon.png" width="28" height="28" alt=""><h1>Clip Creator</h1><span class="ver" id="appVer"></span></div></div>
     <nav class="navpill" aria-label="Screens">
       <button class="tab active" id="tabLib" title="Library (Ctrl + 1)">Library</button>
       <button class="tab" id="tabEd" disabled title="Editor (Ctrl + 2)">Editor</button>
@@ -110,7 +110,7 @@
       <span>Scroll on timeline = zoom, Shift+scroll = pan</span>
       <span>Drag a section to move it, drag its edges to resize</span>
       <span>Sections snap to keyframes (grey ticks), so nothing is re-encoded</span>
-      <span>Bright bars in the waveform = loud moments</span>
+      <span>Bright bars in the waveform = loud moments in the audio track you're listening to</span>
       <span id="keyHints"></span>
       <span><a href="#" id="proxyLink">Video not showing? Use a preview copy</a></span>
     </div>
@@ -122,7 +122,7 @@
     <div class="qbar"><div class="segctl qtabs" id="qtabs"><button data-qtab="jobs" class="on">Queue</button><button data-qtab="transcripts" title="Clips waiting for a transcript, and finished ones">Transcripts<span class="cnt" id="trCount"></span></button><button data-qtab="immich" title="Videos already in Immich">In Immich</button></div>
       <span class="muted small" id="qsummary"></span><span style="flex:1"></span>
       <span class="qjobsonly"><span class="muted small" id="qspace"></span> <button class="icon" id="qclear">Clear finished</button></span>
-      <span class="qtronly hidden"><button class="icon primary hidden" id="trNow" title="Start even if a game is running">Transcribe now</button> <button class="icon" id="trAddFiles">Add clips&hellip;</button> <button class="icon" id="trAddFolder">Add a folder&hellip;</button> <button class="icon" id="trClear">Clear finished</button></span>
+      <span class="qtronly hidden"><button class="icon primary hidden" id="trNow" title="Start even if a game is running">Transcribe now</button> <button class="icon" id="trAddFiles">Add clips&hellip;</button> <button class="icon" id="trAddFolder">Add a folder&hellip;</button> <button class="icon hidden" id="trCancelAll" title="The one being transcribed now carries on">Cancel all waiting</button> <button class="icon" id="trClear">Clear finished</button></span>
       <span class="qimonly hidden"><span class="segctl" id="imScope"><button data-scope="album" class="on" title="Only the album set in Settings">Album</button><button data-scope="all" title="Every video in your Immich library">All videos</button></span> <button class="icon" id="imRefresh" title="Load again from Immich">Refresh</button></span></div>
     <div class="muted small hidden" id="qnote" style="padding:10px 20px 0">Closing Clip Creator pauses the queue. It carries on from here the next time you open it.</div>
     <div id="qlist"></div>
@@ -181,6 +181,7 @@
       <div class="field"><label class="chk"><input type="checkbox" id="replace"><span>Replace the original</span></label></div>
       <div class="field" id="remuxField"><label class="chk"><input type="checkbox" id="remux"><span>Convert .mkv to .mp4<br><span class="muted small">Lossless: video and audio are copied, not re-encoded</span></span></label></div>
       <div class="field"><label class="chk"><input type="checkbox" id="upload"><span>Upload to Immich<br><span class="muted small" id="immichNote"></span></span></label></div>
+      <div class="field" id="autoTrField"><label class="chk"><input type="checkbox" id="autoTr"><span>Transcribe clips automatically after they're saved<br><span class="muted small" id="autoTrNote"></span></span></label></div>
       <button class="primary exportbtn" id="export" disabled>Export</button>
       <div class="replacewarn hidden" id="replaceWarn"></div>
       <div class="status hidden" id="status"></div>
@@ -263,9 +264,10 @@
         <div class="field"><div class="lab muted small">Don't wait for these</div><textarea id="trNotGames" rows="2" spellcheck="false" placeholder="notagame.exe"></textarea></div>
       </div>
       <div class="muted small">Games from Steam, Epic, Riot, GOG, Xbox, EA, Ubisoft and Rockstar are noticed by their folder, others if Windows knows them as games. Add any that are missed, one per line.</div>
+      <div class="field" style="margin-top:18px"><label class="chk"><input type="checkbox" id="trNew"><span>Experimental: transcribe new videos when Clip Creator opens<br><span class="muted small">Each time it opens, videos added to your library folder since the last time go into the queue. Videos that are there when you switch this on aren't included, and a video that's still being recorded waits until the next time.</span></span></label></div>
     </div>
     <div data-pane="markers" class="hidden">
-      <p class="muted" style="margin-top:4px">Press the marker key while watching to mark a moment. Turning a marker into a section uses this much video around it (then snaps to keyframes, so it can be a little more):</p>
+      <p class="muted" style="margin-top:4px">Press the marker key while watching to mark a moment. The key is <b>Add marker</b> under Shortcut keys. The times are also saved beside the recording as <code>&lt;name&gt;.moments.json</code>, in seconds from its start, and a clip you export gets its own file with the times inside that clip. Turning a marker into a section uses this much video around it (then snaps to keyframes, so it can be a little more):</p>
       <div class="field" style="display:flex;gap:24px;align-items:center">
         <label>Before <input type="number" id="mkBefore" min="0" max="300" step="1"> s</label>
         <label>After <input type="number" id="mkAfter" min="0" max="300" step="1"> s</label>

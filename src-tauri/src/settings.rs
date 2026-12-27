@@ -45,6 +45,10 @@ pub struct Cfg {
     pub tr_auto: bool,
     /// ... and whole recordings exported from the Library.
     pub tr_whole: bool,
+    /// Experimental: when the app opens, transcribe videos added to the library folder since
+    /// `tr_new_since` (milliseconds since 1970).
+    pub tr_new: bool,
+    pub tr_new_since: i64,
     /// Audio track numbers, counted from 1. 0 = not chosen.
     pub tr_mic: i64,
     pub tr_discord: i64,
@@ -107,6 +111,8 @@ impl Default for Cfg {
             time_zone: crate::naming::DEFAULT_TZ.into(),
             tr_auto: false,
             tr_whole: false,
+            tr_new: false,
+            tr_new_since: 0,
             tr_mic: 0,
             tr_discord: 0,
             tr_model: crate::whisper::MODELS[0].into(),
@@ -224,6 +230,9 @@ impl Cfg {
         if vnum(&v["TranscriptDefaults"]).is_none() {
             c.tr_model = crate::whisper::MODELS[0].into();
         }
+        if let Some(x) = vnum(&v["TranscribeNewSince"]) {
+            c.tr_new_since = x as i64;
+        }
         if let Some(x) = vstr(&v["WhisperDir"]) {
             c.whisper_dir = x;
         }
@@ -234,6 +243,7 @@ impl Cfg {
         for (k, to) in [
             ("auto", &mut self.tr_auto),
             ("whole", &mut self.tr_whole),
+            ("newOnOpen", &mut self.tr_new),
             ("wordsOn", &mut self.tr_words_on),
             ("srt", &mut self.tr_srt),
             ("oneFolder", &mut self.tr_one_folder),
@@ -268,7 +278,7 @@ impl Cfg {
     }
     pub fn transcripts(&self) -> Value {
         json!({
-            "auto": self.tr_auto, "whole": self.tr_whole, "mic": self.tr_mic, "discord": self.tr_discord,
+            "auto": self.tr_auto, "whole": self.tr_whole, "newOnOpen": self.tr_new, "mic": self.tr_mic, "discord": self.tr_discord,
             "model": self.tr_model, "words": self.tr_words, "wordsOn": self.tr_words_on, "srt": self.tr_srt,
             "gpu": self.tr_gpu, "oneFolder": self.tr_one_folder, "folder": self.tr_folder,
             "games": self.tr_games, "notGames": self.tr_not_games,
@@ -284,7 +294,7 @@ impl Cfg {
             "Volume": self.volume, "Muted": self.muted, "AutoNext": self.auto_next,
             "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg,
             "DateOrder": self.date_order, "NameTemplate": self.name_template, "TimeZone": self.time_zone,
-            "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "WhisperDir": self.whisper_dir,
+            "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "TranscribeNewSince": self.tr_new_since, "WhisperDir": self.whisper_dir,
         })
     }
     pub fn save(&self) {
@@ -337,6 +347,7 @@ pub fn update_creds() {
 pub fn get_state() -> Value {
     let c = lock(&st().cfg).clone();
     json!({
+        "version": env!("CARGO_PKG_VERSION"),
         "gameNames": c.game_names, "lastGame": c.game_names.first().cloned().unwrap_or_default(),
         "outputFolder": c.output_folder, "sourceFolder": c.source_folder,
         "replace": c.replace, "upload": c.upload, "keepLocal": c.keep_local, "remux": c.remux,
