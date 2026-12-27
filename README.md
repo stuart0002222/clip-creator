@@ -219,6 +219,9 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `util.rs` | Folders, JSON files, file ids, moving files, history |
 | `platform.rs` | Windows bits: API key encryption, Recycle Bin, Explorer, shortcuts, notifications |
 
+`vendor/tiny_http/` is the web server library tiny_http 0.12.0 (MIT or Apache-2.0) with one fix, so the window can't
+hang when it opens several connections at once.
+
 `src-tauri/whisper/` has the Python script that runs Whisper (`worker.py`) and the exact packages it's
 installed with (`requirements.txt`). Both are built into the exe.
 
