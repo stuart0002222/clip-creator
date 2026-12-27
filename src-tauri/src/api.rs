@@ -1045,7 +1045,7 @@ fn transcripts(mut req: Request, what: &str) {
 fn save_transcript_settings(b: &Value) -> Result<Value, String> {
     let mut c = lock(&st().cfg).clone();
     c.read_transcripts(b);
-    if c.tr_auto {
+    if c.tr_auto || c.tr_new {
         crate::transcribe::check_tracks([c.tr_mic, c.tr_discord])?;
     }
     // a list that's too long would be cut off without a word, so it isn't accepted
@@ -1061,7 +1061,12 @@ fn save_transcript_settings(b: &Value) -> Result<Value, String> {
         }
     }
     let mut now = lock(&st().cfg);
+    let was = now.tr_new;
     now.read_transcripts(b);
+    if now.tr_new && !was {
+        // what's in the library already isn't new
+        now.tr_new_since = chrono::Utc::now().timestamp_millis();
+    }
     now.save();
     Ok(now.transcripts())
 }

@@ -20,7 +20,7 @@ use crate::tools::*;
 use crate::util::*;
 
 /// Recordings changed in the last 2 minutes are left alone (OBS may still be writing them).
-const SETTLE: Duration = Duration::from_secs(120);
+pub const SETTLE: Duration = Duration::from_secs(120);
 
 static PID: AtomicU32 = AtomicU32::new(0);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);

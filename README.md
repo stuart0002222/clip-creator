@@ -84,6 +84,8 @@ queue.
 - It runs in its own lane, one clip at a time, next to exports and uploads. It waits while a game is
   running, unless you press **Transcribe now**, and frees the graphics memory when it's done.
 - Transcribe existing clips from the Queue's Transcripts tab, or right-click recordings in the Library.
+- Experimental, off by default: when the app opens, transcribe videos added to the library folder since
+  the last time (Settings > Transcripts, at the bottom).
 - **Immich only** clips have their sound copied out before the upload, and their transcripts go into
   the `Transcripts` folder next to the app (you can change it).
 

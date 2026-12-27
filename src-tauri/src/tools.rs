@@ -24,6 +24,7 @@ pub fn find_tool(name: &str) -> Option<PathBuf> {
         dirs.push(PathBuf::from(d));
     }
     // while developing (cargo tauri dev): the project's own tools folder
+    #[cfg(debug_assertions)]
     dirs.push(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")

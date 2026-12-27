@@ -122,7 +122,7 @@
     <div class="qbar"><div class="segctl qtabs" id="qtabs"><button data-qtab="jobs" class="on">Queue</button><button data-qtab="transcripts" title="Clips waiting for a transcript, and finished ones">Transcripts<span class="cnt" id="trCount"></span></button><button data-qtab="immich" title="Videos already in Immich">In Immich</button></div>
       <span class="muted small" id="qsummary"></span><span style="flex:1"></span>
       <span class="qjobsonly"><span class="muted small" id="qspace"></span> <button class="icon" id="qclear">Clear finished</button></span>
-      <span class="qtronly hidden"><button class="icon primary hidden" id="trNow" title="Start even if a game is running">Transcribe now</button> <button class="icon" id="trAddFiles">Add clips&hellip;</button> <button class="icon" id="trAddFolder">Add a folder&hellip;</button> <button class="icon" id="trClear">Clear finished</button></span>
+      <span class="qtronly hidden"><button class="icon primary hidden" id="trNow" title="Start even if a game is running">Transcribe now</button> <button class="icon" id="trAddFiles">Add clips&hellip;</button> <button class="icon" id="trAddFolder">Add a folder&hellip;</button> <button class="icon hidden" id="trCancelAll" title="The one being transcribed now carries on">Cancel all waiting</button> <button class="icon" id="trClear">Clear finished</button></span>
       <span class="qimonly hidden"><span class="segctl" id="imScope"><button data-scope="album" class="on" title="Only the album set in Settings">Album</button><button data-scope="all" title="Every video in your Immich library">All videos</button></span> <button class="icon" id="imRefresh" title="Load again from Immich">Refresh</button></span></div>
     <div class="muted small hidden" id="qnote" style="padding:10px 20px 0">Closing Clip Creator pauses the queue. It carries on from here the next time you open it.</div>
     <div id="qlist"></div>
@@ -264,6 +264,7 @@
         <div class="field"><div class="lab muted small">Don't wait for these</div><textarea id="trNotGames" rows="2" spellcheck="false" placeholder="notagame.exe"></textarea></div>
       </div>
       <div class="muted small">Games from Steam, Epic, Riot, GOG, Xbox, EA, Ubisoft and Rockstar are noticed by their folder, others if Windows knows them as games. Add any that are missed, one per line.</div>
+      <div class="field" style="margin-top:18px"><label class="chk"><input type="checkbox" id="trNew"><span>Experimental: transcribe new videos when Clip Creator opens<br><span class="muted small">Each time it opens, videos added to your library folder since the last time go into the queue. Videos that are there when you switch this on aren't included, and a video that's still being recorded waits until the next time.</span></span></label></div>
     </div>
     <div data-pane="markers" class="hidden">
       <p class="muted" style="margin-top:4px">Press the marker key while watching to mark a moment. The key is <b>Add marker</b> under Shortcut keys. The times are also saved beside the recording as <code>&lt;name&gt;.moments.json</code>, in seconds from its start, and a clip you export gets its own file with the times inside that clip. Turning a marker into a section uses this much video around it (then snaps to keyframes, so it can be a little more):</p>

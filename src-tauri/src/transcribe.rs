@@ -432,6 +432,53 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool) -> Result<(usize, usi
     Ok((added, skipped, queued))
 }
 
+/// Was this file changed or put here after `since`? A copied file keeps its old Modified date, so
+/// the Created date counts too. (milliseconds since 1970)
+fn added_after(m: &std::fs::Metadata, since: i64) -> bool {
+    [m.modified(), m.created()]
+        .into_iter()
+        .flatten()
+        .any(|t| chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis() > since)
+}
+
+/// Experimental, off by default: when the app opens, videos that were added to the library folder
+/// since the last look go into the queue. Ones with a transcript are skipped.
+pub fn add_new() {
+    let (on, since, folder, tracks) = {
+        let c = lock(&st().cfg);
+        (c.tr_new, c.tr_new_since, c.source_folder.clone(), [c.tr_mic, c.tr_discord])
+    };
+    if !on || check_tracks(tracks).is_err() {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(&folder) else {
+        return; // e.g. a drive that isn't connected: they're still new next time
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    for e in rd.flatten() {
+        if stopping() {
+            return;
+        }
+        let path = e.path().display().to_string();
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file()
+            || !matches!(ext_lower(&path).as_str(), ".mp4" | ".mkv")
+            || !added_after(&m, since)
+            || !crate::bgprep::settled(&m)
+        {
+            continue;
+        }
+        // videos that aren't recordings may not have these tracks
+        let count = probe(&path).map(|p| p.audio_count).unwrap_or(0) as i64;
+        let has = tracks.map(|t| if t <= count { t } else { 0 });
+        let _ = add(&[path], has, false);
+    }
+    // a file that's still being written stays new, so it's found next time
+    let mut c = lock(&st().cfg);
+    c.tr_new_since = c.tr_new_since.max(now - crate::bgprep::SETTLE.as_millis() as i64);
+    c.save();
+}
+
 /// Which of these clips already have transcripts, and the first one's audio tracks.
 pub fn scan(clips: &[String]) -> Value {
     let list: Vec<Value> = clips
@@ -948,6 +995,16 @@ pub fn action(id: &str, what: &str) -> Result<(), String> {
             let mut j = lock(&j);
             if j.state == "waiting" {
                 j.now = true;
+            }
+        }
+        save();
+        return Ok(());
+    }
+    if what == "cancelAll" {
+        for (j, _) in snapshot() {
+            let mut j = lock(&j);
+            if j.state == "waiting" {
+                j.state = "canceled".into();
             }
         }
         save();
