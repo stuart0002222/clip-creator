@@ -249,6 +249,7 @@ video{width:100%;height:100%;object-fit:contain;display:block}
 .ov .mseg{position:absolute;top:3px;height:6px;background:var(--accent);border-radius:3px;pointer-events:none}
 .ov .mph{position:absolute;top:1px;bottom:1px;width:2px;background:#fff;pointer-events:none}
 .ov .mmk{position:absolute;top:0;bottom:0;width:2px;background:var(--warn);pointer-events:none}
+.ov .mmk.sug{opacity:.4}
 .hints{display:flex;gap:6px 16px;flex-wrap:wrap;font-size:11.5px;color:var(--dim);padding:8px 2px 0}
 .hints a{color:var(--muted)}
 /* full screen */
@@ -283,6 +284,13 @@ video{width:100%;height:100%;object-fit:contain;display:block}
 .mrow{display:grid;grid-template-columns:18px 1fr auto auto;align-items:center;gap:8px;padding:6px 8px;border-radius:10px;cursor:pointer;margin-bottom:2px}
 .mrow:hover{background:var(--hover)}
 .mrow .mflag{color:var(--warn)}
+#sugLevel{height:28px;padding:0 8px;font:inherit;font-size:12px;font-weight:500;color:var(--text);background:var(--input);border:1px solid var(--border);border-radius:14px;outline:none;cursor:pointer}
+#sugLevel:focus{border-color:var(--accent)}
+#sugLevel option{background:var(--card)}
+#suglist .tm{white-space:nowrap}
+.mrow.sug .mflag{opacity:.6}
+.mrow.sug .who{color:var(--muted);font-size:12px;margin-left:8px}
+.mrow.sug.on{background:var(--hover)}
 .mrow .tm{font:13px var(--mono)}
 .exportpanel{overflow:visible}
 .libhelp{flex:1;color:var(--muted);line-height:1.55;font-size:13px}

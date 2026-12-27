@@ -138,6 +138,9 @@
       <div class="total"><span id="totalLab">Clip length</span><span id="total">0:00.0</span></div>
       <h2 style="margin-top:20px"><span>Markers</span><button class="icon ghost" id="markersToSecs" title="Turn every marker into a section">All &rarr; sections</button><button class="icon ghost" id="clearMarkers" title="Remove all markers">Clear</button></h2>
       <div id="markerlist"></div>
+      <h2 style="margin-top:20px"><span title="Where the sound suddenly peaks above that track's usual level. Only a guess, and nothing is saved until you keep one.">Suggested</span><select id="sugLevel" title="How many moments to suggest"><option value="off">Off</option><option value="few">Few</option><option value="normal">Normal</option><option value="many">Many</option></select><button class="icon ghost" id="dismissAll" title="Dismiss every suggestion left for this recording">Dismiss all</button></h2>
+      <div id="suglist"></div>
+      <div id="sugNote" class="muted small hidden">These also react to game sound. To use only voices, choose your microphone and Discord tracks in Settings &gt; Transcripts.</div>
     </div>
     <div class="panel libhelp" id="libHelp">
       <b>Click a recording</b> to open it and cut clips.<br>
@@ -327,6 +330,7 @@
 <script src="js/toasts.js"></script>
 <script src="js/timeline.js"></script>
 <script src="js/keys.js"></script>
+<script src="js/suggest.js"></script>
 <script src="js/screens.js"></script>
 <script src="js/library.js"></script>
 <script src="js/select.js"></script>

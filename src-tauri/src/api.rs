@@ -132,6 +132,7 @@ pub fn handle(mut req: Request) {
             drop(x);
             send_json(req, v, 200)
         }
+        "/api/suggestions" => send_json(req, extras::suggestions(), 200),
         "/api/marks" => {
             let b = body(&mut req);
             editor::marks_save(&b);
@@ -264,6 +265,9 @@ pub fn handle(mut req: Request) {
             }
             if let Some(x) = b["autoNext"].as_bool() {
                 c.auto_next = x;
+            }
+            if let Some(x) = b["suggest"].as_str().filter(|x| ["off", "few", "normal", "many"].contains(x)) {
+                c.suggest = x.into();
             }
             if let Some(x) = b["prepBg"].as_bool() {
                 c.prep_bg = x;

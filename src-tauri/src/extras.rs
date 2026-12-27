@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::app::*;
 use crate::media::*;
@@ -288,6 +288,51 @@ pub fn extras_thread(token: u64, id: String, src: String, dur: f64, has_audio: b
             x.error = e;
         }
     }
+}
+
+/// Suggested moments for the open recording, once the waveforms of its microphone and Discord
+/// tracks are done. Which tracks those are comes from the transcript settings, or else their names.
+/// If neither is known it's the first track, game sound and all.
+pub fn suggestions() -> Value {
+    let (chosen, how_many) = {
+        let c = lock(&st().cfg);
+        ([c.tr_mic, c.tr_discord], c.suggest.clone())
+    };
+    let (id, known, voices) = {
+        let x = lock(&st().extra);
+        let mut voices: Vec<(&str, &str, Vec<u8>)> = vec![];
+        for (i, who, words) in [(0, "mic", &["mic"][..]), (1, "discord", &["discord", "chat", "voice", "friends"][..])] {
+            let named = |t: &&Track| {
+                let title = t.title.to_lowercase();
+                words.iter().any(|w| title.contains(w))
+            };
+            let own = x.tracks.iter().find(|t| t.index as i64 + 1 == chosen[i]);
+            // the names only help while neither has been chosen
+            let own = own.or_else(|| x.tracks.iter().find(named).filter(|_| chosen == [0, 0]));
+            let Some(t) = own else { continue };
+            let (state, wave) = if t.index == 0 { (&x.wave_state, &x.wave) } else { (&t.wave_state, &t.wave) };
+            voices.push((who, state.as_str(), wave.clone()));
+        }
+        let known = !voices.is_empty();
+        if !known {
+            voices.push(("all", &x.wave_state, x.wave.clone()));
+        }
+        let voices: Vec<(String, bool, Vec<u8>)> = voices
+            .into_iter()
+            .filter(|v| !matches!(v.1, "error" | "none"))
+            .map(|(who, state, wave)| (who.to_string(), state == "done", wave))
+            .collect();
+        (x.id.clone(), known, voices)
+    };
+    let ready = voices.iter().all(|v| v.1);
+    let waves: Vec<&[u8]> = voices.iter().map(|v| v.2.as_slice()).collect();
+    let found = if ready && how_many != "off" { crate::suggest::moments(&waves, &how_many) } else { vec![] };
+    json!({
+        "id": id, "ready": ready, "known": known,
+        "moments": found.iter().map(|m| json!({
+            "start": m.start, "end": m.end, "who": m.tracks.iter().map(|t| voices[*t].0.as_str()).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
 }
 
 /// The waveform: one loudness value (0-255) per 1/20 s of the file's first audio track.

@@ -19,6 +19,7 @@ mod platform;
 mod queue;
 mod server;
 mod settings;
+mod suggest;
 mod tools;
 mod transcribe;
 mod util;
