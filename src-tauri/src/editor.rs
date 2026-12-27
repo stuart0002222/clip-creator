@@ -88,7 +88,10 @@ pub fn open_job(path: String, id: String) -> Result<Value, String> {
     let k = source_keyframes(&path, &id, info.start)?;
     let rec = crate::naming::recording_stamp(&path, &crate::naming::rules());
     let is_mp4 = ext_lower(&path) == ".mp4";
-    let marks = read_json(&thumb_file(&format!("{id}.marks.json"))).unwrap_or(Value::Null);
+    // without saved markers of its own, the editor shows the moments saved beside the clip
+    let marks = read_json(&thumb_file(&format!("{id}.marks.json"))).unwrap_or_else(|_| {
+        json!({ "segs": [], "markers": crate::moments::load(&path) })
+    });
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     {
         let mut e = lock(&st().ed);
@@ -376,7 +379,10 @@ pub fn clear_work_dir() {
 }
 
 pub fn marks_save(b: &Value) {
-    let id = lock(&st().ed).open_id.clone();
+    let (id, path, duration) = {
+        let e = lock(&st().ed);
+        (e.open_id.clone(), e.source_path.clone(), e.duration)
+    };
     if id.is_empty() || b["id"].as_str() != Some(id.as_str()) {
         return;
     }
@@ -392,4 +398,15 @@ pub fn marks_save(b: &Value) {
     } else {
         let _ = std::fs::write(f, json!({ "segs": segs, "markers": markers }).to_string());
     }
+    if let Some(p) = path {
+        let _ = crate::moments::save(&p, duration, &markers);
+    }
+}
+
+/// The markers on a recording: the editor's, or else the ones saved beside it.
+pub fn markers_of(path: &str) -> Vec<f64> {
+    file_id_of(path)
+        .and_then(|id| read_json(&thumb_file(&format!("{id}.marks.json"))).ok())
+        .map(|v| arr(&v["markers"]).iter().filter_map(|x| x.as_f64()).collect())
+        .unwrap_or_else(|| crate::moments::load(path))
 }

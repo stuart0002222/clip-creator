@@ -598,6 +598,7 @@ pub fn delete(mut req: Request) {
         match res {
             Ok(()) => {
                 deleted += 1;
+                crate::moments::recycle_with(&p);
                 if let Some(id) = id {
                     library::forget_cache(&id);
                 }
@@ -733,6 +734,12 @@ pub fn queue_clip(mut req: Request) {
     let r = naming::rules();
     let rec = naming::stamp_or_manual(&src, b["date"].as_str(), &r);
     let len: f64 = segs.iter().map(|(a, b)| b - a).sum();
+    let moments: Vec<f64> = arr(&b["markers"]).iter().filter_map(|x| x.as_f64()).collect();
+    if b["markers"].is_array() {
+        // the export clears the editor's own copy, so the file beside the recording must be right
+        let duration = lock(&st().ed).duration;
+        let _ = crate::moments::save(&src, duration, &moments);
+    }
     let mut j = queue::new_job();
     j.kind = "clip".into();
     j.title = naming::render_name(&r.template, &o.game, &rec.date, &src, ".mp4");
@@ -746,6 +753,7 @@ pub fn queue_clip(mut req: Request) {
     j.local = o.local;
     j.sections = segs.len() as i64;
     j.segments = segs;
+    j.moments = moments;
     j.codec = codec;
     j.fix = o.fix.into();
     j.brightness = crate::hdrfix::clean_brightness(b["brightness"].as_f64());
@@ -809,6 +817,7 @@ pub fn queue_whole(mut req: Request) {
         j.upload = o.upload;
         j.local = o.local;
         j.remux = remux;
+        j.moments = editor::markers_of(&f);
         queue::add(j);
         added += 1;
     }

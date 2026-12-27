@@ -126,6 +126,7 @@ function showScreen(name) {
   $('#secPanel').classList.toggle('hidden', name !== 'editor');
   $('#libHelp').classList.toggle('hidden', name !== 'library');
   $('#remuxField').classList.toggle('hidden', name !== 'library');
+  $('#autoTrField').classList.toggle('hidden', name !== 'editor');
   $('#tabLib').classList.toggle('active', name === 'library');
   $('#tabEd').classList.toggle('active', name === 'editor');
   $('#tabEd').disabled = !S.file;

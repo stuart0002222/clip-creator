@@ -95,7 +95,7 @@ $('#setSave').onclick = async () => {
   stopCapture();
   const num = (v, d) => { const n = parseFloat(v); return isFinite(n) && n >= 0 ? Math.min(300, n) : d; };
   trStop();
-  try { cfg.transcripts = await api('/api/tr/settings', transcriptsPaneValues()); }
+  try { cfg.transcripts = await api('/api/tr/settings', transcriptsPaneValues()); AUTO_TR.error = ''; showAutoTranscribe(); }
   catch (e) { showTab('transcripts'); const el = $('#trErr'); el.classList.remove('hidden'); el.textContent = e.message; el.scrollIntoView({ block: 'nearest' }); return; }
   try {
     const st = await api('/api/settings', { url: $('#setUrl').value.trim(), key: $('#setKey').value.trim(), album: $('#setAlbum').value.trim() });

@@ -26,6 +26,8 @@ pub struct Job {
     pub upload: bool,
     pub remux: bool,
     pub segments: Vec<(f64, f64)>,
+    /// The markers on the recording, in seconds from its start.
+    pub moments: Vec<f64>,
     pub codec: String,
     pub file_id: String,
     pub sections: i64,
@@ -56,6 +58,8 @@ pub struct Job {
     pub output2: String,
     pub asset_id2: String,
     // while running
+    /// Where `moments` are in the finished clip.
+    pub clip_moments: Vec<f64>,
     pub phase: String,
     pub progress: f64,
     pub pid: Option<u32>,
@@ -156,7 +160,7 @@ pub fn save() {
                 "Created": j.created, "Game": j.game, "OutFolder": j.out_folder, "Replace": j.replace,
                 "Upload": j.upload, "Remux": j.remux,
                 "Segments": j.segments.iter().map(|(a, b)| json!({ "start": a, "end": b })).collect::<Vec<_>>(),
-                "Codec": j.codec, "FileId": j.file_id, "Sections": j.sections, "Length": j.length,
+                "Moments": j.moments, "Codec": j.codec, "FileId": j.file_id, "Sections": j.sections, "Length": j.length,
                 "State": j.state, "Error": j.error, "Output": j.output, "OutName": j.out_name, "Date": j.date,
                 "Note": j.note, "UploadState": j.upload_state, "Uploaded": j.uploaded, "UploadError": j.upload_error,
                 "Local": j.local, "AssetId": j.asset_id, "RecycleAfter": j.recycle_after, "UploadName": j.upload_name,
@@ -202,6 +206,7 @@ pub fn load() {
                     )
                 })
                 .collect(),
+            moments: arr(&x["Moments"]).iter().filter_map(|m| m.as_f64()).collect(),
             codec: s("Codec"),
             file_id: s("FileId"),
             sections: x["Sections"].as_i64().unwrap_or(0),
@@ -342,6 +347,9 @@ pub fn export_lane() {
             // is copied out now. Whatever goes wrong here never affects the clip.
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::transcribe::after_export(&jr)
+            }));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::moments::after_export(&jr)
             }));
         }
         let mut j = lock(&jr);
@@ -571,7 +579,10 @@ fn after_upload(jr: &JobRef) {
     }
     if recycle && Path::new(&source).is_file() {
         match crate::platform::recycle(Path::new(&source)) {
-            Ok(()) => lock(jr).recycle_after = false,
+            Ok(()) => {
+                lock(jr).recycle_after = false;
+                crate::moments::recycle_with(&source);
+            }
             Err(e) => lock(jr).note = format!("Couldn't move the original to the Recycle Bin: {e}"),
         }
     }

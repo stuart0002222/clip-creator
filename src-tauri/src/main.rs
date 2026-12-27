@@ -13,6 +13,7 @@ mod hdrfix;
 mod immich;
 mod library;
 mod media;
+mod moments;
 mod naming;
 mod platform;
 mod queue;

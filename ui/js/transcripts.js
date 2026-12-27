@@ -56,7 +56,7 @@ async function pollTranscripts() {
     if (!$('#settingsModal').classList.contains('hidden')) renderWhisperBox();
     const n = TR.jobs.filter(trActive).length, failed = TR.jobs.some(j => j.state === 'failed');
     $('#trCount').textContent = n || (failed ? '!' : '');
-    updateQueueChips();
+    updateQueueChips(); showAutoTranscribe();
   }
 }
 function pollTranscriptsSoon(ms) {
@@ -97,6 +97,25 @@ $('#trNote').addEventListener('click', async e => {
 });
 $('#trNow').onclick = () => trAction('', 'nowAll');
 $('#trClear').onclick = () => trAction('', 'clear');
+
+// ---------- the tickbox in the editor ----------
+// The same setting as in Settings > Transcripts, saved straight away.
+const AUTO_TR = { error: '' };
+function showAutoTranscribe() {
+  const on = !!trSet().auto, v = TR.view;
+  $('#autoTr').checked = on;
+  let note = AUTO_TR.error;
+  if (!note && on && v && !v.ready && !v.whisper.installing)
+    note = (v.whisper.outdated ? 'Whisper needs an update first.' : v.whisper.installed ? `The ${v.model} model isn't downloaded yet.` : "Whisper isn't installed yet.") + ' Clips wait in the queue until then.';
+  $('#autoTrNote').innerHTML = note ? esc(note) + ' <button class="linkbtn">Set up in Settings</button>' : '';
+}
+$('#autoTr').addEventListener('change', async e => {
+  AUTO_TR.error = '';
+  try { cfg.transcripts = await api('/api/tr/settings', { auto: e.target.checked }); }
+  catch (err) { AUTO_TR.error = err.message; }
+  showAutoTranscribe();
+});
+$('#autoTrNote').addEventListener('click', e => { if (e.target.closest('button')) { e.preventDefault(); AUTO_TR.error = ''; openSettings('transcripts'); } });
 
 // ---------- adding clips ----------
 async function trPick(what) {

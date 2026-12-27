@@ -196,6 +196,12 @@ struct Word {
     start: f64,
     end: f64,
     confidence: f64,
+    /// Nobody speaks where the word is, so its time is probably wrong. Only written when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    timing_suspect: bool,
+    /// There's almost no sound under the word. Only written when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    possibly_invented: bool,
 }
 
 fn round3(x: f64) -> f64 {
@@ -216,6 +222,8 @@ fn onto_video(segments: &Value, shift: f64, duration: f64) -> Vec<Segment> {
                 start: num(&w["start"]) - shift,
                 end: num(&w["end"]) - shift,
                 confidence: num(&w["confidence"]),
+                timing_suspect: w["timing_suspect"] == true,
+                possibly_invented: w["possibly_invented"] == true,
             })
             .filter(|w| w.end > 0.0 && w.start < end)
             .map(|w| Word {
@@ -1093,7 +1101,7 @@ mod tests {
     #[test]
     fn long_repeats_are_pointed_out() {
         let said = |text: &str| {
-            let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0 });
+            let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0, timing_suspect: false, possibly_invented: false });
             // in several segments, as a run can go on from one to the next
             let all: Vec<Word> = words.collect();
             all.chunks(4).map(|w| Segment { start: 0.0, end: 1.0, text: String::new(), words: w.to_vec() }).collect::<Vec<_>>()
@@ -1113,6 +1121,14 @@ mod tests {
         let text = serde_json::to_string(&t).unwrap();
         assert!(text.starts_with(r#"{"clip":"a.mp4","track":"mic","model":"large-v3","language":"en","duration":2.0,"segments":[{"start":0.01,"end":1.5,"text":"Oh fuck, run!","words":[{"word":"Oh","start":0.01,"end":0.02,"confidence":0.9}"#), "{text}");
         assert!(text.contains(r#""confidence":0.0}"#));
+        // the marks come after the fields that were always there, and only on the words they're about
+        let mut marked = heard();
+        marked[0]["words"][1]["timing_suspect"] = json!(true);
+        marked[0]["words"][2]["possibly_invented"] = json!(true);
+        let text = serde_json::to_string(&onto_video(&marked, 0.0, 2.0)).unwrap();
+        assert!(text.contains(r#""end":0.02,"confidence":0.9}"#), "{text}");
+        assert!(text.contains(r#""confidence":0.99,"timing_suspect":true}"#), "{text}");
+        assert!(text.contains(r#""confidence":0.0,"possibly_invented":true}"#), "{text}");
         let none = Transcript { segments: onto_video(&json!([]), 0.0, 2.0), ..t };
         assert!(serde_json::to_string(&none).unwrap().ends_with(r#""segments":[]}"#));
     }

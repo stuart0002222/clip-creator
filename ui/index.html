@@ -181,6 +181,7 @@
       <div class="field"><label class="chk"><input type="checkbox" id="replace"><span>Replace the original</span></label></div>
       <div class="field" id="remuxField"><label class="chk"><input type="checkbox" id="remux"><span>Convert .mkv to .mp4<br><span class="muted small">Lossless: video and audio are copied, not re-encoded</span></span></label></div>
       <div class="field"><label class="chk"><input type="checkbox" id="upload"><span>Upload to Immich<br><span class="muted small" id="immichNote"></span></span></label></div>
+      <div class="field" id="autoTrField"><label class="chk"><input type="checkbox" id="autoTr"><span>Transcribe clips automatically after they're saved<br><span class="muted small" id="autoTrNote"></span></span></label></div>
       <button class="primary exportbtn" id="export" disabled>Export</button>
       <div class="replacewarn hidden" id="replaceWarn"></div>
       <div class="status hidden" id="status"></div>
@@ -265,7 +266,7 @@
       <div class="muted small">Games from Steam, Epic, Riot, GOG, Xbox, EA, Ubisoft and Rockstar are noticed by their folder, others if Windows knows them as games. Add any that are missed, one per line.</div>
     </div>
     <div data-pane="markers" class="hidden">
-      <p class="muted" style="margin-top:4px">Press the marker key while watching to mark a moment. Turning a marker into a section uses this much video around it (then snaps to keyframes, so it can be a little more):</p>
+      <p class="muted" style="margin-top:4px">Press the marker key while watching to mark a moment. The key is <b>Add marker</b> under Shortcut keys. The times are also saved beside the recording as <code>&lt;name&gt;.moments.json</code>, in seconds from its start, and a clip you export gets its own file with the times inside that clip. Turning a marker into a section uses this much video around it (then snaps to keyframes, so it can be a little more):</p>
       <div class="field" style="display:flex;gap:24px;align-items:center">
         <label>Before <input type="number" id="mkBefore" min="0" max="300" step="1"> s</label>
         <label>After <input type="number" id="mkAfter" min="0" max="300" step="1"> s</label>
