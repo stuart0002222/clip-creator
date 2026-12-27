@@ -4,7 +4,7 @@
 'use strict';
 
 const TR = { jobs: [], view: null, timer: null, sig: '', add: null, listening: 0, countTimer: 0, countSeq: 0, over: false };
-const TR_MODELS = { 'large-v3': ['large-v3 (most accurate)', '3.1 GB'], 'large-v3-turbo': ['large-v3-turbo (faster)', '1.6 GB'] };
+const TR_MODELS = { 'large-v3-turbo': ['large-v3-turbo (default)', '1.6 GB'], 'large-v3': ['large-v3 (bigger and slower)', '3.1 GB'] };
 const trSet = () => cfg.transcripts || {};
 const trActive = j => j.state === 'waiting' || j.state === 'working';
 
@@ -15,7 +15,7 @@ function trPartLine(j) {
 }
 function trStateLine(j) {
   if (j.state === 'working') return `${esc(j.phase || 'Working')} · ${Math.round(j.progress * 100)}%<div class="bar"><div style="width:${Math.round(j.progress * 100)}%"></div></div>`;
-  if (j.state === 'done') return '<span class="qok">Done</span>';
+  if (j.state === 'done') return '<span class="qok">Done</span>' + (j.note ? `<div class="qwarn">Check it: ${esc(j.note)}.</div>` : '');
   if (j.state === 'failed') return `<span class="qerr">Failed: ${esc(j.error)}</span>`;
   if (j.state === 'canceled') return '<span class="qmuted">Canceled</span>';
   return `<span class="qmuted">Waiting${j.now ? ', starts even if a game is running' : ''}</span>`;
@@ -38,7 +38,7 @@ function renderTranscripts() {
   const waiting = TR.jobs.filter(j => j.state === 'waiting').length;
   let note = '';
   if (v.whisper.installing) note = `${esc(v.whisper.phase)}${v.whisper.progress >= 0 ? ' · ' + Math.round(v.whisper.progress * 100) + '%' : ''}`;
-  else if (!v.ready) note = (v.whisper.installed ? `The ${esc(v.model)} model isn't downloaded yet.` : "Whisper isn't installed yet.") + ' <button class="linkbtn" data-tr="setup">Set up in Settings</button>';
+  else if (!v.ready) note = (v.whisper.outdated ? 'Whisper needs an update for this version of Clip Creator.' : v.whisper.installed ? `The ${esc(v.model)} model isn't downloaded yet.` : "Whisper isn't installed yet.") + ' <button class="linkbtn" data-tr="setup">Set up in Settings</button>';
   else if (v.game && waiting) note = `Waiting for <b>${esc(v.game)}</b> to close. <button class="linkbtn" data-tr="notgame">That's not a game</button>`;
   $('#trNote').innerHTML = note;
   $('#trNote').classList.toggle('hidden', !note);
@@ -200,12 +200,11 @@ function renderWhisperBox() {
     h = `<div>${esc(w.phase)}${p === null ? '' : ' · ' + p + '%'}</div>${p === null ? '' : `<div class="bar"><div style="width:${p}%"></div></div>`}` +
       '<div class="muted small">You can close Settings and keep working.</div><button data-w="stop">Stop</button>';
   } else if (!w.installed) {
-    h = '<div>Whisper isn\'t installed. It downloads about 7 GB and needs 15 GB free while installing. After that it works without the internet, and your audio never leaves this PC.</div>' +
+    h = '<div>Whisper isn\'t installed. It downloads about 3 GB and needs 8 GB free while installing. After that it works without the internet, and your audio never leaves this PC.</div>' +
       `<div class="muted small">Goes into ${esc(w.folder)}</div><button class="primary" data-w="install">Install Whisper</button>`;
   } else {
     h = `<div><span class="qok">Whisper is installed.</span> <span class="muted small">${esc(w.folder)}</span></div>` +
-      (w.outdated ? '<button class="primary" data-w="install">Update Whisper</button> ' : '') +
-      (has ? '' : `<div>The ${esc(model)} model isn't downloaded yet.</div><button class="primary" data-w="install">Download it (${size})</button> `) +
+      (w.outdated ? `<div>It needs an update for this version of Clip Creator (about 1.3 GB${has ? '' : ', plus ' + size + ' for the model'}). The old version is removed.</div><button class="primary" data-w="install">Update Whisper</button> ` : has ? '' : `<div>The ${esc(model)} model isn't downloaded yet.</div><button class="primary" data-w="install">Download it (${size})</button> `) +
       '<button data-w="remove">Remove Whisper…</button>';
   }
   if (w.error) h += `<div class="qerr">${esc(w.error)}</div>`;

@@ -20,10 +20,11 @@ Answers:   {"id": "...", "event": "progress", "value": 0.4, "phase": "..."}
 """
 
 import argparse
+import ctypes
+import faulthandler
+import glob
 import json
-import math
 import os
-import re
 import sys
 import threading
 import time
@@ -36,11 +37,9 @@ MODELS = {
 # The longest word list, in Whisper's own tokens (pieces of words). faster-whisper keeps half of
 # the model's 448 tokens for it and silently cuts off the rest, so longer lists are refused.
 WORDS_LIMIT = 448 // 2 - 1
-# Graphics card use: how many stretches of speech are done at once (more needs more memory), and
-# how long to rest after each go, as a multiple of the time it took. Only the pace changes: the
-# model and its precision are the same.
-USE = {"full": (8, 0.0), "balanced": (4, 1.0), "light": (1, 3.0)}
-ALIGN_FILE = "wav2vec2_fairseq_base_ls960_asr_ls960.pth"
+# Graphics card use: how long to rest after each stretch of sound, as a multiple of the time it
+# took. Only the pace changes: the model and its settings are the same.
+USE = {"full": 0.0, "balanced": 1.0, "light": 3.0}
 
 # Answers go to the real standard output. Anything the libraries print goes to standard error.
 _out = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n")
@@ -57,153 +56,54 @@ def set_environment(root, online):
     models = os.path.join(root, "models")
     os.makedirs(models, exist_ok=True)
     os.environ["HF_HOME"] = os.path.join(models, "hf")
-    os.environ["TORCH_HOME"] = os.path.join(models, "torch")
-    os.environ["MPLCONFIGDIR"] = os.path.join(models, "matplotlib")
     # nothing is reported to anyone, and transcribing works without a connection
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
-    os.environ["PYANNOTE_METRICS_ENABLED"] = "0"
     os.environ["DO_NOT_TRACK"] = "1"
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
     if not online:
         os.environ["HF_HUB_OFFLINE"] = "1"
-        os.environ["TRANSFORMERS_OFFLINE"] = "1"
     return models
 
 
-# ---------------------------------------------------------------------------------------------
-# Turning WhisperX's answer into words that all have a time
-# ---------------------------------------------------------------------------------------------
+def load_gpu_libraries():
+    """Loads NVIDIA's libraries from this Python's own packages, so CTranslate2 finds them."""
+    if os.name != "nt":
+        return
+    import site
+
+    for package in site.getsitepackages():
+        for folder in glob.glob(os.path.join(package, "nvidia", "*", "bin")):
+            os.add_dll_directory(folder)
+            os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
+            for library in sorted(glob.glob(os.path.join(folder, "*.dll"))):
+                if not os.path.basename(library).startswith("nvblas"):
+                    ctypes.CDLL(library)
 
 
-def number(x):
-    try:
-        x = float(x)
-    except (TypeError, ValueError):
-        return None
-    return x if math.isfinite(x) else None
-
-
-def spread(words, start, end):
-    """Shares start..end out between words by their length (for words with no time of their own)."""
-    total = sum(len(w["word"]) + 1 for w in words) or 1
-    at = start
-    for w in words:
-        w["start"] = at
-        at += (end - start) * (len(w["word"]) + 1) / total
-        w["end"] = at
-
-
-def tidy_words(words, start, end):
-    """Every word gets a start, an end and a confidence, in order and without overlaps."""
-    out = []
-    for w in words:
-        text = str(w.get("word", "")).strip()
+def make_segment(found):
+    """Whisper's own words and times, in order. "confidence" is its probability for the word."""
+    words, at = [], found.start
+    for w in found.words or []:
+        text = w.word.strip()
         if text:
-            out.append(
+            start = max(w.start, at)
+            at = max(w.end, start + 0.01)
+            words.append(
                 {
                     "word": text,
-                    "start": number(w.get("start")),
-                    "end": number(w.get("end")),
-                    # how sure Whisper was of the wording (0 if it can't be worked out, so a
-                    # word nobody vouches for is never mistaken for a certain one)
-                    "confidence": number(w.get("confidence")) or 0.0,
+                    "start": round(start, 3),
+                    "end": round(at, 3),
+                    "confidence": round(min(max(w.probability, 0.0), 1.0), 3),
                 }
             )
-    i = 0
-    while i < len(out):
-        if out[i]["start"] is not None and out[i]["end"] is not None:
-            i += 1
-            continue
-        j = i
-        while j < len(out) and (out[j]["start"] is None or out[j]["end"] is None):
-            j += 1
-        a = out[i - 1]["end"] if i else start
-        b = out[j]["start"] if j < len(out) else end
-        spread(out[i:j], a, max(a, b))
-        i = j
-    at = start
-    for w in out:
-        w["start"] = max(w["start"], at)
-        w["end"] = max(w["end"], w["start"] + 0.01)
-        at = w["end"]
-    return out
-
-
-def make_segments(aligned):
-    out = []
-    for s in aligned:
-        text = str(s.get("text", "")).strip()
-        if not text:
-            continue
-        start = number(s.get("start")) or 0.0
-        end = max(number(s.get("end")) or start, start)
-        words = s.get("words") or [{"word": w} for w in text.split()]
-        words = tidy_words(words, start, end)
-        if not words:
-            continue
-        out.append(
-            {
-                "start": round(words[0]["start"], 3),
-                "end": round(words[-1]["end"], 3),
-                "text": text,
-                "words": [
-                    {
-                        "word": w["word"],
-                        "start": round(w["start"], 3),
-                        "end": round(w["end"], 3),
-                        "confidence": round(min(max(w["confidence"], 0.0), 1.0), 3),
-                    }
-                    for w in words
-                ],
-            }
-        )
-    out.sort(key=lambda s: s["start"])
-    return out
-
-
-def add_confidence(words, text, pieces):
-    """Gives each word how sure Whisper was of it. WhisperX's own score is something else: how
-    well the sound fits the word's timing. `pieces` are (text, probability) in spoken order."""
-    chars = [(c, p) for piece, p in pieces for c in piece]
-    sure, at = [], 0
-    for word in text.split():
-        ps = []
-        for c in word:
-            while at < len(chars) and chars[at][0] != c:
-                at += 1
-            if at < len(chars):
-                if c.isalnum():
-                    ps.append(chars[at][1])
-                at += 1
-        sure.append((word, sum(ps) / len(ps) if ps else None))
-    i = 0
-    for w in words:
-        for j in range(i, len(sure)):
-            if sure[j][0] == str(w.get("word", "")).strip():
-                w["confidence"] = sure[j][1]
-                i = j + 1
-                break
+    if not words:
+        return None
+    return {"start": words[0]["start"], "end": words[-1]["end"], "text": found.text.strip(), "words": words}
 
 
 def count_tokens(tokenizer, words):
     """Counted the way faster-whisper does it."""
     return len(tokenizer.encode(" " + words.strip(), add_special_tokens=False).ids) if words.strip() else 0
-
-
-class Sentences:
-    """Splits a stretch of speech into lines after . ? or ! (WhisperX would otherwise download
-    a language file for this)."""
-
-    def span_tokenize(self, text):
-        at = 0
-        for m in re.finditer(r"[.?!…]+[\"'”’)]*\s+", text):
-            yield at, m.start() + len(m.group().rstrip())
-            at = m.end()
-        if at < len(text):
-            yield at, len(text)
-
-
-# ---------------------------------------------------------------------------------------------
 
 
 class Pace:
@@ -220,83 +120,28 @@ class Pace:
 
 
 class Worker:
-    def __init__(self, root, models, device):
-        self.root = root
+    def __init__(self, models, device):
         self.models = models
         self.device = device
-        self.asr = None
-        self.asr_name = None
-        self.align = None
+        self.model = None
+        self.name = None
 
     def load(self, name):
-        from dataclasses import replace
+        from faster_whisper import WhisperModel
 
-        import whisperx
-
-        if self.asr_name != name:
-            self.asr = None
-            self.free()
-            folder = os.path.join(self.models, name)
-            if not os.path.isfile(os.path.join(folder, "model.bin")):
-                raise RuntimeError(f"The {name} model isn't downloaded. Download it in Settings > Transcripts.")
-            asr = whisperx.load_model(
-                folder,
-                self.device,
-                compute_type="float16" if self.device == "cuda" else "int8",
-                language="en",
-                vad_method="pyannote",
-                local_files_only=True,
-            )
-            # Write what was said: Whisper can't answer with asterisks (as in "f***").
-            stars = [i for t, i in asr.tokenizer.tokenizer.get_vocab().items() if "*" in t]
-            asr.options = replace(asr.options, suppress_tokens=list(asr.options.suppress_tokens) + stars)
-            self.asr, self.asr_name = asr, name
-        if self.align is None:
-            import whisperx.alignment
-
-            whisperx.alignment.nltk_load = lambda _: Sentences()
-            folder = os.path.join(self.models, "align")
-            if not os.path.isfile(os.path.join(folder, ALIGN_FILE)):
-                raise RuntimeError("The word timing model is missing. Repair the install in Settings > Transcripts.")
-            self.align = whisperx.load_align_model("en", self.device, model_dir=folder)
-
-    def free(self):
-        import gc
-
-        gc.collect()
-        if self.device == "cuda":
-            import torch
-
-            torch.cuda.empty_cache()
-
-    def pieces(self, audio, text):
-        """Whisper's probability for each piece of the text it wrote for this stretch."""
-        from whisperx.audio import N_SAMPLES, log_mel_spectrogram
-
-        model, tokenizer = self.asr.model, self.asr.tokenizer
-        audio = audio[:N_SAMPLES]
-        mel = log_mel_spectrogram(
-            audio, n_mels=model.feat_kwargs.get("feature_size") or 80, padding=N_SAMPLES - audio.shape[0]
+        self.model = self.name = None  # frees the one before
+        folder = os.path.join(self.models, name)
+        if not os.path.isfile(os.path.join(folder, "model.bin")):
+            raise RuntimeError(f"The {name} model isn't downloaded. Download it in Settings > Transcripts.")
+        self.model = WhisperModel(
+            folder,
+            device=self.device,
+            compute_type="float16" if self.device == "cuda" else "int8",
+            local_files_only=True,
         )
-        tokens = tokenizer.encode(text)
-        found = model.find_alignment(tokenizer, [tokens], model.encode(mel), max(audio.shape[0] // 160, 2))
-        return [(w["word"], float(w["probability"])) for w in found[0]]
-
-    def time_words(self, audio, heard):
-        """One stretch of speech: when each word was said, and how sure Whisper was of it."""
-        import whisperx
-
-        model, meta = self.align
-        done = whisperx.align([heard], model, meta, audio, self.device)["segments"]
-        for s in done:
-            s["words"] = s.get("words") or [{"word": w} for w in str(s.get("text", "")).split()]
-        a, b = int(heard["start"] * RATE), int(heard["end"] * RATE)
-        add_confidence([w for s in done for w in s["words"]], heard["text"], self.pieces(audio[a:b], heard["text"]))
-        return done
+        self.name = name
 
     def run(self, job):
-        from dataclasses import replace
-
         import numpy as np
 
         progress = lambda v, phase: say(id=job["id"], event="progress", value=round(v, 3), phase=phase)
@@ -304,46 +149,37 @@ class Worker:
         # a track with nothing on it (Discord closed, mic muted) has no words to find
         if audio.size < RATE // 10 or float(np.abs(audio).max()) < 0.001:
             return []
-        if self.asr_name != job["model"] or self.align is None:
+        if self.name != job["model"]:
             progress(0.0, "Loading Whisper")
-            self.load(job["model"])
+            # if it gets stuck, the log says where (the app gives up after 5 minutes)
+            faulthandler.dump_traceback_later(120, file=sys.stderr)
+            try:
+                self.load(job["model"])
+            finally:
+                faulthandler.cancel_dump_traceback_later()
         words = job.get("words", "").strip()
-        n = count_tokens(self.asr.tokenizer.tokenizer, words)
+        n = count_tokens(self.model.hf_tokenizer, words)
         if n > WORDS_LIMIT:
             raise RuntimeError(f"The word list is too long for Whisper ({n} of {WORDS_LIMIT}). Shorten it in Settings > Transcripts, then retry.")
-        self.asr.options = replace(self.asr.options, hotwords=words or None)
 
         progress(0.02, "Listening")
-        batch, rest = USE.get(job.get("use"), USE["balanced"])
-        pace = Pace(rest)
-
-        def heard_some(percent):
-            progress(0.02 + 0.68 * percent / 100, "Listening")
+        pace = Pace(USE.get(job.get("use"), USE["balanced"]))
+        found, info = self.model.transcribe(
+            audio,
+            language="en",
+            vad_filter=True,
+            word_timestamps=True,
+            condition_on_previous_text=False,
+            hotwords=words or None,
+        )
+        out = []
+        for s in found:  # each one is worked out as it's asked for
+            segment = make_segment(s)
+            if segment:
+                out.append(segment)
+            progress(0.02 + 0.97 * min(s.end / info.duration, 1.0), "Listening")
             pace.breathe()
-
-        while True:
-            try:
-                found = self.asr.transcribe(
-                    audio,
-                    batch_size=batch,
-                    language="en",
-                    progress_callback=heard_some,
-                )
-                break
-            except RuntimeError as e:
-                if "out of memory" not in str(e).lower() or batch == 1:
-                    raise
-                batch = 1
-                self.free()
-        heard = [s for s in found["segments"] if s["text"].strip()]
-        if not heard:
-            return []
-        done = []
-        for i, s in enumerate(heard):
-            progress(0.7 + 0.29 * i / len(heard), "Timing the words")
-            done += self.time_words(audio, s)
-            pace.breathe()
-        return make_segments(done)
+        return out
 
 
 def plain_error(e):
@@ -353,13 +189,42 @@ def plain_error(e):
     return text[:400]
 
 
-def serve(root, models, device):
-    worker = Worker(root, models, device)
+def job_lines():
+    """The lines on standard input, until the app closes it.
+
+    On Windows this looks for input before reading it, and never sits in a read. While one thread
+    waits in a read on a pipe, Windows makes everything else that touches standard input wait too,
+    and that includes loading some libraries: Whisper would hang while it loads.
+    """
+    if os.name != "nt":
+        yield from sys.stdin.buffer
+        return
+    import _winapi
+    import msvcrt
+
+    fd = sys.stdin.fileno()
+    pipe = msvcrt.get_osfhandle(fd)
+    rest = b""
+    while True:
+        try:
+            waiting = _winapi.PeekNamedPipe(pipe, 0)[0]
+            data = os.read(fd, waiting) if waiting else b""
+        except OSError:  # closed by the app
+            return
+        if not data:
+            time.sleep(0.1)
+            continue
+        *lines, rest = (rest + data).split(b"\n")
+        yield from lines
+
+
+def serve(models, device):
+    worker = Worker(models, device)
     jobs, ready = [], threading.Semaphore(0)
 
     def read():
         # reading on its own thread, so closing the app ends the worker even mid-job
-        for line in sys.stdin.buffer:
+        for line in job_lines():
             if line.strip():
                 jobs.append(json.loads(line))
                 ready.release()
@@ -376,27 +241,20 @@ def serve(root, models, device):
             import traceback
 
             traceback.print_exc()
-            worker.free()
             say(id=job["id"], event="error", message=plain_error(e))
 
 
 def check():
-    import torch
-    import whisperx.alignment  # noqa: F401  (proves the packages load)
-    import whisperx.asr  # noqa: F401
+    load_gpu_libraries()
+    import ctranslate2
+    import faster_whisper  # noqa: F401  (proves the packages load)
 
-    cuda = torch.cuda.is_available()
-    say(event="check", cuda=cuda, gpu=torch.cuda.get_device_name(0) if cuda else "", torch=torch.__version__)
+    say(event="check", cuda=ctranslate2.get_cuda_device_count() > 0)
 
 
 def fetch(models, name):
     import huggingface_hub
-    import torchaudio
 
-    folder = os.path.join(models, "align")
-    os.makedirs(folder, exist_ok=True)
-    if not os.path.isfile(os.path.join(folder, ALIGN_FILE)):
-        torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H.get_model(dl_kwargs={"model_dir": folder, "progress": False})
     huggingface_hub.snapshot_download(
         MODELS[name],
         local_dir=os.path.join(models, name),
@@ -430,17 +288,19 @@ def main():
             return count(models, a.count)
         device = os.environ.get("CLIPCREATOR_WHISPER_DEVICE", "cuda")  # "cpu" is for testing
         if device == "cuda":
-            import torch
+            load_gpu_libraries()
+            import ctranslate2
 
-            if not torch.cuda.is_available():
+            if ctranslate2.get_cuda_device_count() == 0:
                 raise RuntimeError("No NVIDIA graphics card that Whisper can use was found. Update the NVIDIA driver, then retry.")
+        import faster_whisper  # noqa: F401  (all libraries are loaded before listening for jobs)
     except Exception as e:
         import traceback
 
         traceback.print_exc()
         say(event="fatal", message=plain_error(e))
         sys.exit(1)
-    serve(a.root, models, device)
+    serve(models, device)
 
 
 if __name__ == "__main__":

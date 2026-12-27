@@ -220,6 +220,10 @@ impl Cfg {
             c.time_zone = x;
         }
         c.read_transcripts(&v["Transcripts"]);
+        // the first version with transcripts had large-v3 as the default
+        if vnum(&v["TranscriptDefaults"]).is_none() {
+            c.tr_model = crate::whisper::MODELS[0].into();
+        }
         if let Some(x) = vstr(&v["WhisperDir"]) {
             c.whisper_dir = x;
         }
@@ -280,7 +284,7 @@ impl Cfg {
             "Volume": self.volume, "Muted": self.muted, "AutoNext": self.auto_next,
             "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg,
             "DateOrder": self.date_order, "NameTemplate": self.name_template, "TimeZone": self.time_zone,
-            "Transcripts": self.transcripts(), "WhisperDir": self.whisper_dir,
+            "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "WhisperDir": self.whisper_dir,
         })
     }
     pub fn save(&self) {
