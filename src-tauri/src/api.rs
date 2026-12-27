@@ -1036,6 +1036,7 @@ fn transcripts(mut req: Request, what: &str) {
             whisper::cancel_install();
             Ok(json!({ "ok": true }))
         }
+        "remove-parakeet" => whisper::remove_parakeet().map(|_| json!({ "ok": true })),
         "uninstall" => whisper::uninstall().map(|_| json!({ "ok": true })),
         "not-a-game" => {
             let mut c = lock(&st().cfg);

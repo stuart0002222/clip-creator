@@ -59,6 +59,8 @@ pub struct Cfg {
     pub tr_words: String,
     pub tr_words_on: bool,
     pub tr_srt: bool,
+    /// Also run Parakeet on each track, as a second opinion.
+    pub tr_second: bool,
     /// How hard the graphics card works: "full", "balanced" or "light".
     pub tr_gpu: String,
     /// Put every transcript in one folder instead of beside its clip.
@@ -115,6 +117,7 @@ impl Default for Cfg {
             tr_auto: false,
             tr_whole: false,
             tr_new: false,
+            tr_second: false,
             tr_new_since: 0,
             tr_mic: 0,
             tr_discord: 0,
@@ -252,6 +255,7 @@ impl Cfg {
             ("newOnOpen", &mut self.tr_new),
             ("wordsOn", &mut self.tr_words_on),
             ("srt", &mut self.tr_srt),
+            ("second", &mut self.tr_second),
             ("oneFolder", &mut self.tr_one_folder),
         ] {
             if let Some(x) = vbool(&v[k]) {
@@ -284,7 +288,7 @@ impl Cfg {
     }
     pub fn transcripts(&self) -> Value {
         json!({
-            "auto": self.tr_auto, "whole": self.tr_whole, "newOnOpen": self.tr_new, "mic": self.tr_mic, "discord": self.tr_discord,
+            "auto": self.tr_auto, "whole": self.tr_whole, "newOnOpen": self.tr_new, "second": self.tr_second, "mic": self.tr_mic, "discord": self.tr_discord,
             "model": self.tr_model, "words": self.tr_words, "wordsOn": self.tr_words_on, "srt": self.tr_srt,
             "gpu": self.tr_gpu, "oneFolder": self.tr_one_folder, "folder": self.tr_folder,
             "games": self.tr_games, "notGames": self.tr_not_games,

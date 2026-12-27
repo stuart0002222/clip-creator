@@ -1,0 +1,3 @@
+# Runs the Parakeet model. It needs only numpy and onnxruntime, which Whisper already has.
+onnx-asr==0.13.0 \
+    --hash=sha256:086b6b8caf6986e23d80a992dec4066e4427df315345a0bb0f342002861141cd
