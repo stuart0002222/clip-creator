@@ -26,7 +26,7 @@ function trItemHTML(j) {
   if (j.state === 'waiting' && !j.now) b.push(btn('now', 'Transcribe now', 'primary'));
   if (trActive(j)) b.push(btn('cancel', 'Cancel'));
   if (j.state === 'failed' || j.state === 'canceled') b.push(btn('retry', 'Retry', 'primary'));
-  if (j.file) b.push(btn('check', 'Check transcript', j.state === 'done' ? 'primary' : ''));
+  if (j.file) b.push(btn('check', 'View transcript', j.state === 'done' ? 'primary' : ''));
   if (j.file) b.push(btn('reveal', 'Show in folder'));
   if (j.canRedo && !trActive(j)) b.push(btn('redo', 'Redo'));
   if (j.state !== 'working') b.push(btn('remove', 'Remove'));

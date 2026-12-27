@@ -397,6 +397,16 @@ pub fn find_out(clip: &str) -> String {
         .clone()
 }
 
+/// A clip's transcript files that exist: Whisper's, the ones before corrections, Parakeet's and
+/// the subtitles.
+pub fn files_of(out: &str) -> Vec<PathBuf> {
+    ROLES
+        .iter()
+        .flat_map(|r| ["json", "original.json", "parakeet.json", "srt"].map(|e| file_for(out, r, e)))
+        .filter(|f| f.is_file())
+        .collect()
+}
+
 /// The places a job writes to, each with the name of its clip.
 fn places(job: &Job) -> Vec<(String, String)> {
     let mut places = vec![(job.out.clone(), job.name.clone())];

@@ -991,6 +991,25 @@ fn transcripts(mut req: Request, what: &str) {
     let r: Result<Value, String> = match what {
         "view" => Ok(tr::view()),
         "action" => tr::action(&text("id"), &text("action"), b["replaceEdits"] == true).map(|_| json!({ "ok": true })),
+        "zip" => {
+            let out = if text("out").is_empty() { tr::find_out(&text("clip")) } else { text("out") };
+            let files = tr::files_of(&out);
+            if files.is_empty() {
+                Err("This clip has no transcript yet".into())
+            } else {
+                let mut d = rfd::FileDialog::new()
+                    .set_title("Save the transcript as a zip file")
+                    .set_file_name(format!("{} transcript.zip", file_name(&out)))
+                    .add_filter("Zip file", &["zip"]);
+                if let Some(f) = dirs::download_dir().filter(|f| f.is_dir()) {
+                    d = d.set_directory(f);
+                }
+                match with_parent(d).save_file() {
+                    Some(to) => crate::checker::zip(&files, &to).map(|_| json!({ "path": to.display().to_string() })),
+                    None => Ok(json!({ "canceled": true })),
+                }
+            }
+        }
         "corrected" => tr::corrected_parts(&text("id")),
         "check" => Ok(crate::checker::load(&text("clip"), &text("out"))),
         "correct" => serde_json::from_value(b["changes"].clone())

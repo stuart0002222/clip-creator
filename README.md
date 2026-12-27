@@ -94,10 +94,11 @@ queue.
 - Optional second opinion, off by default: NVIDIA's Parakeet (`parakeet-tdt-0.6b-v2`, CC BY 4.0, a 0.65 GB
   download) also listens to each track, on the processor. Its text goes into `<clip>.mic.parakeet.json` and
   `<clip>.discord.parakeet.json`, in the same layout, so the two can be compared.
-- **Check and correct:** press **Check transcript** in the queue or the right-click menu, or switch the editor's side
+- **Check and correct:** press **View transcript** in the queue or the right-click menu, or switch the editor's side
   panel to **Transcript**. Click a line to hear it, edit its words, take it out, and pick who said each Discord
   line from your list of names. Doubtful words are highlighted: Whisper was unsure (below 50%), the time may be
   wrong, possibly made up, or Parakeet heard something else. Right-click those last ones to use Parakeet's words.
+- Right-click a clip or a finished transcript to save its transcript files as a zip.
 - Corrections go into the same `.json` (and `.srt`). Untouched words keep their times, and a retyped word takes the time of the one it
   replaces. The file as Whisper wrote it is kept as `<clip>.mic.original.json`, so every line can go back, and a
   redo asks before it replaces corrections. New fields, only there when used: `"speaker"` and `"checked"` on a

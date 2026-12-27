@@ -32,7 +32,7 @@ function ico(name, size = 18) { return `<svg class="i" width="${size}" height="$
 // ---------- helpers ----------
 // Every request gives up after a while, so one stuck request can never freeze the app.
 // (Folder and file pickers wait for you, so they have no time limit.)
-const NO_TIMEOUT = new Set(['/api/pick-file', '/api/pick-folder', '/api/names', '/api/tr/pick']);
+const NO_TIMEOUT = new Set(['/api/pick-file', '/api/pick-folder', '/api/names', '/api/tr/pick', '/api/tr/zip']);
 async function api(path, body, timeoutMs) {
   const opt = body === undefined ? { cache: 'no-store' }
     : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };

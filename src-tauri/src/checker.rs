@@ -655,9 +655,41 @@ pub fn save(out: &str, role: &str, seen: &str, changes: Vec<Correction>) -> Resu
     track(out, role)
 }
 
+/// Puts files into a new zip file.
+pub fn zip(files: &[PathBuf], to: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let _files = lock(&FILES);
+    let make = || -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        let how = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for f in files {
+            z.start_file(file_name(&f.display().to_string()), how)?;
+            z.write_all(&std::fs::read(f)?)?;
+        }
+        Ok(z.finish()?.into_inner())
+    };
+    let bytes = make().map_err(|e| format!("Couldn't make the zip file: {e}"))?;
+    write_atomic(to, &bytes).map_err(|e| format!("Couldn't save {}: {e}", to.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zip_holds_only_the_transcripts() {
+        let dir = std::env::temp_dir().join(format!("zip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["a.mp4", "a.mic.json", "a.mic.original.json", "a.discord.srt", "ab.mic.json"] {
+            std::fs::write(dir.join(n), format!("{n} é")).unwrap();
+        }
+        let to = dir.join("a transcripts.zip");
+        zip(&crate::transcribe::files_of(&dir.join("a").display().to_string()), &to).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&to).unwrap()).unwrap();
+        assert_eq!(z.file_names().collect::<Vec<_>>(), ["a.mic.json", "a.mic.original.json", "a.discord.srt"]);
+        assert_eq!(std::io::read_to_string(z.by_name("a.mic.json").unwrap()).unwrap(), "a.mic.json é");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn line(words: &[(&str, f64, f64)]) -> Segment {
         let text = words.iter().map(|w| w.0).collect::<Vec<_>>().join(" ");
