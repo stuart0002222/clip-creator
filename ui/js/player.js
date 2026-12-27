@@ -118,7 +118,7 @@ function chooseTrack(i) {
     aud.playbackRate = video.playbackRate;
     syncAudio(true);
   } else { aud.pause(); aud.removeAttribute('src'); aud.load(); }
-  applyAudio();
+  applyAudio(); showTrackWave();
   $('#trackSel').value = i;
   flash('Listening to ' + trackLabel(t));
 }

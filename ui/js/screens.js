@@ -18,17 +18,30 @@ function flushMarks() {
 function dropPendingMarks() { clearTimeout(marksTimer); marksBody = null; }
 
 // ---------- timeline thumbnails & waveform ----------
-// Colour thresholds relative to this recording: yellow = loudest 5%, light = loudest 20%.
+// Colour thresholds relative to the track shown: bright = loudest 5%, lighter = loudest 20%.
+// Near-silence (below WAVE_QUIET) isn't counted. Otherwise a mic that is mostly silent would
+// have every word marked as loud.
+const WAVE_QUIET = 60;
 function waveLevels() {
   const wv = S.wave, hist = new Uint32Array(256);
-  for (let i = 0; i < wv.length; i++) hist[wv[i]]++;
-  const at = q => { let need = wv.length * q, acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= need) return v; } return 0; };
+  let heard = 0;
+  for (let i = 0; i < wv.length; i++) if (wv[i] >= WAVE_QUIET) { hist[wv[i]]++; heard++; }
+  const at = q => { let need = heard * q, acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= need) return v; } return 0; };
   S.waveLoud = Math.max(80, at(0.05) + 1);
-  S.waveMid = Math.max(60, at(0.20) + 1);
+  S.waveMid = Math.max(WAVE_QUIET, at(0.20) + 1);
   if (S.waveMid > S.waveLoud) S.waveMid = S.waveLoud;
 }
+// The timeline shows the waveform of the track you're listening to.
+// S.waves: one per audio track, { state, data }, filled in by loadExtras.
+function showTrackWave() {
+  const w = S.waves[AU.track];
+  S.wave = w ? w.data : new Uint8Array(0);
+  S.waveNote = !w || S.wave.length ? '' : w.state === 'error' ? "This track's waveform couldn't be made"
+    : ['waiting', 'running'].includes(w.state) ? "Making this track's waveform…" : '';
+  waveLevels(); bgDirty();
+}
+const waveEnded = w => ['done', 'error', 'none'].includes(w.state);
 async function loadExtras(id) {
-  let waveFrom = 0;
   while (S.file && S.file.id === id) {
     let x; try { x = await api('/api/extras'); } catch (e) { break; }
     if (x.id !== id) { await sleep(500); continue; }
@@ -37,23 +50,30 @@ async function loadExtras(id) {
       for (let k = 0; k < files; k++) { const im = new Image(); im.onload = bgDirty; im.src = `/strip/${id}/${k}.jpg`; imgs.push(im); }
       S.strip = { n: x.strip.n, per: x.strip.per, imgs };
     }
-    if (x.wave.length > waveFrom) {
-      let w; try { w = await api('/api/wave?from=' + waveFrom); } catch (e) { w = null; }
-      if (!S.file || S.file.id !== id) break;
-      if (w && w.id === id && w.data) {
-        const bin = atob(w.data), add = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) add[i] = bin.charCodeAt(i);
-        const merged = new Uint8Array(w.from + add.length);
-        merged.set(S.wave.subarray(0, w.from)); merged.set(add, w.from);
-        S.wave = merged; waveFrom = w.total; waveLevels(); bgDirty();
+    const waves = toArr(x.waves);
+    for (let n = 0; n < waves.length; n++) {
+      const own = S.waves[n] || (S.waves[n] = { state: '', data: new Uint8Array(0) });
+      const from = own.data.length;
+      let changed = own.state !== waves[n].state;
+      own.state = waves[n].state;
+      if (waves[n].length > from) {
+        let w; try { w = await api(`/api/wave?track=${n}&from=${from}`); } catch (e) { w = null; }
+        if (!S.file || S.file.id !== id) return;
+        if (w && w.id === id && w.data) {
+          const bin = atob(w.data), merged = new Uint8Array(w.from + bin.length);
+          merged.set(own.data.subarray(0, w.from));
+          for (let i = 0; i < bin.length; i++) merged[w.from + i] = bin.charCodeAt(i);
+          own.data = merged; changed = true;
+        }
       }
+      if (changed && n === AU.track) showTrackWave();
     }
     const tr = toArr(x.tracks);
     if (JSON.stringify(tr) !== JSON.stringify(AU.tracks)) setTracks(tr);
     const tracksDone = tr.every(t => t.index === 0 || ['done', 'error'].includes(t.state));
     const stripDone = ['done', 'error'].includes(x.strip.state);
-    const waveDone = ['done', 'error', 'none'].includes(x.wave.state);
-    if (stripDone && waveDone && tracksDone && waveFrom >= x.wave.length) break;
+    const wavesDone = waves.every((w, n) => waveEnded(w) && S.waves[n].data.length >= w.length);
+    if (stripDone && wavesDone && tracksDone) break;
     await sleep(800);
   }
 }

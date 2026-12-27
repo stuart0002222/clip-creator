@@ -337,6 +337,7 @@ pub fn update_creds() {
 pub fn get_state() -> Value {
     let c = lock(&st().cfg).clone();
     json!({
+        "version": env!("CARGO_PKG_VERSION"),
         "gameNames": c.game_names, "lastGame": c.game_names.first().cloned().unwrap_or_default(),
         "outputFolder": c.output_folder, "sourceFolder": c.source_folder,
         "replace": c.replace, "upload": c.upload, "keepLocal": c.keep_local, "remux": c.remux,
