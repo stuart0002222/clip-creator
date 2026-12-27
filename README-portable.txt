@@ -28,9 +28,10 @@ Transcripts - turn your microphone and Discord tracks into text with a time for 
            on this PC only. Install Whisper under Settings > Transcripts (needs an NVIDIA
            graphics card, about 3 GB to download). Choose which audio track is your
            microphone and which is Discord, then switch on automatic transcripts, or
-           right-click a recording and choose Transcribe. Each clip gets
-           <clip name>.mic.json and <clip name>.discord.json beside it. Clips that only go
-           to Immich get theirs in the Transcripts folder here. The Queue's Transcripts tab
+           right-click a recording and choose Transcribe. The transcripts go into the
+           Transcripts folder here, one zip file per video. Switch zipping off in Settings
+           if another program has to read the .json files. After 30 days they go to the
+           Recycle Bin, except ones you corrected. The Queue's Transcripts tab
            shows how they're doing. They wait while a game is running.
 
 Updating - unzip the new version over this folder. Settings, history and the queue are saved

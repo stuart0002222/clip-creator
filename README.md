@@ -77,14 +77,21 @@ queue.
 **Transcripts**
 - After a clip is saved, your microphone and Discord tracks can be transcribed separately with
   Whisper (large-v3-turbo, or large-v3), on your own PC. Nothing is uploaded. Each word gets a start, an end and a
-  confidence, in `<clip>.mic.json` and `<clip>.discord.json` beside the clip. Optional `.srt` files
-  have one word per subtitle.
+  confidence, in `<clip>.mic.json` and `<clip>.discord.json`. Optional `.srt` files have one word per subtitle.
+- Transcripts go into the `Transcripts` folder next to the app (you can change it): clips into `Clips`, whole
+  recordings into `Recordings`. Each video gets one zip with everything written about it, never the video itself.
+  Switch zipping off in Settings to get the same files loose, for example for a program that reads the `.json`
+  files. Videos with the same name get `-1`, `-2` and so on. Transcripts that are beside videos from older
+  versions stay there and still open.
+- Transcripts in that folder that are over 30 days old go to the Recycle Bin (you can switch that off). Ones you've
+  corrected stay, and so does every file Clip Creator didn't write. Nothing is cleared on network drives and memory
+  sticks. A video whose transcript was cleared isn't transcribed again by itself.
 - A line is split wherever there's more than a second between two words. A word where nobody speaks gets
   `"timing_suspect": true`, and one with almost no sound under it `"possibly_invented": true`. Both are
   only there when they're true.
-- A word that Whisper starts too early, in the pause before it, is moved to where the voice begins. By more
-  than 0.3 seconds only if there's clear speech there and the next word follows within 0.3 seconds. Otherwise
-  it keeps its time and gets `"timing_suspect": true`. A moved word has Whisper's own start in `"start_raw"`.
+- A word that Whisper starts too early, in the silence before it, is moved to where the voice begins within it.
+  A word that's completely in a pause is only moved when the voice begins within 0.3 seconds after it. Otherwise it
+  keeps its time and gets `"timing_suspect": true`. A moved word has Whisper's own start in `"start_raw"`.
 - Install it with one button in Settings > Transcripts (NVIDIA graphics card needed). Choose the
   tracks there (you can listen to each one), the model, how hard the graphics card works, and a
   short word list of names and slang.
@@ -93,21 +100,22 @@ queue.
 - Transcribe existing clips from the Queue's Transcripts tab, or right-click recordings in the Library.
 - Optional second opinion, off by default: NVIDIA's Parakeet (`parakeet-tdt-0.6b-v2`, CC BY 4.0, a 0.65 GB
   download) also listens to each track, on the processor. Its text goes into `<clip>.mic.parakeet.json` and
-  `<clip>.discord.parakeet.json`, in the same layout, so the two can be compared.
+  `<clip>.discord.parakeet.json`, in the same layout, so the two can be compared. It works on one video while
+  Whisper does the next. A possibly invented word that Parakeet hears too gets `"heard_by_parakeet": true` instead
+  of that mark, and its time is put right if there's sound where Parakeet heard it.
 - **Check and correct:** press **View transcript** in the queue or the right-click menu, or switch the editor's side
   panel to **Transcript**. Click a line to hear it, edit its words, take it out, and pick who said each Discord
   line from your list of names. Doubtful words are highlighted: Whisper was unsure (below 50%), the time may be
   wrong, possibly made up, or Parakeet heard something else. Right-click those last ones to use Parakeet's words.
 - Right-click a clip or a finished transcript to save its transcript files as a zip.
 - Corrections go into the same `.json` (and `.srt`). Untouched words keep their times, and a retyped word takes the time of the one it
-  replaces. The file as Whisper wrote it is kept as `<clip>.mic.original.json`, so every line can go back, and a
+  replaces. The file as it was before is kept as `<clip>.mic.original.json`, so every line can go back, and a
   redo asks before it replaces corrections. New fields, only there when used: `"speaker"` and `"checked"` on a
   segment, `"corrected"` (typed by hand, confidence 1.0) and `"timing_estimated"` (its start was worked out, not
   heard) on a word, and `"corrections"` for the app itself.
-- Experimental, off by default: when the app opens, transcribe videos added to the library folder since
-  the last time (Settings > Transcripts, at the bottom).
-- **Immich only** clips have their sound copied out before the upload, and their transcripts go into
-  the `Transcripts` folder next to the app (you can change it).
+- Optional, off by default: when the app opens, transcribe every video in a folder you pick, the newest first.
+  Videos that already have a transcript are skipped. It says how many there are before it starts.
+- **Immich only** clips have their sound copied out before the upload.
 
 **Look and feel**
 - A dark "Cinema" design: floating panels, one violet accent, and short fades for screens,
@@ -208,7 +216,9 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `export.rs` | Lossless clip cutting and joining, whole-recording exports |
 | `hdrfix.rs` | Fix washed-out HDR: converting to SDR, or correcting the colour labels |
 | `immich.rs` | Immich uploads and albums |
-| `transcribe.rs` | Transcripts: their queue and lane, reading one track, the files they're saved in |
+| `transcribe.rs` | Transcripts: their queue, the Whisper and Parakeet lanes, reading one track |
+| `store.rs` | A video's transcript files, in one zip or loose |
+| `shelf.rs` | The Transcripts folder: where each video's go, which videos are done, clearing out old ones |
 | `checker.rs` | The transcript checker: saving corrections, times for corrected words, comparing with Parakeet |
 | `suggest.rs` | Finds the suggested moments in the waveforms |
 | `moments.rs` | Editor markers saved beside clips for other programs |
@@ -227,7 +237,7 @@ hang when it opens several connections at once.
 installed with (`requirements.txt`). Both are built into the exe.
 
 Settings, history and the queues: `%APPDATA%\ClipCreator`. Whisper and its models: `Whisper`, and
-Immich-only transcripts: `Transcripts`, both next to `Clip Creator.exe` (or in
+transcripts: `Transcripts`, both next to `Clip Creator.exe` (or in
 `%LOCALAPPDATA%\ClipCreator` if that folder can't be written to). `build-portable.cmd` keeps both. Temporary working copies:
 `%TEMP%\ClipCreatorApp` (cleared on start and exit).
 

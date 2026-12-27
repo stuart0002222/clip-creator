@@ -164,7 +164,9 @@ pub fn find_out(clip: &str) -> String {
 /// have the same name. `also` is taken as well.
 pub fn new_out(clip: &str, whole: bool, also: &[&str]) -> String {
     let dir = part(whole);
-    let mut taken: HashSet<String> = crate::transcribe::outs().iter().map(|o| o.to_lowercase()).collect();
+    let own = crate::transcribe::outs_of(clip); // from an earlier time it was on the queue
+    let mut taken: HashSet<String> =
+        crate::transcribe::outs().iter().filter(|o| !own.contains(o)).map(|o| o.to_lowercase()).collect();
     taken.extend(also.iter().map(|o| o.to_lowercase()));
     // its own place, if that has been cleared out
     if let Some(d) = known(clip).filter(|d| !d.out.is_empty() && Path::new(&d.out).parent() == Some(&dir)) {
@@ -188,7 +190,8 @@ pub struct Kinds {
     /// What Clip Creator exported: whole recording or clip.
     exported: HashMap<String, bool>,
     clips: String,
-    recordings: Vec<String>,
+    recordings: String,
+    open: String,
 }
 
 impl Kinds {
@@ -204,17 +207,23 @@ impl Kinds {
         Kinds {
             exported,
             clips: c.output_folder.clone(),
-            recordings: vec![c.source_folder.clone(), c.tr_open_folder.clone()],
+            recordings: c.source_folder.clone(),
+            open: c.tr_open_folder.clone(),
         }
     }
     pub fn whole(&self, clip: &str) -> bool {
         if let Some(w) = self.exported.get(&clip.to_lowercase()) {
             return *w;
         }
+        // the folder it's closest to decides
         let p = PathBuf::from(clip.to_lowercase());
-        let under = |f: &String| !f.is_empty() && p.starts_with(f.to_lowercase());
-        let clips = under(&self.clips) && !self.recordings.iter().any(|r| same(r, &self.clips));
-        !clips && self.recordings.iter().any(under)
+        let near = |f: &String| match f.as_str() {
+            "" => 0,
+            f if p.starts_with(f.to_lowercase()) => Path::new(f).components().count(),
+            _ => 0,
+        };
+        let (clips, recordings, open) = (near(&self.clips), near(&self.recordings), near(&self.open));
+        recordings.max(open) > clips || (recordings > 0 && recordings == clips)
     }
 }
 
@@ -378,6 +387,21 @@ mod tests {
 
     fn json_for(track: &str, model: &str, extra: &str) -> Vec<u8> {
         format!(r#"{{"clip":"a.mp4","track":"{track}","model":"{model}","language":"en","duration":2.0,"segments":[{{"start":0.0,"end":0.5,"text":"hi","words":[{{"word":"hi","start":0.0,"end":0.5,"confidence":0.9}}]}}]{extra}}}"#).into_bytes()
+    }
+
+    #[test]
+    fn whole_recordings_and_clips_are_told_apart() {
+        let is = |clips: &str, recordings: &str, open: &str, f: &str| {
+            let exported = HashMap::from([("/v/clips/whole.mp4".into(), true), ("/v/rec/cut.mp4".into(), false)]);
+            Kinds { exported, clips: clips.into(), recordings: recordings.into(), open: open.into() }.whole(f)
+        };
+        assert!(is("/v/Clips", "/v/rec", "", "/v/rec/game/A.mkv") && !is("/v/Clips", "/v/rec", "", "/v/clips/a.mp4"));
+        // what it exported is known
+        assert!(is("/v/clips", "/v/rec", "", "/v/clips/Whole.mp4") && !is("/v/clips", "/v/rec", "", "/v/rec/cut.mp4"));
+        // folders inside each other, or the same one
+        assert!(!is("/v/clips", "/v", "", "/v/clips/a.mp4") && is("/v", "/v/rec", "", "/v/rec/a.mkv") && is("/v", "/v", "", "/v/a.mkv"));
+        assert!(is("/v/clips", "/v/rec", "/old", "/old/a.mkv") && !is("/v/clips", "/v/rec", "/v/clips", "/v/clips/a.mp4"));
+        assert!(!is("", "", "", "/x/a.mp4"));
     }
 
     #[test]
