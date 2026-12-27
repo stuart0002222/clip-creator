@@ -5,6 +5,7 @@
 mod api;
 mod app;
 mod bgprep;
+mod checker;
 mod editor;
 mod export;
 mod extras;

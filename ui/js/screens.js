@@ -154,6 +154,7 @@ function showScreen(name) {
   if (name === 'editor') { dirtyCanvas = dirtySegs = true; }
   if (typeof updateSelBar === 'function') updateSelBar();
   updateExportUI();
+  ckScreen(name);
 }
 $('#tabLib').onclick = () => { if (UI.screen === 'editor') leaveEditor(); else if (UI.screen !== 'library') { showScreen('library'); loadFiles(true); } };
 $('#tabQueue').onclick = () => showScreen('queue');

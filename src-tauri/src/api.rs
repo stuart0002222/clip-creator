@@ -990,12 +990,18 @@ fn transcripts(mut req: Request, what: &str) {
     let model = || lock(&st().cfg).tr_model.clone();
     let r: Result<Value, String> = match what {
         "view" => Ok(tr::view()),
-        "action" => tr::action(&text("id"), &text("action")).map(|_| json!({ "ok": true })),
+        "action" => tr::action(&text("id"), &text("action"), b["replaceEdits"] == true).map(|_| json!({ "ok": true })),
+        "corrected" => tr::corrected_parts(&text("id")),
+        "check" => Ok(crate::checker::load(&text("clip"), &text("out"))),
+        "correct" => serde_json::from_value(b["changes"].clone())
+            .map_err(|e| e.to_string())
+            .and_then(|c| crate::checker::save(&text("out"), &text("role"), &text("version"), c)),
         "scan" => Ok(tr::scan(&list("clips"))),
         "add" => tr::add(
             &list("clips"),
             [b["mic"].as_i64().unwrap_or(0), b["discord"].as_i64().unwrap_or(0)],
             b["redo"].as_bool().unwrap_or(false),
+            b["replaceEdits"] == true,
         )
         .map(|(added, skipped, queued)| json!({ "added": added, "skipped": skipped, "queued": queued })),
         "pick" => {

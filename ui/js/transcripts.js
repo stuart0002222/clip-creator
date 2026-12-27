@@ -26,6 +26,7 @@ function trItemHTML(j) {
   if (j.state === 'waiting' && !j.now) b.push(btn('now', 'Transcribe now', 'primary'));
   if (trActive(j)) b.push(btn('cancel', 'Cancel'));
   if (j.state === 'failed' || j.state === 'canceled') b.push(btn('retry', 'Retry', 'primary'));
+  if (j.file) b.push(btn('check', 'Check transcript', j.state === 'done' ? 'primary' : ''));
   if (j.file) b.push(btn('reveal', 'Show in folder'));
   if (j.canRedo && !trActive(j)) b.push(btn('redo', 'Redo'));
   if (j.state !== 'working') b.push(btn('remove', 'Remove'));
@@ -57,7 +58,7 @@ async function pollTranscripts() {
     if (!$('#settingsModal').classList.contains('hidden')) renderWhisperBox();
     const n = TR.jobs.filter(trActive).length, failed = TR.jobs.some(j => j.state === 'failed');
     $('#trCount').textContent = n || (failed ? '!' : '');
-    updateQueueChips(); showAutoTranscribe();
+    updateQueueChips(); showAutoTranscribe(); ckJobs();
   }
 }
 function pollTranscriptsSoon(ms) {
@@ -75,8 +76,8 @@ function trChip() {
   const n = TR.jobs.filter(j => j.state === 'waiting').length;
   return n ? `${n} to transcribe` : '';
 }
-async function trAction(id, action) {
-  try { await api('/api/tr/action', { id, action }); } catch (e) { flash(e.message); }
+async function trAction(id, action, replaceEdits) {
+  try { await api('/api/tr/action', { id, action, replaceEdits }); } catch (e) { flash(e.message); }
   pollTranscriptsSoon(0);
 }
 $('#trList').addEventListener('click', async e => {
@@ -84,11 +85,26 @@ $('#trList').addEventListener('click', async e => {
   const j = TR.jobs.find(x => x.id === b.dataset.id); if (!j) return;
   const act = b.dataset.act;
   if (act === 'reveal') { api('/api/reveal', { path: j.file }).catch(() => {}); return; }
-  if (act === 'redo' && !(await confirmBox('Transcribe this clip again?', 'Its transcripts are replaced when the new ones are ready. The clip itself is not touched.', 'Redo'))) return;
+  if (act === 'check') { openChecker(j.soundOnly ? '' : j.clip, j.out, j.name); return; }
+  if (act === 'redo') { trRedo(j); return; }
   if (act === 'remove' && j.soundOnly && j.state !== 'done' && !(await confirmBox('Remove this item?', 'The clip is only in Immich, so its sound is deleted and it can\'t be transcribed here afterwards.', 'Remove'))) return;
   b.disabled = true;
   trAction(j.id, act);
 });
+// Transcripts you've corrected are only replaced if you say so.
+async function trRedo(j) {
+  let c; try { c = await api('/api/tr/corrected', { id: j.id }); } catch (e) { flash(e.message); return; }
+  const names = [c.mic && 'microphone', c.discord && 'Discord'].filter(Boolean);
+  const all = names.length && (!j.mic || c.mic) && (!j.discord || c.discord) && !trSet().second;
+  if (all) {
+    if (await confirmBox('Replace your corrections?', `You've corrected ${names.length > 1 ? 'both transcripts' : 'the transcript'} of this clip. Redoing it throws away your corrections and the names you gave.`, 'Throw away and redo')) trAction(j.id, 'redo', true);
+    return;
+  }
+  const yes = confirmBox('Transcribe this clip again?', 'Its transcripts are replaced when the new ones are ready. The clip itself is not touched.' +
+    (names.length ? `<label class="chk" style="margin-top:14px"><input type="checkbox" id="trRedoAll"><span>Also replace what you've corrected (${names.join(' and ')})<br><span class="muted small">Off: that transcript stays as it is. On: your corrections and the names you gave are lost.</span></span></label>` : ''), 'Redo');
+  const box = $('#trRedoAll');
+  if (await yes) trAction(j.id, 'redo', !!box && box.checked);
+}
 $('#trNote').addEventListener('click', async e => {
   const b = e.target.closest('[data-tr]'); if (!b) return;
   if (b.dataset.tr === 'setup') { openSettings('transcripts'); return; }
@@ -141,7 +157,7 @@ async function openTranscribe(clips) {
   TR.add = toArr(r.clips);
   trackOptions('#trAddMic', toArr(r.tracks), trSet().mic, "Don't transcribe");
   trackOptions('#trAddDiscord', toArr(r.tracks), trSet().discord, "Don't transcribe");
-  $('#trRedo').checked = false;
+  $('#trRedo').checked = $('#trReplace').checked = false;
   $('#trAddErr').textContent = '';
   $('#trAddTitle').textContent = clips.length === 1 ? 'Transcribe this clip' : `Transcribe ${clips.length} clips`;
   showTrAdd();
@@ -150,13 +166,19 @@ async function openTranscribe(clips) {
 function showTrAdd() {
   const mic = +$('#trAddMic').value, dis = +$('#trAddDiscord').value, redo = $('#trRedo').checked;
   const have = TR.add.filter(c => (!mic || c.mic) && (!dis || c.discord)).length;
-  const n = redo ? TR.add.length : TR.add.length - have;
-  $('#trAddInfo').textContent = have && (mic || dis) ? `${have} already ${have === 1 ? 'has' : 'have'} ${mic && dis ? 'both transcripts' : 'that transcript'}${redo ? ' and will be done again' : ', so ' + (have === 1 ? "it's" : "they're") + ' skipped'}.` : '';
+  // corrected transcripts are left alone, unless they're to be replaced
+  const fixed = c => ['mic', 'discord'].filter(r => (r === 'mic' ? mic : dis) && toArr(c.corrected).includes(r)).length;
+  const withFixes = TR.add.filter(fixed).length, wanted = !!mic + !!dis, replace = $('#trReplace').checked;
+  const kept = redo && !replace && !trSet().second ? TR.add.filter(c => fixed(c) === wanted).length : 0;
+  const n = redo ? TR.add.length - kept : TR.add.length - have;
+  $('#trReplaceField').classList.toggle('hidden', !redo || !withFixes);
+  $('#trReplaceNote').textContent = `You've corrected ${withFixes === 1 && TR.add.length === 1 ? 'this clip' : withFixes + ' of these clips'}. ${replace ? 'Those corrections and the names you gave will be lost.' : 'Corrected transcripts stay as they are.'}`;
+  $('#trAddInfo').textContent = have && (mic || dis) ? `${have} already ${have === 1 ? 'has' : 'have'} ${mic && dis ? 'both transcripts' : 'that transcript'}${redo ? ' and will be done again' + (withFixes && !replace ? ', except what you\'ve corrected' : '') : ', so ' + (have === 1 ? "it's" : "they're") + ' skipped'}.` : '';
   $('#trRedoField').classList.toggle('hidden', !TR.add.some(c => c.mic || c.discord));
   $('#trAddGo').disabled = !(mic || dis) || !n;
   $('#trAddGo').textContent = n > 1 ? `Add ${n} to the queue` : 'Add to the queue';
 }
-for (const s of ['#trAddMic', '#trAddDiscord', '#trRedo']) $(s).addEventListener('change', () => { $('#trAddErr').textContent = ''; showTrAdd(); });
+for (const s of ['#trAddMic', '#trAddDiscord', '#trRedo', '#trReplace']) $(s).addEventListener('change', () => { $('#trAddErr').textContent = ''; showTrAdd(); });
 const closeTrAdd = () => closeModal('#trModal');
 $('#trAddCancel').onclick = closeTrAdd;
 $('#trModal').addEventListener('mousedown', e => { if (e.target === $('#trModal')) closeTrAdd(); });
@@ -165,7 +187,7 @@ document.addEventListener('keydown', e => {
 });
 $('#trAddGo').onclick = async () => {
   try {
-    const r = await api('/api/tr/add', { clips: TR.add.map(c => c.path), mic: +$('#trAddMic').value, discord: +$('#trAddDiscord').value, redo: $('#trRedo').checked }, 120000);
+    const r = await api('/api/tr/add', { clips: TR.add.map(c => c.path), mic: +$('#trAddMic').value, discord: +$('#trAddDiscord').value, redo: $('#trRedo').checked, replaceEdits: $('#trReplace').checked }, 120000);
     closeTrAdd();
     const bits = [`${r.added} added to the queue`];
     if (r.skipped) bits.push(`${r.skipped} skipped`);

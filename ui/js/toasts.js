@@ -121,7 +121,7 @@ function openHelp() {
   $('#helpBody').innerHTML =
     `<div class="hcol"><h4>Anywhere</h4>${APP_KEYS.map(([k, l]) => row(keyCaps(k), l)).join('')}` +
     `<h4>Library</h4>${LIB_KEYS.map(([k, l]) => row(keyCaps(k), l)).join('')}</div>` +
-    `<div class="hcol"><h4>Editor</h4>${ed}</div>`;
+    `<div class="hcol"><h4>Editor</h4>${ed}<h4>Transcript view</h4>${CK_KEYS.map(([k, l]) => row(`<kbd>${esc(k)}</kbd>`, l)).join('')}</div>`;
   openModal('#helpModal');
 }
 $('#helpBtn').onclick = openHelp;

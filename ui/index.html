@@ -132,6 +132,19 @@
 
   <!-- ================= RIGHT PANEL ================= -->
   <div class="right">
+    <div class="segctl edview hidden" id="edView"><button data-view="sections" class="on">Sections</button><button data-view="transcript" title="Check and correct what was said">Transcript</button></div>
+    <div class="panel ckpanel" id="ckPanel">
+      <div id="ckTools">
+        <div class="ckbar"><div class="segctl" id="ckFilter"><button data-f="all" class="on">All lines</button><button data-f="doubt" title="Only lines with a doubtful word">To check<span class="cnt" id="ckDoubtCount"></span></button></div>
+          <select id="ckRole" title="Whose lines to show"><option value="">Both</option><option value="mic">Mic</option><option value="discord">Discord</option></select>
+          <span style="flex:1"></span>
+          <button class="round" id="ckUndo" title="Undo (Ctrl + Z)" aria-label="Undo"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/></svg></button>
+          <button class="pillbtn" id="ckNext" title="Next doubtful line (D)">Next doubt</button></div>
+        <div class="cklegend" id="ckLegend"><span data-d="low"><i class="ckw low">word</i> Whisper unsure</span><span data-d="differs"><i class="ckw differs">word</i> Parakeet differs</span><span data-d="timing"><i class="ckw timing">word</i> time may be wrong</span><span data-d="made"><i class="ckw made">word</i> possibly made up</span></div>
+      </div>
+      <div id="ckList"></div>
+      <label class="chk small ckfoot"><input type="checkbox" id="ckSolo" checked><span>Hear only the voice's own track <span class="muted">(without game sound)</span></span></label>
+    </div>
     <div class="panel segpanel hidden" id="secPanel">
       <h2><span>Sections</span><button class="icon ghost" id="clearSegs" title="Remove all sections">Clear</button></h2>
       <div id="seglist"></div>
@@ -315,6 +328,7 @@
     </div>
     <div class="muted small">Each track is transcribed on its own and gets its own file. They're never mixed.</div>
     <div class="field" id="trRedoField" style="margin-top:14px"><label class="chk"><input type="checkbox" id="trRedo"><span>Redo clips that already have transcripts</span></label></div>
+    <div class="field hidden" id="trReplaceField"><label class="chk"><input type="checkbox" id="trReplace"><span>Also replace transcripts you've corrected<br><span class="muted small" id="trReplaceNote"></span></span></label></div>
     <div class="small muted" id="trAddInfo"></div>
     <div class="small qerr" id="trAddErr"></div>
   </div>
@@ -346,6 +360,7 @@
 <script src="js/queue.js"></script>
 <script src="js/immich.js"></script>
 <script src="js/transcripts.js"></script>
+<script src="js/checker.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/player.js"></script>
 <script src="js/menus.js"></script>

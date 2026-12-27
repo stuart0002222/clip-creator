@@ -518,3 +518,50 @@ body.booting .app{opacity:0;transform:scale(.985)}
 [data-pane=transcripts] textarea:focus{border-color:var(--accent)}
 #trListenWrap summary{cursor:pointer;color:var(--accent);font-size:13px;margin-bottom:8px}
 .trtrack{display:grid;grid-template-columns:70px minmax(0,1fr) 100px 130px;gap:10px;align-items:center;padding:6px 0}
+
+/* ---------- the transcript checker ---------- */
+.edview{align-self:stretch}
+.edview button{flex:1}
+.ckpanel{display:none;flex:1;min-height:0;flex-direction:column;padding:14px 10px 12px 14px}
+.app.ckmode{--side:clamp(380px,32vw,500px)}
+.app.ckmode ~ .toasts{--side:clamp(380px,32vw,500px)}
+.app.ckmode .ckpanel{display:flex}
+.app.ckmode #keyHints{display:none}
+.app.ckmode #secPanel,.app.ckmode .exportpanel{display:none}
+.ckbar{display:flex;align-items:center;gap:6px;padding-right:4px}
+#ckRole{height:30px;padding:0 8px;font:inherit;font-size:12.5px;color:var(--text);background:var(--input);border:1px solid var(--border);border-radius:15px;outline:none;cursor:pointer}
+#ckRole:focus{border-color:var(--accent)}
+#ckRole option{background:var(--card)}
+#ckNext{height:30px;font-size:12.5px}
+.cklegend{display:flex;flex-wrap:wrap;gap:4px 14px;padding:10px 4px 0;font-size:11.5px;color:var(--muted)}
+.cklegend i{font-style:normal;margin-right:2px}
+#ckList{flex:1;min-height:0;overflow:auto;margin:10px 0;padding-right:4px;line-height:1.5;user-select:text}
+.ckline{padding:7px 10px 9px;border-radius:12px;border:1px solid transparent;cursor:pointer;margin-bottom:2px}
+.ckline:hover{background:var(--input)}
+.ckline.now{background:var(--input)}
+.ckline.sel{background:rgba(168,151,255,.13);border-color:rgba(168,151,255,.45)}
+.ckhead{display:flex;align-items:center;gap:8px;height:26px;user-select:none}
+.cktime{font:600 12px var(--mono);color:var(--dim);min-width:48px}
+.ckwho{--c:var(--muted);height:22px;padding:0 9px;border-radius:11px;font-size:12px;font-weight:600;line-height:22px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);border:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;display:inline-block}
+button.ckwho:hover{background:color-mix(in srgb,var(--c) 26%,transparent)}
+.ckwho.none{font-weight:500;background:none;box-shadow:inset 0 0 0 1px var(--border)}
+.ckbtns{margin-left:auto;display:flex;align-items:center}
+.ckbtns .round{width:26px;height:26px;opacity:0}
+.ckline:hover .ckbtns .round,.ckline.sel .ckbtns .round,.ckbtns .round:focus-visible{opacity:1}
+.ckyes .round{color:var(--ok);opacity:1}
+.cktext{overflow-wrap:anywhere}
+.ckline.out .cktext{color:var(--dim)}
+.ckwas{font-size:12px;color:var(--dim);text-decoration:line-through;overflow-wrap:anywhere}
+.ckw{border-radius:4px;text-decoration-thickness:2px;text-underline-offset:4px}
+.ckline .ckw:hover{background:var(--hover)}
+.ckw.low{text-decoration:underline solid var(--warn) 2px}
+.ckw.differs{background:rgba(143,184,255,.2)}
+.ckw.timing{text-decoration:underline dotted var(--accent) 2px}
+.ckw.made{color:var(--err);text-decoration:underline wavy var(--err) 1.5px}
+.ckline .ckw.say{background:var(--accent);color:var(--onaccent)}
+#ckEdit,.cknames{width:100%;resize:none;padding:7px 10px;font:inherit;line-height:1.5;color:var(--text);background:var(--card2);border:1px solid var(--accent);border-radius:10px;outline:none;display:block;overflow:hidden}
+.cknames{resize:vertical;overflow:auto;margin:6px 0 8px}
+.ckempty{color:var(--muted);text-align:center;padding:50px 16px;line-height:1.6}
+.ckempty button{margin-top:14px}
+.ckfoot{align-items:center!important;padding:4px 4px 0}
+.ckdot{display:inline-block;width:9px;height:9px;border-radius:50%}
