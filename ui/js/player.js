@@ -105,7 +105,7 @@ function setTracks(tracks) {
   sel.innerHTML = AU.tracks.map(t => `<option value="${t.index}"${t.index === AU.track ? ' selected' : ''}>${esc(trackLabel(t))}${t.index > 0 && t.state !== 'done' ? (t.state === 'error' ? ' (unavailable)' : ' (preparing…)') : ''}</option>`).join('');
   sel.title = 'Audio track to listen to' + (keysFor('nextTrack') ? ' (' + keysFor('nextTrack') + ')' : '');
 }
-function chooseTrack(i) {
+function chooseTrack(i, quiet) {
   const t = AU.tracks.find(x => x.index === i);
   if (!t) return;
   if (i > 0 && t.state !== 'done') {
@@ -120,7 +120,7 @@ function chooseTrack(i) {
   } else { aud.pause(); aud.removeAttribute('src'); aud.load(); }
   applyAudio(); showTrackWave();
   $('#trackSel').value = i;
-  flash('Listening to ' + trackLabel(t));
+  if (!quiet) flash('Listening to ' + trackLabel(t));
 }
 function cycleTrack() {
   if (AU.tracks.length < 2) return;

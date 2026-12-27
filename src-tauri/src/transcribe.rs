@@ -47,6 +47,8 @@ pub struct Job {
     pub parts: [Part; 2], // in the order of ROLES
     /// Replace transcripts that are already there.
     pub redo: bool,
+    /// ... even ones that were corrected by hand. Only with the user's yes.
+    pub replace_edits: bool,
     /// Don't wait for games ("Transcribe now").
     pub now: bool,
     /// The clip itself is gone, only its sound was kept.
@@ -102,7 +104,7 @@ pub fn save() {
             json!({
                 "Id": j.id, "Clip": j.clip, "Name": j.name, "Out": j.out, "Twin": j.twin,
                 "Parts": j.parts.iter().map(|p| json!({ "Track": p.track, "Done": p.done, "Second": p.second, "Sound": p.sound, "Problem": p.problem })).collect::<Vec<_>>(),
-                "Redo": j.redo, "Now": j.now, "SoundOnly": j.sound_only, "Shift": j.shift, "Duration": j.duration,
+                "Redo": j.redo, "ReplaceEdits": j.replace_edits, "Now": j.now, "SoundOnly": j.sound_only, "Shift": j.shift, "Duration": j.duration,
                 "Created": j.created, "State": if j.state == "working" { "waiting" } else { &j.state }, "Error": j.error, "Note": j.note,
             })
         })
@@ -141,6 +143,7 @@ pub fn load() {
                 twin: s("Twin"),
                 parts: [part(0), part(1)],
                 redo: b("Redo"),
+                replace_edits: b("ReplaceEdits"),
                 now: b("Now"),
                 sound_only: b("SoundOnly"),
                 shift: x["Shift"].as_f64().unwrap_or(0.0),
@@ -298,8 +301,12 @@ fn long_repeat(segments: &[Segment]) -> Option<String> {
     ))
 }
 
+fn timed(segments: &[Segment]) -> impl Iterator<Item = (f64, f64, &str)> {
+    segments.iter().flat_map(|s| &s.words).map(|w| (w.start, w.end, w.word.as_str()))
+}
+
 /// Subtitles with one word each.
-fn srt(segments: &[Segment]) -> String {
+pub fn srt<'a>(words: impl Iterator<Item = (f64, f64, &'a str)>) -> String {
     let t = |x: f64| {
         let ms = (x * 1000.0).round() as u64;
         format!(
@@ -310,15 +317,13 @@ fn srt(segments: &[Segment]) -> String {
             ms % 1000
         )
     };
-    segments
-        .iter()
-        .flat_map(|s| &s.words)
+    words
         .enumerate()
-        .map(|(i, w)| format!("{}\n{} --> {}\n{}\n\n", i + 1, t(w.start), t(w.end), w.word))
+        .map(|(i, (start, end, word))| format!("{}\n{} --> {}\n{word}\n\n", i + 1, t(start), t(end)))
         .collect()
 }
 
-fn file_for(out: &str, role: &str, ext: &str) -> PathBuf {
+pub fn file_for(out: &str, role: &str, ext: &str) -> PathBuf {
     PathBuf::from(format!("{out}.{role}.{ext}"))
 }
 
@@ -373,6 +378,82 @@ fn out_for(clip: &str) -> String {
     dir.join(stem(clip)).display().to_string()
 }
 
+/// Where a clip's transcripts are, without the ".mic.json" at the end. They may have been made with
+/// other settings, or for the same recording with another ending (.mkv, .mp4).
+pub fn find_out(clip: &str) -> String {
+    let (name, dir) = (file_name(clip), Path::new(clip).parent().unwrap_or(Path::new("")));
+    let mut places = vec![
+        out_for(clip),
+        dir.join(stem(clip)).display().to_string(),
+        folder().join(stem(clip)).display().to_string(),
+    ];
+    places.extend(snapshot().iter().map(|(j, _)| lock(j)).filter(|j| j.clip == clip).map(|j| j.out.clone()));
+    let made_for = |out: &str, ok: &dyn Fn(&str) -> bool| ROLES.iter().any(|r| made_from(out, r).is_some_and(|c| ok(&c)));
+    places
+        .iter()
+        .find(|p| made_for(p, &|c| c == name))
+        .or(places.iter().find(|p| made_for(p, &|c| !dir.join(c).is_file())))
+        .unwrap_or(&places[0])
+        .clone()
+}
+
+/// The places a job writes to, each with the name of its clip.
+fn places(job: &Job) -> Vec<(String, String)> {
+    let mut places = vec![(job.out.clone(), job.name.clone())];
+    if !job.twin.is_empty() {
+        let dir = Path::new(&job.out).parent().unwrap_or(Path::new(""));
+        places.push((
+            dir.join(stem(&job.twin)).display().to_string(),
+            file_name(&job.twin),
+        ));
+    }
+    places
+}
+
+/// Would this job replace a transcript that was corrected by hand?
+fn has_corrections(job: &Job, role: &str) -> bool {
+    places(job).iter().any(|(out, _)| crate::checker::corrected(out, role))
+}
+
+const CORRECTED: &str = "you've corrected this transcript, so it wasn't replaced. Press Redo to choose what happens to it";
+
+/// Is a job about to replace this transcript, corrections included?
+pub fn being_replaced(out: &str, role: &str) -> bool {
+    snapshot().iter().any(|(j, _)| {
+        let j = lock(j);
+        let part = &j.parts[usize::from(role == ROLES[1])];
+        (j.state == "waiting" || j.state == "working")
+            && j.redo
+            && j.replace_edits
+            && part.track > 0
+            && !part.done
+            && places(&j).iter().any(|(o, _)| o == out)
+    })
+}
+
+/// A yes to replacing corrections was about the ones there were then, not about new ones.
+pub fn corrected_again(out: &str) {
+    let mut any = false;
+    for (j, _) in snapshot() {
+        let mut j = lock(&j);
+        let active = j.state == "waiting" || j.state == "working"; // see being_replaced
+        if !active && j.replace_edits && places(&j).iter().any(|(o, _)| o == out) {
+            j.replace_edits = false;
+            any = true;
+        }
+    }
+    if any {
+        save();
+    }
+}
+
+/// Which of a job's transcripts were corrected by hand.
+pub fn corrected_parts(id: &str) -> Result<Value, String> {
+    let job = lock(&find(id).ok_or("That item is no longer in the list")?.0).clone();
+    let has = |i: usize| job.parts[i].track > 0 && has_corrections(&job, ROLES[i]);
+    Ok(json!({ "mic": has(0), "discord": has(1) }))
+}
+
 /// A name in the transcripts folder that nothing uses yet, for a new clip.
 fn free_out(name: &str) -> String {
     let base = folder().join(stem(name)).display().to_string();
@@ -420,8 +501,8 @@ pub fn check_tracks(tracks: [i64; 2]) -> Result<(), String> {
 }
 
 /// Clips picked by hand. Ones that already have every wanted transcript are skipped, unless
-/// they're to be redone. Returns (added, skipped, already in the queue).
-pub fn add(clips: &[String], tracks: [i64; 2], redo: bool) -> Result<(usize, usize, usize), String> {
+/// they're to be redone. Ones that were corrected by hand are only redone with `replace_edits`. Returns (added, skipped, already in the queue).
+pub fn add(clips: &[String], tracks: [i64; 2], redo: bool, replace_edits: bool) -> Result<(usize, usize, usize), String> {
     check_tracks(tracks)?;
     let busy: Vec<String> = snapshot()
         .iter()
@@ -439,11 +520,18 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool) -> Result<(usize, usi
         let mut j = new_job(c, tracks);
         j.out = out_for(c);
         j.redo = redo;
+        j.replace_edits = redo && replace_edits;
+        if redo && !replace_edits {
+            for i in 0..2 {
+                j.parts[i].done = tracks[i] > 0 && has_corrections(&j, ROLES[i]);
+            }
+        }
         let missing = (0..2).any(|i| {
             let made = |role: &str| made_from(&j.out, role).as_deref() == Some(j.name.as_str());
             tracks[i] > 0 && !(made(ROLES[i]) && (!second || made(&second_role(ROLES[i]))))
         });
-        if !redo && !missing {
+        let all_kept = !second && (0..2).all(|i| tracks[i] == 0 || j.parts[i].done);
+        if (!redo && !missing) || (redo && all_kept) {
             skipped += 1;
             continue;
         }
@@ -492,7 +580,7 @@ pub fn add_new() {
         // videos that aren't recordings may not have these tracks
         let count = probe(&path).map(|p| p.audio_count).unwrap_or(0) as i64;
         let has = tracks.map(|t| if t <= count { t } else { 0 });
-        let _ = add(&[path], has, false);
+        let _ = add(&[path], has, false, false);
     }
     // a file that's still being written stays new, so it's found next time
     let mut c = lock(&st().cfg);
@@ -508,7 +596,8 @@ pub fn scan(clips: &[String]) -> Value {
             let out = out_for(c);
             let name = file_name(c);
             let has = |r: &str| made_from(&out, r).as_deref() == Some(name.as_str());
-            json!({ "path": c, "name": name, "mic": has("mic"), "discord": has("discord") })
+            json!({ "path": c, "name": name, "mic": has("mic"), "discord": has("discord"),
+                "corrected": ROLES.iter().filter(|r| crate::checker::corrected(&out, r)).collect::<Vec<_>>() })
         })
         .collect();
     json!({ "clips": list, "tracks": clips.first().map(|c| tracks(c)).unwrap_or_default() })
@@ -850,6 +939,10 @@ fn run(
                 None => {}
             }
         }
+        if !done && !job.replace_edits && has_corrections(&job, role) {
+            problems.push(format!("{label}: {CORRECTED}"));
+            continue;
+        }
         let second = second
             && !part.second
             && (job.redo || made_from(&job.out, &second_role(role)).as_deref() != Some(job.name.as_str()));
@@ -968,15 +1061,12 @@ fn write(
     duration: f64,
     srt_on: bool,
 ) -> Result<(), String> {
-    let mut places = vec![(job.out.clone(), job.name.clone())];
-    if !job.twin.is_empty() {
-        let dir = Path::new(&job.out).parent().unwrap_or(Path::new(""));
-        places.push((
-            dir.join(stem(&job.twin)).display().to_string(),
-            file_name(&job.twin),
-        ));
+    let _files = lock(&crate::checker::FILES);
+    // it may have been corrected while Whisper was listening
+    if !second && !job.replace_edits && has_corrections(job, role) {
+        return Err(CORRECTED.into());
     }
-    for (out, clip) in places {
+    for (out, clip) in places(job) {
         let t = Transcript {
             clip: &clip,
             track: role,
@@ -998,9 +1088,13 @@ fn write(
                 .map_err(|e| format!("Couldn't save {}: {e}", p.display()))
         };
         save(&to, &text)?;
+        if !second {
+            // it belonged to the transcript that was just replaced
+            let _ = std::fs::remove_file(crate::checker::original_for(&out, role));
+        }
         let sub = file_for(&out, role, "srt");
         if srt_on {
-            save(&sub, &srt(&segments))?;
+            save(&sub, &srt(timed(&segments)))?;
         }
     }
     Ok(())
@@ -1033,7 +1127,7 @@ pub fn view() -> Value {
                 "phase": j.phase, "progress": round3(j.progress), "now": j.now, "soundOnly": j.sound_only,
                 "mic": j.parts[0].track, "discord": j.parts[1].track,
                 "micDone": j.parts[0].done, "discordDone": j.parts[1].done,
-                "file": made, "canRedo": !j.sound_only,
+                "file": made, "out": j.out, "canRedo": !j.sound_only,
             })
         })
         .collect();
@@ -1055,7 +1149,7 @@ fn drop_sound(j: &Job) {
     }
 }
 
-pub fn action(id: &str, what: &str) -> Result<(), String> {
+pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
     if what == "nowAll" {
         for (j, _) in snapshot() {
             let mut j = lock(&j);
@@ -1112,9 +1206,12 @@ pub fn action(id: &str, what: &str) -> Result<(), String> {
                     }
                 }
             }
-            for p in &mut j.parts {
-                p.done = false;
-                p.second = false;
+            j.replace_edits = replace_edits;
+            for i in 0..2 {
+                // corrected ones stay, unless they're to be replaced
+                let kept = !replace_edits && j.parts[i].track > 0 && has_corrections(&j, ROLES[i]);
+                j.parts[i].done = kept;
+                j.parts[i].second = false;
             }
             j.state = "waiting".into();
             j.error.clear();
@@ -1223,6 +1320,31 @@ mod tests {
     }
 
     #[test]
+    fn corrected_transcripts_are_not_replaced_without_asking() {
+        let dir = std::env::temp_dir().join(format!("redo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |n: &str| dir.join(n).display().to_string();
+        let mut j = Job { out: at("a"), name: "a.mp4".into(), twin: at("a HDR.mp4"), redo: true, ..Default::default() };
+        let put = |j: &Job, second: bool| write(j, "mic", second, "m", onto_video(&heard(), 0.0, 2.0), 2.0, false);
+        put(&j, false).unwrap();
+        // only the second copy was corrected: neither is touched
+        let fixed = r#"{"clip":"a HDR.mp4","corrections":[{"line":0,"checked":true}]}"#;
+        std::fs::write(at("a HDR.mic.json"), fixed).unwrap();
+        std::fs::write(at("a HDR.mic.original.json"), "{}").unwrap();
+        std::fs::write(at("a.mic.json"), "{}").unwrap();
+        assert_eq!(put(&j, false).unwrap_err(), CORRECTED);
+        assert_eq!(std::fs::read_to_string(at("a.mic.json")).unwrap(), "{}");
+        assert_eq!(std::fs::read_to_string(at("a HDR.mic.json")).unwrap(), fixed);
+        // Parakeet's file isn't affected
+        put(&j, true).unwrap();
+        // with a yes, the original of the old one goes too
+        j.replace_edits = true;
+        put(&j, false).unwrap();
+        assert!(!crate::checker::corrected(&at("a HDR"), "mic") && !dir.join("a HDR.mic.original.json").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn long_repeats_are_pointed_out() {
         let said = |text: &str| {
             let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0, timing_suspect: false, possibly_invented: false, start_raw: None });
@@ -1266,7 +1388,7 @@ mod tests {
 
     #[test]
     fn one_word_per_subtitle() {
-        let s = srt(&onto_video(&heard(), 0.0, 2.0));
+        let s = srt(timed(&onto_video(&heard(), 0.0, 2.0)));
         assert!(s.contains("2\n00:00:00,500 --> 00:00:00,900\nfuck,\n\n"), "{s}");
     }
 

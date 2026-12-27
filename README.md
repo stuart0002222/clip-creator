@@ -93,6 +93,15 @@ queue.
 - Optional second opinion, off by default: NVIDIA's Parakeet (`parakeet-tdt-0.6b-v2`, CC BY 4.0, a 0.65 GB
   download) also listens to each track, on the processor. Its text goes into `<clip>.mic.parakeet.json` and
   `<clip>.discord.parakeet.json`, in the same layout, so the two can be compared.
+- **Check and correct:** press **Check transcript** in the queue or the right-click menu, or switch the editor's side
+  panel to **Transcript**. Click a line to hear it, edit its words, take it out, and pick who said each Discord
+  line from your list of names. Doubtful words are highlighted: Whisper was unsure (below 50%), the time may be
+  wrong, possibly made up, or Parakeet heard something else.
+- Corrections go into the same `.json` (and `.srt`). Untouched words keep their times, and a retyped word takes the time of the one it
+  replaces. The file as Whisper wrote it is kept as `<clip>.mic.original.json`, so every line can go back, and a
+  redo asks before it replaces corrections. New fields, only there when used: `"speaker"` and `"checked"` on a
+  segment, `"corrected"` (typed by hand, confidence 1.0) and `"timing_estimated"` (its start was worked out, not
+  heard) on a word, and `"corrections"` for the app itself.
 - Experimental, off by default: when the app opens, transcribe videos added to the library folder since
   the last time (Settings > Transcripts, at the bottom).
 - **Immich only** clips have their sound copied out before the upload, and their transcripts go into
@@ -172,6 +181,7 @@ Thumbnails and keyframe lists are already shared (`%LOCALAPPDATA%\ClipCreator\th
 | `ui/js/hdrfix.js` | Fix washed-out HDR: the options and the live preview |
 | `ui/js/queue.js` | The queue screen |
 | `ui/js/transcripts.js` | Transcripts: the Queue's tab, adding clips, the settings |
+| `ui/js/checker.js` | The transcript checker beside the video in the editor |
 | `ui/js/settings.js` | The settings window |
 | `ui/js/player.js` | Auto-next, volume and audio tracks, full screen |
 | `ui/js/menus.js` | Deleting (with Undo), right-click menus, window behaviour |
@@ -197,6 +207,7 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `hdrfix.rs` | Fix washed-out HDR: converting to SDR, or correcting the colour labels |
 | `immich.rs` | Immich uploads and albums |
 | `transcribe.rs` | Transcripts: their queue and lane, reading one track, the files they're saved in |
+| `checker.rs` | The transcript checker: saving corrections, times for corrected words, comparing with Parakeet |
 | `suggest.rs` | Finds the suggested moments in the waveforms |
 | `moments.rs` | Editor markers saved beside clips for other programs |
 | `whisper.rs` | Installing Whisper into the app's folder, and running it |

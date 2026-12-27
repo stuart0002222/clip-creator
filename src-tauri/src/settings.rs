@@ -70,6 +70,8 @@ pub struct Cfg {
     /// Programs that count as games, and ones that don't (see games.rs).
     pub tr_games: Vec<String>,
     pub tr_not_games: Vec<String>,
+    /// Names to choose from in the transcript checker.
+    pub tr_friends: Vec<String>,
     /// Where Whisper was last installed (see whisper::root).
     pub whisper_dir: String,
 }
@@ -130,6 +132,7 @@ impl Default for Cfg {
             tr_folder: String::new(),
             tr_games: vec![],
             tr_not_games: vec![],
+            tr_friends: vec![],
             whisper_dir: String::new(),
         }
     }
@@ -285,13 +288,16 @@ impl Cfg {
         if v["notGames"].is_array() {
             self.tr_not_games = strings(&v["notGames"]);
         }
+        if v["friends"].is_array() {
+            self.tr_friends = strings(&v["friends"]);
+        }
     }
     pub fn transcripts(&self) -> Value {
         json!({
             "auto": self.tr_auto, "whole": self.tr_whole, "newOnOpen": self.tr_new, "second": self.tr_second, "mic": self.tr_mic, "discord": self.tr_discord,
             "model": self.tr_model, "words": self.tr_words, "wordsOn": self.tr_words_on, "srt": self.tr_srt,
             "gpu": self.tr_gpu, "oneFolder": self.tr_one_folder, "folder": self.tr_folder,
-            "games": self.tr_games, "notGames": self.tr_not_games,
+            "games": self.tr_games, "notGames": self.tr_not_games, "friends": self.tr_friends,
         })
     }
     fn to_json(&self) -> Value {
