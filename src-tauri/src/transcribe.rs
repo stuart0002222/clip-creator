@@ -2,7 +2,11 @@
 //!
 //! It's a lane of its own, next to exports and uploads (queue.rs), so none of them waits for
 //! another. Clips are done one at a time, each chosen track separately. Clips are only ever
-//! read: the results go into new files, "<clip>.mic.json" and "<clip>.discord.json".
+//! read: the results go into new files, "<clip>.mic.json" and "<clip>.discord.json" (shelf.rs
+//! says where).
+//!
+//! With "second opinion" on, a clip then goes to a second lane for Parakeet. That runs on the
+//! processor, so Whisper gets on with the next clip meanwhile. A clip is done when both are.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +20,11 @@ use crate::app::*;
 use crate::media::*;
 use crate::tools::*;
 use crate::util::*;
+use crate::shelf::{existing, new_out, remember, stem, Kinds};
+use crate::store;
 use crate::whisper::Whisper;
+
+pub use crate::shelf::find_out;
 
 pub const ROLES: [&str; 2] = ["mic", "discord"];
 
@@ -44,6 +52,7 @@ pub struct Job {
     pub out: String,
     /// The HDR copy saved with it ("Fix washed-out HDR: both") gets the same transcripts.
     pub twin: String,
+    pub twin_out: String,
     pub parts: [Part; 2], // in the order of ROLES
     /// Replace transcripts that are already there.
     pub redo: bool,
@@ -51,6 +60,10 @@ pub struct Job {
     pub replace_edits: bool,
     /// Don't wait for games ("Transcribe now").
     pub now: bool,
+    /// From the folder that's transcribed when the app opens: everything else goes first.
+    pub later: bool,
+    /// Whisper has finished, and it's Parakeet's turn.
+    pub second: bool,
     /// The clip itself is gone, only its sound was kept.
     pub sound_only: bool,
     /// How much later the video starts than the sound, and how long it is (sound_only).
@@ -102,7 +115,7 @@ pub fn save() {
         .map(|(j, _)| {
             let j = lock(j);
             json!({
-                "Id": j.id, "Clip": j.clip, "Name": j.name, "Out": j.out, "Twin": j.twin,
+                "Id": j.id, "Clip": j.clip, "Name": j.name, "Out": j.out, "Twin": j.twin, "TwinOut": j.twin_out, "Later": j.later, "Second": j.second,
                 "Parts": j.parts.iter().map(|p| json!({ "Track": p.track, "Done": p.done, "Second": p.second, "Sound": p.sound, "Problem": p.problem })).collect::<Vec<_>>(),
                 "Redo": j.redo, "ReplaceEdits": j.replace_edits, "Now": j.now, "SoundOnly": j.sound_only, "Shift": j.shift, "Duration": j.duration,
                 "Created": j.created, "State": if j.state == "working" { "waiting" } else { &j.state }, "Error": j.error, "Note": j.note,
@@ -141,6 +154,9 @@ pub fn load() {
                 name: s("Name"),
                 out: s("Out"),
                 twin: s("Twin"),
+                twin_out: s("TwinOut"),
+                later: b("Later"),
+                second: b("Second"),
                 parts: [part(0), part(1)],
                 redo: b("Redo"),
                 replace_edits: b("ReplaceEdits"),
@@ -211,6 +227,9 @@ struct Word {
     /// Whisper's own start time. Only written when the start was corrected.
     #[serde(skip_serializing_if = "Option::is_none")]
     start_raw: Option<f64>,
+    /// It was marked, but Parakeet heard the same word there. Only written when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    heard_by_parakeet: bool,
 }
 
 fn round3(x: f64) -> f64 {
@@ -234,6 +253,7 @@ fn onto_video(segments: &Value, shift: f64, duration: f64) -> Vec<Segment> {
                 timing_suspect: w["timing_suspect"] == true,
                 possibly_invented: w["possibly_invented"] == true,
                 start_raw: w["start_raw"].as_f64().map(|t| t - shift),
+                heard_by_parakeet: w["heard_by_parakeet"] == true,
             })
             .filter(|w| w.end > 0.0 && w.start < end)
             .map(|w| Word {
@@ -258,6 +278,23 @@ fn onto_video(segments: &Value, shift: f64, duration: f64) -> Vec<Segment> {
         });
     }
     out
+}
+
+/// The other way round, for segments from a transcript.
+fn onto_sound(segments: &Value, shift: f64) -> Value {
+    let mut all = segments.clone();
+    let move_ = |v: &mut Value| {
+        for k in ["start", "end", "start_raw"] {
+            if let Some(t) = v[k].as_f64() {
+                v[k] = json!(round3(t + shift));
+            }
+        }
+    };
+    for s in all.as_array_mut().into_iter().flatten() {
+        move_(s);
+        s["words"].as_array_mut().into_iter().flatten().for_each(move_);
+    }
+    all
 }
 
 /// How often in a row counts as unusual: 10 times for one word, 5 for a phrase.
@@ -306,6 +343,13 @@ fn timed(segments: &[Segment]) -> impl Iterator<Item = (f64, f64, &str)> {
 }
 
 /// Subtitles with one word each.
+/// The subtitles for a transcript file.
+pub fn srt_of(transcript: &[u8]) -> String {
+    let v: Value = serde_json::from_slice(transcript).unwrap_or(Value::Null);
+    let words: Vec<Value> = arr(&v["segments"]).iter().flat_map(|s| arr(&s["words"])).collect();
+    srt(words.iter().map(|w| (num(&w["start"]), num(&w["end"]), w["word"].as_str().unwrap_or(""))))
+}
+
 pub fn srt<'a>(words: impl Iterator<Item = (f64, f64, &'a str)>) -> String {
     let t = |x: f64| {
         let ms = (x * 1000.0).round() as u64;
@@ -323,24 +367,6 @@ pub fn srt<'a>(words: impl Iterator<Item = (f64, f64, &'a str)>) -> String {
         .collect()
 }
 
-pub fn file_for(out: &str, role: &str, ext: &str) -> PathBuf {
-    PathBuf::from(format!("{out}.{role}.{ext}"))
-}
-
-/// The clip a transcript was made from, if there is one at this place.
-fn made_from(out: &str, role: &str) -> Option<String> {
-    let p = file_for(out, role, "json");
-    if !p.is_file() {
-        return None;
-    }
-    Some(
-        read_json(&p)
-            .ok()
-            .and_then(|v| v["clip"].as_str().map(|s| s.to_string()))
-            .unwrap_or_default(),
-    )
-}
-
 /// Parakeet's file: `<clip>.mic.parakeet.json`. The layout is the same as Whisper's.
 fn second_role(role: &str) -> String {
     format!("{role}.parakeet")
@@ -352,60 +378,35 @@ fn second_wanted() -> (bool, bool) {
     (on, on && crate::whisper::parakeet_ready())
 }
 
-/// The folder for Immich-only clips, and for everything with "one folder" on.
-pub fn folder() -> PathBuf {
-    let f = lock(&st().cfg).tr_folder.clone();
-    if f.is_empty() {
-        crate::whisper::app_folder("Transcripts")
-    } else {
-        PathBuf::from(f)
-    }
+/// Where every job's transcripts go.
+pub fn outs() -> Vec<String> {
+    snapshot().iter().flat_map(|(j, _)| places(&lock(j))).map(|(o, _)| o).collect()
 }
 
-fn stem(name: &str) -> String {
-    Path::new(name)
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default()
+/// Where the jobs for this clip put its transcripts.
+pub fn outs_of(clip: &str) -> Vec<String> {
+    snapshot().iter().map(|(j, _)| lock(j)).filter(|j| j.clip == clip).map(|j| j.out.clone()).collect()
 }
 
-fn out_for(clip: &str) -> String {
-    let dir = if lock(&st().cfg).tr_one_folder {
-        folder()
-    } else {
-        Path::new(clip).parent().map(|p| p.to_path_buf()).unwrap_or_default()
-    };
-    dir.join(stem(clip)).display().to_string()
-}
-
-/// Where a clip's transcripts are, without the ".mic.json" at the end. They may have been made with
-/// other settings, or for the same recording with another ending (.mkv, .mp4).
-pub fn find_out(clip: &str) -> String {
-    let (name, dir) = (file_name(clip), Path::new(clip).parent().unwrap_or(Path::new("")));
-    let mut places = vec![
-        out_for(clip),
-        dir.join(stem(clip)).display().to_string(),
-        folder().join(stem(clip)).display().to_string(),
-    ];
-    places.extend(snapshot().iter().map(|(j, _)| lock(j)).filter(|j| j.clip == clip).map(|j| j.out.clone()));
-    let made_for = |out: &str, ok: &dyn Fn(&str) -> bool| ROLES.iter().any(|r| made_from(out, r).is_some_and(|c| ok(&c)));
-    places
-        .iter()
-        .find(|p| made_for(p, &|c| c == name))
-        .or(places.iter().find(|p| made_for(p, &|c| !dir.join(c).is_file())))
-        .unwrap_or(&places[0])
-        .clone()
+/// Is a job that isn't finished going to write here?
+pub fn in_use(out: &str) -> bool {
+    snapshot().iter().any(|(j, _)| {
+        let j = lock(j);
+        (j.state == "waiting" || j.state == "working") && places(&j).iter().any(|(o, _)| o.eq_ignore_ascii_case(out))
+    })
 }
 
 /// The places a job writes to, each with the name of its clip.
 fn places(job: &Job) -> Vec<(String, String)> {
     let mut places = vec![(job.out.clone(), job.name.clone())];
     if !job.twin.is_empty() {
-        let dir = Path::new(&job.out).parent().unwrap_or(Path::new(""));
-        places.push((
-            dir.join(stem(&job.twin)).display().to_string(),
-            file_name(&job.twin),
-        ));
+        let out = if job.twin_out.is_empty() {
+            let dir = Path::new(&job.out).parent().unwrap_or(Path::new(""));
+            dir.join(stem(&job.twin)).display().to_string()
+        } else {
+            job.twin_out.clone()
+        };
+        places.push((out, file_name(&job.twin)));
     }
     places
 }
@@ -454,19 +455,6 @@ pub fn corrected_parts(id: &str) -> Result<Value, String> {
     Ok(json!({ "mic": has(0), "discord": has(1) }))
 }
 
-/// A name in the transcripts folder that nothing uses yet, for a new clip.
-fn free_out(name: &str) -> String {
-    let base = folder().join(stem(name)).display().to_string();
-    let taken: Vec<String> = snapshot().iter().map(|(j, _)| lock(j).out.clone()).collect();
-    let mut out = base.clone();
-    let mut n = 1;
-    while taken.contains(&out) || ROLES.iter().any(|r| file_for(&out, r, "json").exists()) {
-        out = format!("{base}-{n}");
-        n += 1;
-    }
-    out
-}
-
 // ---------------------------------------------------------------------------------------------
 // Adding clips
 // ---------------------------------------------------------------------------------------------
@@ -487,7 +475,6 @@ fn push(job: Job) {
     lock(&LANE)
         .jobs
         .push((Arc::new(Mutex::new(job)), Arc::new(AtomicBool::new(false))));
-    save();
 }
 
 pub fn check_tracks(tracks: [i64; 2]) -> Result<(), String> {
@@ -512,13 +499,15 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool, replace_edits: bool) 
         .collect();
     let (mut added, mut skipped, mut queued) = (0, 0, 0);
     let second = second_wanted().1;
+    let kinds = Kinds::now();
     for c in clips {
         if busy.contains(&c.to_lowercase()) {
             queued += 1;
             continue;
         }
         let mut j = new_job(c, tracks);
-        j.out = out_for(c);
+        // transcripts that are already there stay where they are, also when they're redone
+        j.out = existing(c).unwrap_or_else(|| new_out(c, kinds.whole(c), &[]));
         j.redo = redo;
         j.replace_edits = redo && replace_edits;
         if redo && !replace_edits {
@@ -527,7 +516,7 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool, replace_edits: bool) 
             }
         }
         let missing = (0..2).any(|i| {
-            let made = |role: &str| made_from(&j.out, role).as_deref() == Some(j.name.as_str());
+            let made = |role: &str| store::exists(&j.out, &format!("{role}.json"));
             tracks[i] > 0 && !(made(ROLES[i]) && (!second || made(&second_role(ROLES[i]))))
         });
         let all_kept = !second && (0..2).all(|i| tracks[i] == 0 || j.parts[i].done);
@@ -538,54 +527,55 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool, replace_edits: bool) 
         push(j);
         added += 1;
     }
+    save();
     Ok((added, skipped, queued))
 }
 
-/// Was this file changed or put here after `since`? A copied file keeps its old Modified date, so
-/// the Created date counts too. (milliseconds since 1970)
-fn added_after(m: &std::fs::Metadata, since: i64) -> bool {
-    [m.modified(), m.created()]
-        .into_iter()
-        .flatten()
-        .any(|t| chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis() > since)
+/// What `on_open` would look through, and how many videos are waiting there.
+pub fn open_count(folder: &str) -> Value {
+    json!({ "folder": folder, "count": crate::shelf::still_to_do(folder).len() })
 }
 
-/// Experimental, off by default: when the app opens, videos that were added to the library folder
-/// since the last look go into the queue. Ones with a transcript are skipped.
-pub fn add_new() {
-    let (on, since, folder, tracks) = {
+pub fn open_folder() -> String {
+    let c = lock(&st().cfg);
+    if c.tr_open_folder.is_empty() { c.source_folder.clone() } else { c.tr_open_folder.clone() }
+}
+
+/// Off by default: when the app opens (and when it's switched on), every video in the chosen
+/// folder that has no transcript yet goes into the queue, the newest first.
+pub fn on_open() {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = lock(&ONE);
+    let wanted = || {
         let c = lock(&st().cfg);
-        (c.tr_new, c.tr_new_since, c.source_folder.clone(), [c.tr_mic, c.tr_discord])
+        c.tr_open.then_some([c.tr_mic, c.tr_discord])
     };
-    if !on || check_tracks(tracks).is_err() {
+    if wanted().is_none() {
         return;
     }
-    let Ok(rd) = std::fs::read_dir(&folder) else {
-        return; // e.g. a drive that isn't connected: they're still new next time
-    };
-    let now = chrono::Utc::now().timestamp_millis();
-    for e in rd.flatten() {
-        if stopping() {
-            return;
+    let folder = open_folder();
+    let kinds = Kinds::now();
+    for (n, clip) in crate::shelf::still_to_do(&folder).into_iter().enumerate() {
+        if stopping() || wanted().is_none() || folder != open_folder() {
+            break;
         }
-        let path = e.path().display().to_string();
-        let Ok(m) = e.metadata() else { continue };
-        if !m.is_file()
-            || !matches!(ext_lower(&path).as_str(), ".mp4" | ".mkv")
-            || !added_after(&m, since)
-            || !crate::bgprep::settled(&m)
-        {
+        let Some(tracks) = wanted().filter(|t| check_tracks(*t).is_ok()) else { break };
+        // videos that aren't recordings may not have these tracks
+        let count = probe(&clip).map(|p| p.audio_count).unwrap_or(0) as i64;
+        let has = tracks.map(|t| if t <= count { t } else { 0 });
+        // it may have been added by hand meanwhile
+        if has == [0, 0] || !outs_of(&clip).is_empty() {
             continue;
         }
-        // videos that aren't recordings may not have these tracks
-        let count = probe(&path).map(|p| p.audio_count).unwrap_or(0) as i64;
-        let has = tracks.map(|t| if t <= count { t } else { 0 });
-        let _ = add(&[path], has, false, false);
+        let mut j = new_job(&clip, has);
+        j.out = new_out(&clip, kinds.whole(&clip), &[]);
+        j.later = true;
+        push(j);
+        if n % 20 == 0 {
+            save();
+        }
     }
-    // a file that's still being written stays new, so it's found next time
-    let mut c = lock(&st().cfg);
-    c.tr_new_since = c.tr_new_since.max(now - crate::bgprep::SETTLE.as_millis() as i64);
-    c.save();
+    save();
 }
 
 /// Which of these clips already have transcripts, and the first one's audio tracks.
@@ -593,9 +583,9 @@ pub fn scan(clips: &[String]) -> Value {
     let list: Vec<Value> = clips
         .iter()
         .map(|c| {
-            let out = out_for(c);
+            let out = find_out(c);
             let name = file_name(c);
-            let has = |r: &str| made_from(&out, r).as_deref() == Some(name.as_str());
+            let has = |r: &str| store::exists(&out, &format!("{r}.json"));
             json!({ "path": c, "name": name, "mic": has("mic"), "discord": has("discord"),
                 "corrected": ROLES.iter().filter(|r| crate::checker::corrected(&out, r)).collect::<Vec<_>>() })
         })
@@ -652,9 +642,9 @@ pub fn after_export(jr: &crate::queue::JobRef) {
         let j = lock(jr);
         (j.kind.clone(), j.output.clone(), j.output2.clone(), j.out_name.clone(), j.local)
     };
-    let (on, whole, tracks, one_folder) = {
+    let (on, whole, tracks) = {
         let c = lock(&st().cfg);
-        (c.tr_auto, c.tr_whole, [c.tr_mic, c.tr_discord], c.tr_one_folder)
+        (c.tr_auto, c.tr_whole, [c.tr_mic, c.tr_discord])
     };
     if !on || (kind != "clip" && !whole) || check_tracks(tracks).is_err() {
         return;
@@ -663,12 +653,14 @@ pub fn after_export(jr: &crate::queue::JobRef) {
     // the clip is new, so a transcript already there belongs to an older clip with its name
     t.redo = true;
     t.name = out_name;
+    t.out = new_out(if local { &output } else { &t.name }, kind != "clip", &[]);
     if local {
         t.twin = twin;
-        t.out = if one_folder { free_out(&t.name) } else { out_for(&output) };
+        if !t.twin.is_empty() {
+            t.twin_out = new_out(&t.twin, kind != "clip", &[&t.out]);
+        }
     } else {
         // Immich only: the clip is deleted once it's uploaded
-        t.out = free_out(&t.name);
         t.sound_only = true;
         lock(jr).phase = "Copying the sound for its transcript".into();
         if let Err(e) = keep_sound(&mut t) {
@@ -677,6 +669,7 @@ pub fn after_export(jr: &crate::queue::JobRef) {
         }
     }
     push(t);
+    save();
 }
 
 fn keep_sound(t: &mut Job) -> Result<(), String> {
@@ -785,16 +778,19 @@ const GAME_CHECK: Duration = Duration::from_secs(3);
 const CANCELED: &str = "\u{1}canceled";
 const PAUSED: &str = "\u{1}paused";
 
-fn next() -> Option<(JobRef, Arc<AtomicBool>)> {
-    let waiting: Vec<_> = snapshot()
+/// The next clip for Whisper, or for Parakeet (`second`).
+fn next(second: bool) -> Option<(JobRef, Arc<AtomicBool>)> {
+    snapshot()
         .into_iter()
-        .filter(|(j, _)| lock(j).state == "waiting")
-        .collect();
-    waiting
-        .iter()
-        .find(|(j, _)| lock(j).now)
-        .or(waiting.first())
-        .cloned()
+        .filter(|(j, _)| {
+            let j = lock(j);
+            j.state == "waiting" && j.second == second
+        })
+        // the first of the most urgent ones
+        .min_by_key(|(j, _)| {
+            let j = lock(j);
+            (!j.now, j.later)
+        })
 }
 
 fn set_game(g: Option<String>) -> bool {
@@ -803,7 +799,23 @@ fn set_game(g: Option<String>) -> bool {
     !l.game.is_empty()
 }
 
+fn set_loaded(second: bool, loaded: bool) {
+    if !second {
+        lock(&LANE).loaded = loaded;
+    }
+}
+
+/// Works through the queue with Whisper.
 pub fn lane() {
+    work(false)
+}
+
+/// Does the second opinions, with a Parakeet of its own, while Whisper is on the next clip.
+pub fn second_lane() {
+    work(true)
+}
+
+fn work(second: bool) {
     let mut whisper: Option<Whisper> = None;
     let nap = || {
         for _ in 0..4 {
@@ -813,17 +825,28 @@ pub fn lane() {
         }
     };
     while !stopping() {
-        lock(&LANE).loaded = whisper.is_some();
-        let Some((jr, cancel)) = next() else {
-            whisper = None; // nothing left to do: this frees the graphics card's memory
-            set_game(None);
+        set_loaded(second, whisper.is_some());
+        let Some((jr, cancel)) = next(second) else {
+            whisper = None; // nothing left to do: this frees its memory
+            if !snapshot().iter().any(|(j, _)| lock(j).state == "waiting") {
+                set_game(None);
+            }
             nap();
             continue;
         };
         let model = lock(&st().cfg).tr_model.clone();
-        if !crate::whisper::ready(&model) || crate::whisper::installing() {
+        if crate::whisper::installing() || (!second && !crate::whisper::ready(&model)) {
             whisper = None;
             nap();
+            continue;
+        }
+        if second && !second_wanted().1 {
+            // it was switched off or removed since: Whisper's transcripts are what there is
+            let mut j = lock(&jr);
+            j.second = false;
+            finish(&mut j);
+            drop(j);
+            save();
             continue;
         }
         if !lock(&jr).now && set_game(crate::games::running()) {
@@ -835,38 +858,126 @@ pub fn lane() {
         set_game(None);
         {
             let mut j = lock(&jr);
+            if j.state != "waiting" {
+                continue; // canceled just now
+            }
             j.state = "working".into();
             j.phase = "Starting".into();
             j.progress = 0.0;
-            j.error.clear();
-            if !j.parts.iter().any(|p| p.done) {
-                j.note.clear();
+            if !second {
+                j.error.clear();
+                if !j.parts.iter().any(|p| p.done) {
+                    j.note.clear();
+                }
             }
         }
         cancel.store(false, Ordering::SeqCst);
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run(&jr, &cancel, &mut whisper, &model)
+            if second {
+                run_second(&jr, &cancel, &mut whisper)
+            } else {
+                run(&jr, &cancel, &mut whisper, &model)
+            }
         }))
         .unwrap_or_else(|_| Err("The transcription stopped unexpectedly".into()));
         if r.is_err() {
             whisper = None; // start afresh after any trouble
         }
+        let more = !second && second_wanted().1 && wants_second(&lock(&jr).clone());
         let mut j = lock(&jr);
         j.phase.clear();
         j.progress = 0.0;
         match r {
-            Ok(()) => j.state = "done".into(),
             Err(e) if e == CANCELED => j.state = "canceled".into(),
             Err(e) if e == PAUSED || stopping() => j.state = "waiting".into(),
-            Err(e) => {
-                j.state = "failed".into();
-                j.error = e;
+            r => {
+                if let Err(e) = r {
+                    j.error = e; // kept until Parakeet has done what did work
+                }
+                j.second = more;
+                if more {
+                    j.state = "waiting".into();
+                } else {
+                    finish(&mut j);
+                }
             }
         }
         drop(j);
         save();
     }
 }
+
+fn finish(j: &mut Job) {
+    j.state = if j.error.is_empty() { "done" } else { "failed" }.into();
+}
+
+/// Is there a track that Whisper did and Parakeet didn't?
+fn wants_second(job: &Job) -> bool {
+    (0..2).any(|i| part_wants_second(job, i))
+}
+
+fn part_wants_second(job: &Job, i: usize) -> bool {
+    let p = &job.parts[i];
+    p.track > 0 && p.done && !p.second && (job.redo || !store::exists(&job.out, &format!("{}.json", second_role(ROLES[i]))))
+}
+
+/// Says when to stop: canceled, the app is closing, or a game was started.
+fn keep_going<'a>(jr: &'a JobRef, cancel: &'a AtomicBool) -> impl Fn() -> Result<(), String> + Sync + 'a {
+    let checked = Mutex::new(Instant::now());
+    move || {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(CANCELED.to_string());
+        }
+        if stopping() {
+            return Err(PAUSED.to_string());
+        }
+        let mut c = lock(&checked);
+        if c.elapsed() >= GAME_CHECK {
+            *c = Instant::now();
+            if !lock(jr).now && set_game(crate::games::running()) {
+                return Err(PAUSED.to_string());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Gets a track's sound ready as a file. The one that was kept for an Immich-only clip isn't touched.
+struct Source {
+    shift: f64,
+    duration: f64,
+    count: usize,
+}
+
+impl Source {
+    fn of(job: &Job) -> Result<Source, String> {
+        if job.sound_only {
+            return Ok(Source { shift: job.shift, duration: job.duration, count: 0 });
+        }
+        if !Path::new(&job.clip).is_file() {
+            return Err("The clip is missing. It may have been moved, renamed or deleted.".into());
+        }
+        let (shift, duration) = video_times(&job.clip)?;
+        Ok(Source { shift, duration, count: probe(&job.clip)?.audio_count })
+    }
+    fn sound(&self, job: &Job, i: usize, to: PathBuf, go: &(dyn Fn() -> Result<(), String> + Sync)) -> Result<PathBuf, String> {
+        let part = &job.parts[i];
+        if !job.sound_only {
+            copy_sound(&job.clip, part.track, self.count, &to, go)?;
+            return Ok(to);
+        }
+        if !part.problem.is_empty() {
+            return Err(part.problem.clone());
+        }
+        let kept = PathBuf::from(&part.sound);
+        if part.sound.is_empty() || !kept.is_file() {
+            return Err("The clip's sound wasn't kept, and the clip is only in Immich now".into());
+        }
+        Ok(kept)
+    }
+}
+
+const LABELS: [&str; 2] = ["Microphone", "Discord"];
 
 fn run(
     jr: &JobRef,
@@ -887,140 +998,59 @@ fn run(
     if second_on && !second {
         add_note(jr, "Parakeet isn't downloaded, so there's no second opinion");
     }
-    let checked = Mutex::new(Instant::now());
-    let keep_going = || {
-        if cancel.load(Ordering::SeqCst) {
-            return Err(CANCELED.to_string());
-        }
-        if stopping() {
-            return Err(PAUSED.to_string());
-        }
-        let mut c = lock(&checked);
-        if c.elapsed() >= GAME_CHECK {
-            *c = Instant::now();
-            if !lock(jr).now && set_game(crate::games::running()) {
-                return Err(PAUSED.to_string());
-            }
-        }
-        Ok(())
-    };
-    let have_clip = Path::new(&job.clip).is_file();
-    if !job.sound_only && !have_clip {
-        return Err("The clip is missing. It may have been moved, renamed or deleted.".into());
-    }
-    let (shift, duration, count) = if job.sound_only {
-        (job.shift, job.duration, 0)
-    } else {
-        let (s, d) = video_times(&job.clip)?;
-        (s, d, probe(&job.clip)?.audio_count)
-    };
+    let go = keep_going(jr, cancel);
+    let source = Source::of(&job)?;
     let wanted = job.parts.iter().filter(|p| p.track > 0).count().max(1) as f64;
     let mut nth = 0.0;
     let mut problems = vec![];
     for (i, part) in job.parts.iter().enumerate().filter(|(_, p)| p.track > 0) {
-        let role = ROLES[i];
-        let label = ["Microphone", "Discord"][i];
+        let (role, label) = (ROLES[i], LABELS[i]);
         let from = nth / wanted;
         nth += 1.0;
-        let mut done = part.done;
-        if !done && !job.redo {
-            match made_from(&job.out, role) {
-                Some(c) if c == job.name => {
-                    lock(jr).parts[i].done = true;
-                    done = true;
-                }
-                Some(c) => {
-                    problems.push(format!(
-                        "{label}: there's already a transcript with this name, made from {}. Use Redo to replace it",
-                        if c.is_empty() { "something else" } else { &c }
-                    ));
-                    continue;
-                }
-                None => {}
-            }
+        if part.done {
+            continue;
         }
-        if !done && !job.replace_edits && has_corrections(&job, role) {
+        if !job.redo && store::exists(&job.out, &format!("{role}.json")) {
+            lock(jr).parts[i].done = true;
+            continue;
+        }
+        if !job.replace_edits && has_corrections(&job, role) {
             problems.push(format!("{label}: {CORRECTED}"));
             continue;
         }
-        let second = second
-            && !part.second
-            && (job.redo || made_from(&job.out, &second_role(role)).as_deref() != Some(job.name.as_str()));
-        if done && !second {
-            continue;
-        }
-        // Whisper takes most of the time, when both have work to do
-        let share = Mutex::new((0.0, if second && !done { 0.8 } else { 1.0 }));
         let show = |p: f64, phase: &str| {
-            let (at, span) = *lock(&share);
             let mut j = lock(jr);
-            j.progress = from + (at + p * span) / wanted;
+            j.progress = from + p / wanted;
             j.phase = format!("{label}: {phase}");
         };
         show(0.0, "Reading the sound");
-        let kept = !part.sound.is_empty();
-        let sound = if kept {
-            PathBuf::from(&part.sound)
-        } else {
-            paths().work_dir.join(format!("transcribe-{}-{role}.pcm", job.id))
-        };
+        let own = paths().work_dir.join(format!("transcribe-{}-{role}.pcm", job.id));
         let result = (|| {
-            if job.sound_only {
-                if !part.problem.is_empty() {
-                    return Err(part.problem.clone());
-                }
-                if !kept || !sound.is_file() {
-                    return Err("The clip's sound wasn't kept, and the clip is only in Immich now".into());
-                }
-            } else {
-                copy_sound(&job.clip, part.track, count, &sound, &keep_going)?;
+            let sound = source.sound(&job, i, own.clone(), &go)?;
+            let v = running(whisper, false)?.transcribe(&sound, model, &words, &use_, None, &show, &mut || go())?;
+            let segments = onto_video(&v["segments"], source.shift, source.duration);
+            let repeat = long_repeat(&segments);
+            write(&job, role, None, model, segments, source.duration, srt_on)?;
+            lock(jr).parts[i].done = true;
+            if let Some(r) = repeat {
+                add_note(jr, &format!("{label} {r}"));
             }
-            if !done {
-                let v = running(whisper)?.transcribe(&sound, model, &words, &use_, &show, &mut || keep_going())?;
-                let segments = onto_video(&v, shift, duration);
-                let repeat = long_repeat(&segments);
-                write(&job, role, false, model, segments, duration, srt_on)?;
-                lock(jr).parts[i].done = true;
-                if let Some(r) = repeat {
-                    add_note(jr, &format!("{label} {r}"));
-                }
-                save();
-                *lock(&share) = (0.8, 0.2);
-            }
-            if second {
-                let name = crate::whisper::PARAKEET;
-                let r = running(whisper)
-                    .and_then(|w| w.transcribe(&sound, name, "", &use_, &show, &mut || keep_going()))
-                    .and_then(|v| write(&job, role, true, name, onto_video(&v, shift, duration), duration, false));
-                match r {
-                    Err(e) if e == CANCELED || e == PAUSED => return Err(e),
-                    // Whisper's transcript is there, and that's the one that counts
-                    Err(e) => {
-                        *whisper = None;
-                        lock(&LANE).loaded = false;
-                        add_note(jr, &format!("{label}: no second opinion, because of a problem: {e}"));
-                    }
-                    Ok(()) => {}
-                }
-                lock(jr).parts[i].second = true;
-            }
+            save();
             Ok(())
         })();
-        if !kept {
-            let _ = std::fs::remove_file(&sound);
-        }
+        let _ = std::fs::remove_file(&own);
         match result {
             Ok(()) => {
-                save();
-                if kept {
-                    let _ = std::fs::remove_file(&sound);
+                // Parakeet needs the sound that was kept as well
+                if !second {
+                    drop_part_sound(part);
                 }
             }
             Err(e) if e == CANCELED || e == PAUSED => return Err(e),
             // the other track would get stuck as well
             Err(e) if whisper.as_ref().is_some_and(|w| w.stuck()) => {
                 *whisper = None;
-                lock(&LANE).loaded = false;
+                set_loaded(false, false);
                 problems.push(format!("{label}: {e}"));
                 break;
             }
@@ -1035,11 +1065,60 @@ fn run(
     }
 }
 
-/// The Whisper that's running, or a new one.
-fn running(whisper: &mut Option<Whisper>) -> Result<&mut Whisper, String> {
+/// Parakeet's turn. Trouble here only leaves a note: Whisper's transcript is the one that counts.
+fn run_second(jr: &JobRef, cancel: &AtomicBool, parakeet: &mut Option<Whisper>) -> Result<(), String> {
+    let job = lock(jr).clone();
+    let use_ = lock(&st().cfg).tr_gpu.clone();
+    let go = keep_going(jr, cancel);
+    let source = Source::of(&job);
+    let mine: Vec<usize> = (0..2).filter(|i| part_wants_second(&job, *i)).collect();
+    for (nth, &i) in mine.iter().enumerate() {
+        let (role, label) = (ROLES[i], LABELS[i]);
+        let show = |p: f64, phase: &str| {
+            let mut j = lock(jr);
+            j.progress = (nth as f64 + p) / mine.len() as f64;
+            j.phase = format!("{label}: {phase}");
+        };
+        show(0.0, "Reading the sound");
+        let own = paths().work_dir.join(format!("second-{}-{role}.pcm", job.id));
+        let result = (|| {
+            let source = source.as_ref().map_err(|e| e.clone())?;
+            let sound = source.sound(&job, i, own.clone(), &go)?;
+            // Whisper's transcript, with its times counted from the start of the sound again
+            let was = store::read(&job.out, &format!("{role}.json")).unwrap_or_default();
+            let v: Value = serde_json::from_slice(&was).unwrap_or(Value::Null);
+            let heard = onto_sound(&v["segments"], source.shift);
+            let name = crate::whisper::PARAKEET;
+            let r = running(parakeet, true)?.transcribe(&sound, name, "", &use_, Some(&heard), &show, &mut || go())?;
+            write(&job, role, Some(Second::Own), name, onto_video(&r["segments"], source.shift, source.duration), source.duration, false)?;
+            if r["whisper"].is_array() && r["whisper"] != heard {
+                let model = v["model"].as_str().unwrap_or("");
+                let segments = onto_video(&r["whisper"], source.shift, source.duration);
+                write(&job, role, Some(Second::Whispers(&was)), model, segments, source.duration, false)?;
+            }
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(&own);
+        match result {
+            Err(e) if e == CANCELED || e == PAUSED => return Err(e),
+            Err(e) => {
+                *parakeet = None;
+                add_note(jr, &format!("{label}: no second opinion, because of a problem: {e}"));
+            }
+            Ok(()) => {}
+        }
+        lock(jr).parts[i].second = true;
+        drop_part_sound(&job.parts[i]);
+        save();
+    }
+    Ok(())
+}
+
+/// The Whisper (or Parakeet) that's running, or a new one.
+fn running(whisper: &mut Option<Whisper>, second: bool) -> Result<&mut Whisper, String> {
     if whisper.as_mut().map(|w| w.alive()) != Some(true) {
-        *whisper = Some(Whisper::start()?);
-        lock(&LANE).loaded = true;
+        *whisper = Some(Whisper::start(second)?);
+        set_loaded(second, true);
     }
     Ok(whisper.as_mut().unwrap())
 }
@@ -1052,19 +1131,31 @@ fn add_note(jr: &JobRef, text: &str) {
     }
 }
 
+/// What's written after a second opinion.
+enum Second<'a> {
+    /// Parakeet's own transcript.
+    Own,
+    /// Whisper's transcript again, with doubtful words put right. This is how it was before: if
+    /// it's not that any more, it's left alone.
+    Whispers(&'a [u8]),
+}
+
 fn write(
     job: &Job,
     role: &str,
-    second: bool,
+    second: Option<Second>,
     model: &str,
     segments: Vec<Segment>,
     duration: f64,
     srt_on: bool,
 ) -> Result<(), String> {
     let _files = lock(&crate::checker::FILES);
-    // it may have been corrected while Whisper was listening
-    if !second && !job.replace_edits && has_corrections(job, role) {
-        return Err(CORRECTED.into());
+    let main = format!("{role}.json");
+    match second {
+        // it may have been corrected while Whisper was listening
+        None if !job.replace_edits && has_corrections(job, role) => return Err(CORRECTED.into()),
+        Some(Second::Whispers(was)) if has_corrections(job, role) || store::read(&job.out, &main).as_deref() != Some(was) => return Ok(()),
+        _ => {}
     }
     for (out, clip) in places(job) {
         let t = Transcript {
@@ -1075,26 +1166,27 @@ fn write(
             duration,
             segments: segments.clone(),
         };
-        let text = serde_json::to_string_pretty(&t).map_err(|e| e.to_string())?;
-        let to = if second {
-            file_for(&out, &second_role(role), "json")
-        } else {
-            file_for(&out, role, "json")
-        };
-        let save = |p: &Path, text: &str| {
-            p.parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|_| write_atomic(p, text.as_bytes()))
-                .map_err(|e| format!("Couldn't save {}: {e}", p.display()))
-        };
-        save(&to, &text)?;
-        if !second {
-            // it belonged to the transcript that was just replaced
-            let _ = std::fs::remove_file(crate::checker::original_for(&out, role));
+        let text = serde_json::to_vec_pretty(&t).map_err(|e| e.to_string())?;
+        if let Some(Second::Own) = second {
+            store::change(&out, &[(&format!("{}.json", second_role(role)), Some(&text))])?;
+            continue;
         }
-        let sub = file_for(&out, role, "srt");
-        if srt_on {
-            save(&sub, &srt(timed(&segments)))?;
+        let (sub, original) = (format!("{role}.srt"), format!("{role}.original.json"));
+        let mut changes = vec![(main.as_str(), Some(text.as_slice()))];
+        let subtitles = srt(timed(&segments));
+        if srt_on || store::exists(&out, &sub) {
+            changes.push((&sub, Some(subtitles.as_bytes())));
+        }
+        if second.is_none() {
+            // it belonged to the transcript that's being replaced
+            changes.push((&original, None));
+        }
+        store::change(&out, &changes)?;
+    }
+    if !job.sound_only {
+        remember(&job.clip, &job.out);
+        if !job.twin.is_empty() {
+            remember(&job.twin, &places(job)[1].0);
         }
     }
     Ok(())
@@ -1120,11 +1212,11 @@ pub fn view() -> Value {
             let j = lock(j);
             let made = (0..2)
                 .filter(|i| j.parts[*i].track > 0 && j.parts[*i].done)
-                .map(|i| file_for(&j.out, ROLES[i], "json").display().to_string())
+                .map(|i| store::shown(&j.out, &format!("{}.json", ROLES[i])).display().to_string())
                 .next();
             json!({
                 "id": j.id, "clip": j.clip, "name": j.name, "state": j.state, "error": j.error, "note": j.note,
-                "phase": j.phase, "progress": round3(j.progress), "now": j.now, "soundOnly": j.sound_only,
+                "phase": j.phase, "progress": round3(j.progress), "now": j.now, "second": j.second, "soundOnly": j.sound_only,
                 "mic": j.parts[0].track, "discord": j.parts[1].track,
                 "micDone": j.parts[0].done, "discordDone": j.parts[1].done,
                 "file": made, "out": j.out, "canRedo": !j.sound_only,
@@ -1140,12 +1232,21 @@ pub fn view() -> Value {
         "jobs": jobs, "game": game, "loaded": loaded, "ready": crate::whisper::ready(&model),
         "model": model, "whisper": crate::whisper::status(),
         "defaultFolder": crate::whisper::app_folder("Transcripts").display().to_string(),
+        "cleared": *lock(&crate::shelf::CLEARED),
     })
 }
 
-fn drop_sound(j: &Job) {
-    for p in j.parts.iter().filter(|p| !p.sound.is_empty()) {
+fn drop_part_sound(p: &Part) {
+    if !p.sound.is_empty() {
         let _ = std::fs::remove_file(&p.sound);
+    }
+}
+
+/// A job is taken off the list.
+fn forget(j: &Job) {
+    j.parts.iter().for_each(drop_part_sound);
+    if j.state != "done" && !j.parts.iter().any(|p| p.done) {
+        remember(&j.clip, ""); // not wanted, so it isn't added again when the app opens
     }
 }
 
@@ -1175,7 +1276,7 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
             let j = lock(j);
             let finished = j.state == "done" || j.state == "canceled";
             if finished {
-                drop_sound(&j);
+                forget(&j);
             }
             !finished
         });
@@ -1193,6 +1294,7 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
         "cancel" => cancel.store(true, Ordering::SeqCst),
         "now" => j.now = true,
         "retry" if j.state == "failed" || j.state == "canceled" => {
+            j.second &= j.parts.iter().all(|p| p.track == 0 || p.done);
             j.state = "waiting".into();
             j.error.clear();
         }
@@ -1207,6 +1309,7 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
                 }
             }
             j.replace_edits = replace_edits;
+            j.second = false;
             for i in 0..2 {
                 // corrected ones stay, unless they're to be replaced
                 let kept = !replace_edits && j.parts[i].track > 0 && has_corrections(&j, ROLES[i]);
@@ -1218,7 +1321,7 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
         }
         "remove" if j.state == "working" => return Err("Cancel it first".into()),
         "remove" => {
-            drop_sound(&j);
+            forget(&j);
             drop(j);
             lock(&LANE).jobs.retain(|(x, _)| !Arc::ptr_eq(x, &jr));
             save();
@@ -1324,30 +1427,56 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("redo-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let at = |n: &str| dir.join(n).display().to_string();
-        let mut j = Job { out: at("a"), name: "a.mp4".into(), twin: at("a HDR.mp4"), redo: true, ..Default::default() };
-        let put = |j: &Job, second: bool| write(j, "mic", second, "m", onto_video(&heard(), 0.0, 2.0), 2.0, false);
-        put(&j, false).unwrap();
+        let mut j = Job { out: at("a"), name: "a.mp4".into(), twin: at("a HDR.mp4"), twin_out: at("a HDR"), redo: true, sound_only: true, ..Default::default() };
+        // loose files, whatever the setting says
+        std::fs::write(at("a.mic.json"), "{}").unwrap();
+        std::fs::write(at("a HDR.mic.json"), "{}").unwrap();
+        let put = |j: &Job, second: Option<Second>| write(j, "mic", second, "m", onto_video(&heard(), 0.0, 2.0), 2.0, false);
+        put(&j, None).unwrap();
         // only the second copy was corrected: neither is touched
         let fixed = r#"{"clip":"a HDR.mp4","corrections":[{"line":0,"checked":true}]}"#;
         std::fs::write(at("a HDR.mic.json"), fixed).unwrap();
         std::fs::write(at("a HDR.mic.original.json"), "{}").unwrap();
         std::fs::write(at("a.mic.json"), "{}").unwrap();
-        assert_eq!(put(&j, false).unwrap_err(), CORRECTED);
+        assert_eq!(put(&j, None).unwrap_err(), CORRECTED);
         assert_eq!(std::fs::read_to_string(at("a.mic.json")).unwrap(), "{}");
         assert_eq!(std::fs::read_to_string(at("a HDR.mic.json")).unwrap(), fixed);
         // Parakeet's file isn't affected
-        put(&j, true).unwrap();
+        put(&j, Some(Second::Own)).unwrap();
+        assert!(dir.join("a.mic.parakeet.json").exists());
         // with a yes, the original of the old one goes too
         j.replace_edits = true;
-        put(&j, false).unwrap();
+        put(&j, None).unwrap();
         assert!(!crate::checker::corrected(&at("a HDR"), "mic") && !dir.join("a HDR.mic.original.json").exists());
+        // Whisper's own is only improved if it's still the one that was sent to Parakeet
+        let read = || std::fs::read(at("a.mic.json")).unwrap();
+        let was = read();
+        put(&j, Some(Second::Whispers(b"another one"))).unwrap();
+        assert_eq!(read(), was);
+        let better = |was: &[u8]| write(&j, "mic", Some(Second::Whispers(was)), "m", vec![], 2.0, false).unwrap();
+        better(&was);
+        assert_ne!(read(), was);
+        std::fs::write(at("a HDR.mic.json"), fixed).unwrap();
+        let was = read();
+        put(&j, Some(Second::Whispers(&was))).unwrap();
+        assert_eq!((read(), std::fs::read_to_string(at("a HDR.mic.json")).unwrap()), (was, fixed.to_string()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn times_go_to_the_sound_and_back() {
+        let mut h = heard();
+        h[0]["words"][1]["start_raw"] = json!(0.4);
+        let there = json!(onto_video(&onto_sound(&h, 0.25), 0.25, 9.0));
+        assert_eq!(there, json!(onto_video(&h, 0.0, 9.0)));
+        assert_eq!(onto_sound(&h, 0.25)[0]["words"][1]["start_raw"], 0.65);
+        assert_eq!(onto_sound(&Value::Null, 0.25), Value::Null);
     }
 
     #[test]
     fn long_repeats_are_pointed_out() {
         let said = |text: &str| {
-            let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0, timing_suspect: false, possibly_invented: false, start_raw: None });
+            let words = text.split(' ').enumerate().map(|(i, w)| Word { word: w.into(), start: i as f64, end: i as f64 + 0.5, confidence: 1.0, timing_suspect: false, possibly_invented: false, start_raw: None, heard_by_parakeet: false });
             // in several segments, as a run can go on from one to the next
             let all: Vec<Word> = words.collect();
             all.chunks(4).map(|w| Segment { start: 0.0, end: 1.0, text: String::new(), words: w.to_vec() }).collect::<Vec<_>>()
@@ -1375,6 +1504,9 @@ mod tests {
         assert!(text.contains(r#""end":0.02,"confidence":0.9}"#), "{text}");
         assert!(text.contains(r#""confidence":0.99,"timing_suspect":true}"#), "{text}");
         assert!(text.contains(r#""confidence":0.0,"possibly_invented":true}"#), "{text}");
+        marked[0]["words"][2] = json!({ "word": "run!", "start": 1.0, "end": 1.5, "confidence": 0.0, "start_raw": 0.9, "heard_by_parakeet": true });
+        let text = serde_json::to_string(&onto_video(&marked, 0.0, 2.0)).unwrap();
+        assert!(text.contains(r#""confidence":0.0,"start_raw":0.9,"heard_by_parakeet":true}"#), "{text}");
         // a corrected start keeps the one Whisper gave, moved onto the video like the other times
         let mut moved = heard();
         moved[0]["words"][1]["start_raw"] = json!(0.25);

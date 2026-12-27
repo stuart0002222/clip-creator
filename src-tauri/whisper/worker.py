@@ -14,9 +14,12 @@ A job:     {"id": "...", "audio": "track.pcm", "model": "large-v3", "words": "An
             "use": "balanced"}
            The audio is 16 kHz mono, 16-bit. "words" is the word list, "" for none. "use" is how
            hard the graphics card works (see USE).
-           With "model" set to Parakeet's name it's the second opinion: "words" isn't used.
+           With "model" set to Parakeet's name it's the second opinion: "words" isn't used, and
+           "whisper" has the segments Whisper found, to compare with.
 Answers:   {"id": "...", "event": "progress", "value": 0.4, "phase": "..."}
            {"id": "...", "event": "result", "segments": [...]}
+           A second opinion on "whisper" adds "whisper": those segments with the doubtful words
+           that Parakeet heard as well put right.
            {"id": "...", "event": "error", "message": "..."}
 """
 
@@ -54,8 +57,9 @@ BESIDE = 0.15
 # are, and in any case below SILENT.
 SILENT_BELOW = 45.0
 SILENT = -65.0
-# A start time moves by up to this many seconds. It only moves further when that puts the word
-# directly before the next one (closer than this) and there's clear speech at the new time.
+# A word moves to a voice that begins within it. It moves out of its own time by up to this many
+# seconds. It only moves further when that puts it directly before the next word (closer than this)
+# and there's clear speech at the new time.
 FAR = 0.3
 CLEAR_VOICE = 0.5
 # A whole line is doubtful when its loudest sound is this many dB below the track's usual words,
@@ -124,6 +128,41 @@ def read_words(found):
     return words
 
 
+class Sound:
+    """How loud a track is, and where somebody speaks on it."""
+
+    def __init__(self, audio, words):
+        import numpy as np
+        from faster_whisper.vad import get_vad_model
+
+        step = 512  # samples the voice detector looks at in one go
+        self.length = len(audio) / RATE
+        self.seconds = step / RATE
+        self.sure = get_vad_model()(np.pad(audio, (0, -len(audio) % step))).reshape(-1)
+        self.voice = self.sure >= 0.3
+        # how loud each 20 ms is, in dB
+        x = audio[: len(audio) // 320 * 320].reshape(-1, 320)
+        self.level = 10 * np.log10((x**2).mean(axis=1) + 1e-10)
+        talking = [
+            self.loudest(w["start"], w["end"])
+            for w in words
+            if self.voice[self.frame(w["start"]) : self.frame(w["end"]) + 1].any()
+        ]
+        # how loud the words of this track usually are
+        self.usual = float(np.median(talking)) if talking else None
+        self.silence = max(self.usual - SILENT_BELOW, SILENT) if talking else SILENT
+
+    def frame(self, t):
+        return min(max(int(t / self.seconds), 0), len(self.voice))
+
+    def loudness(self, start, end):
+        return self.level[max(int(start * 50), 0) : int(end * 50) + 1]
+
+    def loudest(self, start, end):
+        part = self.loudness(start, end)
+        return float(part.max()) if len(part) else -100.0
+
+
 def check_against_sound(words, audio):
     """Compares the words with the sound under them, and corrects start times. Nothing is deleted.
 
@@ -134,35 +173,16 @@ def check_against_sound(words, audio):
     possibly_invented   there's almost no sound there
     """
     import numpy as np
-    from faster_whisper.vad import get_vad_model
 
-    step = 512  # samples the voice detector looks at in one go
-    seconds = step / RATE
-    sure = get_vad_model()(np.pad(audio, (0, -len(audio) % step))).reshape(-1)
-    voice = sure >= 0.3
-    frame = lambda t: min(max(int(t / seconds), 0), len(voice))
-
-    # how loud each 20 ms is, in dB
-    x = audio[: len(audio) // 320 * 320].reshape(-1, 320)
-    level = 10 * np.log10((x**2).mean(axis=1) + 1e-10)
-
-    def loudness(start, end):
-        return level[max(int(start * 50), 0) : int(end * 50) + 1]
-
-    def loudest(start, end):
-        part = loudness(start, end)
-        return float(part.max()) if len(part) else -100.0
-
-    talking = [loudest(w["start"], w["end"]) for w in words if voice[frame(w["start"]) : frame(w["end"]) + 1].any()]
-    usual = float(np.median(talking)) if talking else None
-    silence = max(usual - SILENT_BELOW, SILENT) if talking else SILENT
+    sound = Sound(audio, words)
+    sure, voice, seconds, frame, usual = sound.sure, sound.voice, sound.seconds, sound.frame, sound.usual
 
     def move(w, start, end, following):
         """Moves the word, or marks it if that's too far to be sure."""
         start, end = round(max(w["start"], start), 3), round(end, 3)
         if start == w["start"]:
             return
-        if start - w["start"] > FAR:
+        if start - w["start"] > FAR and start >= w["end"]:
             # the detector takes a moment to be sure, longer than a word like "I"
             heard = sure[frame(start) : frame(end + 0.1) + 1]
             if following is None or following - end >= FAR or not (heard >= CLEAR_VOICE).any():
@@ -188,7 +208,7 @@ def check_against_sound(words, audio):
         # the voice that begins right at the end of the word, if any
         beside = next((k * seconds for k in range(last, frame(w["end"] + BESIDE) + 1) if k < len(voice) and voice[k]), None)
         following = words[i + 1]["start"] if i + 1 < len(words) else None
-        until = len(audio) / RATE if following is None else following
+        until = sound.length if following is None else following
         if begins is not None:
             # the detector is a touch late
             move(w, min(begins - 0.03, w["end"] - 0.05), w["end"], following)
@@ -211,10 +231,10 @@ def check_against_sound(words, audio):
                 w["timing_suspect"] = True
 
     for w in words:
-        if loudest(w["start"] - 0.1, w["end"] + 0.1) < silence:
+        if sound.loudest(w["start"] - 0.1, w["end"] + 0.1) < sound.silence:
             w["possibly_invented"] = True
     for line in split_at_pauses(words):
-        under = np.concatenate([loudness(w["start"], w["end"]) for w in line])
+        under = np.concatenate([sound.loudness(w["start"], w["end"]) for w in line])
         voiced = np.concatenate([voice[frame(w["start"]) : frame(w["end"]) + 1] for w in line])
         if usual is None or not len(under) or not len(voiced):
             continue
@@ -272,6 +292,74 @@ def parakeet_words(heard, start, end):
 def count_tokens(tokenizer, words):
     """Counted the way faster-whisper does it."""
     return len(tokenizer.encode(" " + words.strip(), add_special_tokens=False).ids) if words.strip() else 0
+
+
+def plain(word):
+    """A word without capitals and punctuation, to compare it."""
+    return "".join(c for c in word.lower() if c.isalnum() or c == "'")
+
+
+def with_spaces(segment):
+    """The segment's words, each with "written": how it's written in the text, with its space."""
+    words, text, at = [dict(w) for w in segment["words"]], segment["text"], 0
+    for w in words:
+        found = text.find(w["word"], at)
+        until = found + len(w["word"]) if found >= 0 else at
+        w["written"] = text[at:until] if found > 0 else " " + w["word"]
+        at = until
+    return words
+
+
+def confirm(segments, heard, audio):
+    """Whisper's segments, with the doubtful words that Parakeet heard in the same place put right.
+
+    Such a word was said, so "possibly_invented" goes and "heard_by_parakeet" says why. It moves to
+    Parakeet's time if it was in silence or "timing_suspect", but only if there's sound at that
+    time: Parakeet's times can be a little early.
+    """
+    parts = [with_spaces(s) for s in segments]
+    words = [w for part in parts for w in part]
+    doubtful = [w for w in words if w.get("timing_suspect") or w.get("possibly_invented")]
+    if not doubtful:
+        return segments
+    sound = Sound(audio, words)
+    other = [w for s in heard for w in s["words"] if w["confidence"] >= 0.5]
+    # what Parakeet heard as a word that isn't in doubt can't be another one too
+    used = {
+        i
+        for i, p in enumerate(other)
+        for w in words
+        if plain(w["word"]) == plain(p["word"]) and abs(w["start"] - p["start"]) < 0.25 and not any(w is d for d in doubtful)
+    }
+    for i in range(len(words) - 1, -1, -1):
+        w = words[i]
+        if not any(w is d for d in doubtful):
+            continue
+        after = words[i - 1]["end"] if i else 0.0
+        before = words[i + 1]["start"] if i + 1 < len(words) else sound.length
+        same = [
+            k
+            for k, p in enumerate(other)
+            if k not in used and plain(p["word"]) == plain(w["word"]) and after - FAR <= p["start"] <= before + FAR
+        ]
+        if not same or not plain(w["word"]):
+            continue
+        k = min(same, key=lambda k: abs(other[k]["start"] - w["start"]))
+        used.add(k)
+        start = round(max(other[k]["start"], after), 3)
+        audible = lambda t: sound.loudest(t, t + 0.1) >= sound.silence
+        cleared = w.pop("possibly_invented", False)
+        if abs(start - w["start"]) <= BESIDE and audible(w["start"]):
+            cleared = w.pop("timing_suspect", False) or cleared
+        elif (w.get("timing_suspect") or not audible(w["start"])) and audible(start) and before - start >= 0.05:
+            cleared = w.pop("timing_suspect", False) or cleared
+            w.setdefault("start_raw", w["start"])
+            if not start + 0.05 <= w["end"] <= before:
+                w["end"] = round(min(before, max(other[k]["end"], start + 0.05)), 3)
+            w["start"] = start
+        if cleared:
+            w["heard_by_parakeet"] = True
+    return make_segments(parts)
 
 
 class Pace:
@@ -351,13 +439,14 @@ class Worker:
         audio = np.fromfile(job["audio"], dtype="<i2").astype(np.float32) / 32768.0
         # a track with nothing on it (Discord closed, mic muted) has no words to find
         if audio.size < RATE // 10 or float(np.abs(audio).max()) < 0.001:
-            return []
+            return {"segments": []}
         if job["model"] == PARAKEET:
             if self.parakeet is None:
                 progress(0.0, "Loading Parakeet")
                 self.load_parakeet()
             progress(0.02, "Second opinion")
-            return self.second_opinion(audio, progress, Pace(USE.get(job.get("use"), USE["balanced"])))
+            heard = self.second_opinion(audio, progress, Pace(USE.get(job.get("use"), USE["balanced"])))
+            return {"segments": heard, "whisper": confirm(job.get("whisper") or [], heard, audio)}
         if self.name != job["model"]:
             progress(0.0, "Loading Whisper")
             # if it gets stuck, the log says where (the app gives up after 5 minutes)
@@ -388,9 +477,9 @@ class Worker:
             pace.breathe()
         words = [w for part in out for w in part]
         if not words:
-            return []
+            return {"segments": []}
         check_against_sound(words, audio)
-        return make_segments(out)
+        return {"segments": make_segments(out)}
 
 
 def plain_error(e):
@@ -447,7 +536,7 @@ def serve(models, device):
         ready.acquire()
         job = jobs.pop(0)
         try:
-            say(id=job["id"], event="result", segments=worker.run(job))
+            say(id=job["id"], event="result", **worker.run(job))
         except Exception as e:
             import traceback
 

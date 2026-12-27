@@ -1004,6 +1004,10 @@ fn transcripts(mut req: Request, what: &str) {
             b["replaceEdits"] == true,
         )
         .map(|(added, skipped, queued)| json!({ "added": added, "skipped": skipped, "queued": queued })),
+        "open-count" => {
+            let f = text("folder");
+            Ok(tr::open_count(&if f.is_empty() { lock(&st().cfg).source_folder.clone() } else { f }))
+        }
         "pick" => {
             // clips, a folder of clips, or the folder transcripts go into
             let start = {
@@ -1020,7 +1024,7 @@ fn transcripts(mut req: Request, what: &str) {
                     Some(f) => json!({ "clips": tr::videos_in(&f), "folder": f.display().to_string() }),
                     None => json!({ "canceled": true }),
                 },
-                "out" => match folder(d, "Where should transcripts go?") {
+                "out" | "open" => match folder(d, if text("what") == "out" { "Where should transcripts go?" } else { "Folder with videos to transcribe" }) {
                     Some(f) => json!({ "folder": f.display().to_string() }),
                     None => json!({ "canceled": true }),
                 },
@@ -1069,7 +1073,7 @@ fn transcripts(mut req: Request, what: &str) {
 fn save_transcript_settings(b: &Value) -> Result<Value, String> {
     let mut c = lock(&st().cfg).clone();
     c.read_transcripts(b);
-    if c.tr_auto || c.tr_new {
+    if c.tr_auto || c.tr_open {
         crate::transcribe::check_tracks([c.tr_mic, c.tr_discord])?;
     }
     // a list that's too long would be cut off without a word, so it isn't accepted
@@ -1085,11 +1089,11 @@ fn save_transcript_settings(b: &Value) -> Result<Value, String> {
         }
     }
     let mut now = lock(&st().cfg);
-    let was = now.tr_new;
+    let was = (now.tr_open, now.tr_open_folder.clone());
     now.read_transcripts(b);
-    if now.tr_new && !was {
-        // what's in the library already isn't new
-        now.tr_new_since = chrono::Utc::now().timestamp_millis();
+    if now.tr_open && was != (true, now.tr_open_folder.clone()) {
+        // switched on, or for another folder: the window has asked first
+        crate::app::spawn_named("folder to transcribe", crate::transcribe::on_open);
     }
     now.save();
     Ok(now.transcripts())

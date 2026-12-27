@@ -508,7 +508,12 @@ fn worker_answer(root: &Path, tmp: &Path, args: &[&str]) -> Result<Value, String
 
 fn worker_args(root: &Path) -> Result<Vec<String>, String> {
     let w = root.join("worker.py");
-    std::fs::write(&w, WORKER).map_err(|e| format!("Can't write to {}: {e}", root.display()))?;
+    // another one may be starting right now, so the file is never half there
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = lock(&ONE);
+    if std::fs::read(&w).ok().as_deref() != Some(WORKER.as_bytes()) {
+        std::fs::write(&w, WORKER).map_err(|e| format!("Can't write to {}: {e}", root.display()))?;
+    }
     Ok(vec![
         "-I".into(),
         "-u".into(),
@@ -546,7 +551,7 @@ pub fn uninstall() -> Result<(), String> {
             std::fs::remove_dir_all(&p).map_err(|e| format!("Couldn't delete {}: {e}", p.display()))?;
         }
     }
-    for f in ["worker.py", "worker.log", "install.log"] {
+    for f in ["worker.py", "worker.log", "parakeet.log", "install.log"] {
         let _ = std::fs::remove_file(r.join(f));
     }
     let _ = std::fs::remove_dir(&r); // only if nothing else is in there
@@ -600,12 +605,17 @@ fn quiet_limit(loading: bool) -> u32 {
 }
 
 impl Whisper {
-    pub fn start() -> Result<Whisper, String> {
+    /// `second`: one that only runs Parakeet, so it stays off the graphics card.
+    pub fn start(second: bool) -> Result<Whisper, String> {
         let r = root();
         let args = worker_args(&r)?;
-        let log = r.join("worker.log");
+        let log = r.join(if second { "parakeet.log" } else { "worker.log" });
         let err = std::fs::File::create(&log).map_err(|e| e.to_string())?;
-        let mut child = command(&r, None)
+        let mut c = command(&r, None);
+        if second {
+            c.env("CLIPCREATOR_WHISPER_DEVICE", "cpu");
+        }
+        let mut child = c
             .args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -645,11 +655,12 @@ impl Whisper {
         model: &str,
         words: &str,
         gpu_use: &str,
+        whispers: Option<&Value>,
         on_progress: &dyn Fn(f64, &str),
         keep_going: &mut dyn FnMut() -> Result<(), String>,
     ) -> Result<Value, String> {
         let id = format!("{}", TOKENS.fetch_add(1, Ordering::SeqCst));
-        let job = json!({ "id": id, "audio": audio.display().to_string(), "model": model, "words": words, "use": gpu_use });
+        let job = json!({ "id": id, "audio": audio.display().to_string(), "model": model, "words": words, "use": gpu_use, "whisper": whispers });
         let sent = self
             .stdin
             .as_mut()
@@ -689,7 +700,7 @@ impl Whisper {
                         loading = phase.starts_with("Loading");
                         on_progress(v["value"].as_f64().unwrap_or(0.0), phase)
                     }
-                    Some("result") => return Ok(v["segments"].clone()),
+                    Some("result") => return Ok(v),
                     Some("error") => return Err(message()),
                     _ => {}
                 }

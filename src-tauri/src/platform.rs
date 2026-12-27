@@ -104,6 +104,24 @@ pub fn unprotect(b64: &str) -> String {
 
 // ---------------------------------------------------------------------------------------------
 
+/// Does this folder's drive have a Recycle Bin? Only drives inside the PC do.
+pub fn has_recycle_bin(dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumePathNameW};
+        const FIXED: u32 = 3;
+        let path: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        let mut root = [0u16; 1024];
+        unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) != 0 && GetDriveTypeW(root.as_ptr()) == FIXED }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        true
+    }
+}
+
 pub fn recycle(path: &Path) -> Result<(), String> {
     trash::delete(path).map_err(|e| e.to_string())
 }
