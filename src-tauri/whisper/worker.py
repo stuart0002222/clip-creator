@@ -101,6 +101,56 @@ def make_segment(found):
     return {"start": words[0]["start"], "end": words[-1]["end"], "text": found.text.strip(), "words": words}
 
 
+def start_with_the_voice(segments, audio):
+    """After a pause, Whisper often starts a word in the silence, sometimes seconds early. This moves
+    the start to where the voice detector hears speech begin. A start only ever moves later, and
+    the wording is left alone. An end moves only for a word placed entirely in the silence."""
+    import numpy as np
+    from faster_whisper.vad import get_vad_model
+
+    step = 512  # samples the voice detector looks at in one go
+    voice = get_vad_model()(np.pad(audio, (0, -len(audio) % step))).reshape(-1) >= 0.3
+    frame = lambda t: min(max(int(t * RATE / step), 0), len(voice))
+
+    def loudness(start, end):
+        """Of the loudest 20 ms, in dB."""
+        x = audio[int(start * RATE) : int(end * RATE)]
+        x = x[: len(x) // 320 * 320].reshape(-1, 320)
+        return 10 * np.log10((x**2).mean(axis=1).max() + 1e-10) if len(x) else -100.0
+
+    words = [w for s in segments for w in s["words"]]
+    for i, w in enumerate(words):
+        first, last = frame(w["start"]), frame(w["end"]) + 1
+        begins, quiet = None, 0
+        for k in range(first, min(last, len(voice))):
+            if not voice[k]:
+                quiet += 1
+                continue
+            # silence at the start of the word, or a longer one after the end of the word before
+            if quiet * step / RATE >= (0.1 if quiet == k - first else 0.25):
+                begins = k * step / RATE
+            quiet = 0
+        silent = quiet == min(last, len(voice)) - first
+        if silent or (quiet * step / RATE >= 0.4 and i + 1 < len(words)):
+            # it ends in silence, so it may belong to the speech that comes next
+            until = words[i + 1]["start"] if i + 1 < len(words) else w["end"]
+            k = next((k for k in range(last, frame(until + 0.15)) if voice[k]), None)
+            at = k * step / RATE if k is not None else None
+            # With some speech in it (mostly the end of the word before), only if the next word
+            # leaves the start of that speech unclaimed: Whisper never starts a real first word late.
+            if at is not None and (silent or until > at + 0.03):
+                # and not if something was said here too softly for the detector
+                hush = max(w["start"], w["end"] - quiet * step / RATE)
+                if loudness(hush, min(w["end"], at - 0.1)) < loudness(at, at + 0.3) - 12:
+                    begins = at
+                    w["end"] = max(w["end"], until)
+        if begins is not None:
+            # the detector is a touch late
+            w["start"] = round(max(w["start"], min(begins - 0.03, w["end"] - 0.05)), 3)
+    for s in segments:
+        s["start"], s["end"] = s["words"][0]["start"], s["words"][-1]["end"]
+
+
 def count_tokens(tokenizer, words):
     """Counted the way faster-whisper does it."""
     return len(tokenizer.encode(" " + words.strip(), add_special_tokens=False).ids) if words.strip() else 0
@@ -179,6 +229,8 @@ class Worker:
                 out.append(segment)
             progress(0.02 + 0.97 * min(s.end / info.duration, 1.0), "Listening")
             pace.breathe()
+        if out:
+            start_with_the_voice(out, audio)
         return out
 
 
