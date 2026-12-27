@@ -184,7 +184,7 @@ function openTranscriptsPane() {
   $('#trModel').innerHTML = Object.entries(TR_MODELS).map(([id, [name]]) => `<option value="${id}"${id === t.model ? ' selected' : ''}>${name}</option>`).join('');
   $('#trGpu').value = t.gpu || 'balanced';
   $('#trWords').value = t.words || ''; $('#trWordsOn').checked = t.wordsOn !== false;
-  $('#trSrt').checked = !!t.srt;
+  $('#trSrt').checked = !!t.srt; $('#trSecond').checked = !!t.second;
   $('#trWhere').value = t.oneFolder ? 'one' : 'beside';
   TR.folder = t.folder || '';
   $('#trGames').value = toArr(t.games).join('\n'); $('#trNotGames').value = toArr(t.notGames).join('\n');
@@ -198,7 +198,7 @@ function transcriptsPaneValues() {
   return {
     auto: $('#trAuto').checked, whole: $('#trWhole').checked, newOnOpen: $('#trNew').checked, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
     model: $('#trModel').value, gpu: $('#trGpu').value, words: $('#trWords').value, wordsOn: $('#trWordsOn').checked,
-    srt: $('#trSrt').checked, oneFolder: $('#trWhere').value === 'one', folder: TR.folder, games: lines('#trGames'), notGames: lines('#trNotGames'),
+    srt: $('#trSrt').checked, second: $('#trSecond').checked, oneFolder: $('#trWhere').value === 'one', folder: TR.folder, games: lines('#trGames'), notGames: lines('#trNotGames'),
   };
 }
 function showTrFolder() {
@@ -231,18 +231,27 @@ function renderWhisperBox() {
   if (w.error) h += `<div class="qerr">${esc(w.error)}</div>`;
   if (w.warning) h += `<div class="qwarn">${esc(w.warning)}</div>`;
   if (h !== TR.box) { TR.box = h; $('#trWhisper').innerHTML = h; }
+  $('#trSecondBox').innerHTML = w.installing ? ''
+    : w.parakeet ? '<span class="qok">Parakeet is downloaded.</span> <button class="linkbtn" data-w="remove-parakeet">Remove it</button>'
+    : !$('#trSecond').checked ? '' : !w.installed || w.outdated ? `${w.installed ? 'Update' : 'Install'} Whisper first, then download Parakeet here.`
+    : 'Parakeet isn\'t downloaded yet. <button data-w="parakeet">Download it (0.65 GB)</button>';
   showTrFolder();
 }
 $('#trModel').addEventListener('change', renderWhisperBox);
-$('#trWhisper').addEventListener('click', async e => {
+$('#trSecond').addEventListener('change', renderWhisperBox);
+$('#trSecondBox').addEventListener('click', whisperButton);
+$('#trWhisper').addEventListener('click', whisperButton);
+async function whisperButton(e) {
   const b = e.target.closest('[data-w]'); if (!b) return;
   const w = b.dataset.w;
-  if (w === 'remove' && !(await confirmBox('Remove Whisper?', 'Deletes Whisper and its models from this PC to free the space. Your transcripts and settings are kept.', 'Remove'))) return;
+  if (w === 'remove' && !(await confirmBox('Remove Whisper?', 'Deletes Whisper, Parakeet and their models from this PC to free the space. Your transcripts and settings are kept.', 'Remove'))) return;
   b.disabled = true;
-  try { await api('/api/tr/' + { install: 'install', stop: 'cancel-install', remove: 'uninstall' }[w], { model: $('#trModel').value }, 120000); }
+  const [call, model] = { install: ['install', $('#trModel').value], parakeet: ['install', 'parakeet-tdt-0.6b-v2'],
+    stop: ['cancel-install'], remove: ['uninstall'], 'remove-parakeet': ['remove-parakeet'] }[w];
+  try { await api('/api/tr/' + call, { model }, 120000); }
   catch (err) { flash(err.message); }
   TR.box = ''; TR.sig = ''; pollTranscriptsSoon(0);
-});
+}
 
 // the word list's length, measured by the model itself
 function countWords() {

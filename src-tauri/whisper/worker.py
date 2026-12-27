@@ -14,6 +14,7 @@ A job:     {"id": "...", "audio": "track.pcm", "model": "large-v3", "words": "An
             "use": "balanced"}
            The audio is 16 kHz mono, 16-bit. "words" is the word list, "" for none. "use" is how
            hard the graphics card works (see USE).
+           With "model" set to Parakeet's name it's the second opinion: "words" isn't used.
 Answers:   {"id": "...", "event": "progress", "value": 0.4, "phase": "..."}
            {"id": "...", "event": "result", "segments": [...]}
            {"id": "...", "event": "error", "message": "..."}
@@ -24,6 +25,7 @@ import ctypes
 import faulthandler
 import glob
 import json
+import math
 import os
 import sys
 import threading
@@ -34,6 +36,10 @@ MODELS = {
     "large-v3": "Systran/faster-whisper-large-v3",
     "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
 }
+# The second opinion: NVIDIA's Parakeet (English), run on the processor by onnx-asr, which is in
+# the "parakeet" folder. This is always the same version of the model.
+PARAKEET = "parakeet-tdt-0.6b-v2"
+PARAKEET_FROM = ("istupakov/parakeet-tdt-0.6b-v2-onnx", "13288b36e8b7a7e90d46f10cae60d9c5ec7b1d45")
 # The longest word list, in Whisper's own tokens (pieces of words). faster-whisper keeps half of
 # the model's 448 tokens for it and silently cuts off the rest, so longer lists are refused.
 WORDS_LIMIT = 448 // 2 - 1
@@ -247,6 +253,22 @@ def make_segments(parts):
     ]
 
 
+def parakeet_words(heard, start, end):
+    """Puts Parakeet's pieces of words together. "confidence" is that of its least sure piece."""
+    words = []
+    pieces = zip(heard.tokens or [], heard.timestamps or [], heard.end_timestamps or [], heard.logprobs or [])
+    for text, begins, ends, sure in pieces:
+        begins, ends, sure = start + float(begins), min(start + float(ends), end), min(math.exp(float(sure)), 1.0)
+        if text.startswith(" ") or not words:
+            words.append({"word": "", "start": round(begins, 3), "end": 0.0, "confidence": 1.0, "written": ""})
+        w = words[-1]
+        w["written"] += text
+        w["word"] = w["written"].strip()
+        w["end"] = round(max(ends, w["start"] + 0.01), 3)
+        w["confidence"] = round(min(w["confidence"], sure), 3)
+    return [w for w in words if w["word"]]
+
+
 def count_tokens(tokenizer, words):
     """Counted the way faster-whisper does it."""
     return len(tokenizer.encode(" " + words.strip(), add_special_tokens=False).ids) if words.strip() else 0
@@ -271,6 +293,7 @@ class Worker:
         self.device = device
         self.model = None
         self.name = None
+        self.parakeet = None
 
     def load(self, name):
         from faster_whisper import WhisperModel
@@ -287,6 +310,40 @@ class Worker:
         )
         self.name = name
 
+    def load_parakeet(self):
+        import onnxruntime
+
+        sys.path.append(os.path.join(os.path.dirname(self.models), "parakeet"))
+        import onnx_asr
+
+        options = onnxruntime.SessionOptions()
+        # a few of the processor's cores, so exports and other programs keep the rest
+        options.intra_op_num_threads = min(4, max(1, (os.cpu_count() or 2) // 4))
+        options.inter_op_num_threads = 1
+        self.parakeet = onnx_asr.load_model(
+            "nemo-parakeet-tdt-0.6b-v2",
+            path=os.path.join(self.models, PARAKEET),
+            quantization="int8",
+            sess_options=options,
+            providers=["CPUExecutionProvider"],
+        ).with_timestamps()
+
+    def second_opinion(self, audio, progress, pace):
+        """What Parakeet hears, in the same form as Whisper's segments."""
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        spoken = get_speech_timestamps(
+            audio, VadOptions(min_silence_duration_ms=1000, speech_pad_ms=300, max_speech_duration_s=30)
+        )
+        out = []
+        for part in spoken:
+            heard = self.parakeet.recognize(audio[part["start"] : part["end"]])
+            words = parakeet_words(heard, part["start"] / RATE, part["end"] / RATE)
+            out += make_segments([words])
+            progress(0.02 + 0.97 * part["end"] / len(audio), "Second opinion")
+            pace.breathe()
+        return out
+
     def run(self, job):
         import numpy as np
 
@@ -295,6 +352,12 @@ class Worker:
         # a track with nothing on it (Discord closed, mic muted) has no words to find
         if audio.size < RATE // 10 or float(np.abs(audio).max()) < 0.001:
             return []
+        if job["model"] == PARAKEET:
+            if self.parakeet is None:
+                progress(0.0, "Loading Parakeet")
+                self.load_parakeet()
+            progress(0.02, "Second opinion")
+            return self.second_opinion(audio, progress, Pace(USE.get(job.get("use"), USE["balanced"])))
         if self.name != job["model"]:
             progress(0.0, "Loading Whisper")
             # if it gets stuck, the log says where (the app gives up after 5 minutes)
@@ -403,6 +466,15 @@ def check():
 def fetch(models, name):
     import huggingface_hub
 
+    if name == PARAKEET:
+        repo, revision = PARAKEET_FROM
+        huggingface_hub.snapshot_download(
+            repo,
+            revision=revision,
+            local_dir=os.path.join(models, name),
+            allow_patterns=["config.json", "vocab.txt", "encoder-model.int8.onnx", "decoder_joint-model.int8.onnx"],
+        )
+        return say(event="fetched", model=name)
     huggingface_hub.snapshot_download(
         MODELS[name],
         local_dir=os.path.join(models, name),
@@ -423,7 +495,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", required=True)
     p.add_argument("--check", action="store_true")
-    p.add_argument("--fetch", choices=list(MODELS))
+    p.add_argument("--fetch", choices=[*MODELS, PARAKEET])
     p.add_argument("--count", choices=list(MODELS))
     a = p.parse_args()
     models = set_environment(a.root, online=bool(a.fetch))

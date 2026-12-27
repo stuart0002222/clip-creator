@@ -26,6 +26,8 @@ pub struct Part {
     /// Audio track number, counted from 1. 0 = not wanted.
     pub track: i64,
     pub done: bool,
+    /// Parakeet has had its turn too (only with "second opinion" on).
+    pub second: bool,
     /// The sound, already copied out of the clip (Immich-only clips).
     pub sound: String,
     /// Why it couldn't be copied out.
@@ -99,7 +101,7 @@ pub fn save() {
             let j = lock(j);
             json!({
                 "Id": j.id, "Clip": j.clip, "Name": j.name, "Out": j.out, "Twin": j.twin,
-                "Parts": j.parts.iter().map(|p| json!({ "Track": p.track, "Done": p.done, "Sound": p.sound, "Problem": p.problem })).collect::<Vec<_>>(),
+                "Parts": j.parts.iter().map(|p| json!({ "Track": p.track, "Done": p.done, "Second": p.second, "Sound": p.sound, "Problem": p.problem })).collect::<Vec<_>>(),
                 "Redo": j.redo, "Now": j.now, "SoundOnly": j.sound_only, "Shift": j.shift, "Duration": j.duration,
                 "Created": j.created, "State": if j.state == "working" { "waiting" } else { &j.state }, "Error": j.error, "Note": j.note,
             })
@@ -122,6 +124,7 @@ pub fn load() {
             Part {
                 track: p["Track"].as_i64().unwrap_or(0),
                 done: p["Done"].as_bool().unwrap_or(false),
+                second: p["Second"].as_bool().unwrap_or(false),
                 sound: p["Sound"].as_str().unwrap_or("").to_string(),
                 problem: p["Problem"].as_str().unwrap_or("").to_string(),
             }
@@ -333,6 +336,17 @@ fn made_from(out: &str, role: &str) -> Option<String> {
     )
 }
 
+/// Parakeet's file: `<clip>.mic.parakeet.json`. The layout is the same as Whisper's.
+fn second_role(role: &str) -> String {
+    format!("{role}.parakeet")
+}
+
+/// Is a second opinion wanted, and can it be given?
+fn second_wanted() -> (bool, bool) {
+    let on = lock(&st().cfg).tr_second;
+    (on, on && crate::whisper::parakeet_ready())
+}
+
 /// The folder for Immich-only clips, and for everything with "one folder" on.
 pub fn folder() -> PathBuf {
     let f = lock(&st().cfg).tr_folder.clone();
@@ -416,6 +430,7 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool) -> Result<(usize, usi
         .map(|j| j.clip.to_lowercase())
         .collect();
     let (mut added, mut skipped, mut queued) = (0, 0, 0);
+    let second = second_wanted().1;
     for c in clips {
         if busy.contains(&c.to_lowercase()) {
             queued += 1;
@@ -425,7 +440,8 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool) -> Result<(usize, usi
         j.out = out_for(c);
         j.redo = redo;
         let missing = (0..2).any(|i| {
-            tracks[i] > 0 && made_from(&j.out, ROLES[i]).as_deref() != Some(j.name.as_str())
+            let made = |role: &str| made_from(&j.out, role).as_deref() == Some(j.name.as_str());
+            tracks[i] > 0 && !(made(ROLES[i]) && (!second || made(&second_role(ROLES[i]))))
         });
         if !redo && !missing {
             skipped += 1;
@@ -778,6 +794,10 @@ fn run(
             c.tr_srt,
         )
     };
+    let (second_on, second) = second_wanted();
+    if second_on && !second {
+        add_note(jr, "Parakeet isn't downloaded, so there's no second opinion");
+    }
     let checked = Mutex::new(Instant::now());
     let keep_going = || {
         if cancel.load(Ordering::SeqCst) {
@@ -813,14 +833,12 @@ fn run(
         let label = ["Microphone", "Discord"][i];
         let from = nth / wanted;
         nth += 1.0;
-        if part.done {
-            continue;
-        }
-        if !job.redo {
+        let mut done = part.done;
+        if !done && !job.redo {
             match made_from(&job.out, role) {
                 Some(c) if c == job.name => {
                     lock(jr).parts[i].done = true;
-                    continue;
+                    done = true;
                 }
                 Some(c) => {
                     problems.push(format!(
@@ -832,9 +850,18 @@ fn run(
                 None => {}
             }
         }
+        let second = second
+            && !part.second
+            && (job.redo || made_from(&job.out, &second_role(role)).as_deref() != Some(job.name.as_str()));
+        if done && !second {
+            continue;
+        }
+        // Whisper takes most of the time, when both have work to do
+        let share = Mutex::new((0.0, if second && !done { 0.8 } else { 1.0 }));
         let show = |p: f64, phase: &str| {
+            let (at, span) = *lock(&share);
             let mut j = lock(jr);
-            j.progress = from + p / wanted;
+            j.progress = from + (at + p * span) / wanted;
             j.phase = format!("{label}: {phase}");
         };
         show(0.0, "Reading the sound");
@@ -855,30 +882,42 @@ fn run(
             } else {
                 copy_sound(&job.clip, part.track, count, &sound, &keep_going)?;
             }
-            if whisper.as_mut().map(|w| w.alive()) != Some(true) {
-                *whisper = Some(Whisper::start()?);
-                lock(&LANE).loaded = true;
+            if !done {
+                let v = running(whisper)?.transcribe(&sound, model, &words, &use_, &show, &mut || keep_going())?;
+                let segments = onto_video(&v, shift, duration);
+                let repeat = long_repeat(&segments);
+                write(&job, role, false, model, segments, duration, srt_on)?;
+                lock(jr).parts[i].done = true;
+                if let Some(r) = repeat {
+                    add_note(jr, &format!("{label} {r}"));
+                }
+                save();
+                *lock(&share) = (0.8, 0.2);
             }
-            let w = whisper.as_mut().unwrap();
-            let v = w.transcribe(&sound, model, &words, &use_, &show, &mut || keep_going())?;
-            let segments = onto_video(&v, shift, duration);
-            let repeat = long_repeat(&segments);
-            write(&job, role, model, segments, duration, srt_on)?;
-            Ok(repeat)
+            if second {
+                let name = crate::whisper::PARAKEET;
+                let r = running(whisper)
+                    .and_then(|w| w.transcribe(&sound, name, "", &use_, &show, &mut || keep_going()))
+                    .and_then(|v| write(&job, role, true, name, onto_video(&v, shift, duration), duration, false));
+                match r {
+                    Err(e) if e == CANCELED || e == PAUSED => return Err(e),
+                    // Whisper's transcript is there, and that's the one that counts
+                    Err(e) => {
+                        *whisper = None;
+                        lock(&LANE).loaded = false;
+                        add_note(jr, &format!("{label}: no second opinion, because of a problem: {e}"));
+                    }
+                    Ok(()) => {}
+                }
+                lock(jr).parts[i].second = true;
+            }
+            Ok(())
         })();
         if !kept {
             let _ = std::fs::remove_file(&sound);
         }
         match result {
-            Ok(repeat) => {
-                {
-                    let mut j = lock(jr);
-                    j.parts[i].done = true;
-                    if let Some(r) = repeat {
-                        let gap = if j.note.is_empty() { "" } else { ". " };
-                        j.note = format!("{}{gap}{label} {r}", j.note);
-                    }
-                }
+            Ok(()) => {
                 save();
                 if kept {
                     let _ = std::fs::remove_file(&sound);
@@ -903,9 +942,27 @@ fn run(
     }
 }
 
+/// The Whisper that's running, or a new one.
+fn running(whisper: &mut Option<Whisper>) -> Result<&mut Whisper, String> {
+    if whisper.as_mut().map(|w| w.alive()) != Some(true) {
+        *whisper = Some(Whisper::start()?);
+        lock(&LANE).loaded = true;
+    }
+    Ok(whisper.as_mut().unwrap())
+}
+
+fn add_note(jr: &JobRef, text: &str) {
+    let mut j = lock(jr);
+    if !j.note.contains(text) {
+        let gap = if j.note.is_empty() { "" } else { ". " };
+        j.note = format!("{}{gap}{text}", j.note);
+    }
+}
+
 fn write(
     job: &Job,
     role: &str,
+    second: bool,
     model: &str,
     segments: Vec<Segment>,
     duration: f64,
@@ -929,7 +986,11 @@ fn write(
             segments: segments.clone(),
         };
         let text = serde_json::to_string_pretty(&t).map_err(|e| e.to_string())?;
-        let to = file_for(&out, role, "json");
+        let to = if second {
+            file_for(&out, &second_role(role), "json")
+        } else {
+            file_for(&out, role, "json")
+        };
         let save = |p: &Path, text: &str| {
             p.parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
@@ -1053,6 +1114,7 @@ pub fn action(id: &str, what: &str) -> Result<(), String> {
             }
             for p in &mut j.parts {
                 p.done = false;
+                p.second = false;
             }
             j.state = "waiting".into();
             j.error.clear();

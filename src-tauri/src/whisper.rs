@@ -22,8 +22,11 @@ use crate::tools::*;
 use crate::util::*;
 
 pub const MODELS: [&str; 2] = ["large-v3-turbo", "large-v3"];
+/// The second opinion. It runs on the processor.
+pub const PARAKEET: &str = "parakeet-tdt-0.6b-v2";
 const WORKER: &str = include_str!("../whisper/worker.py");
 const REQUIREMENTS: &str = include_str!("../whisper/requirements.txt");
+const PARAKEET_REQUIREMENTS: &str = include_str!("../whisper/parakeet.txt");
 /// Python from python.org, as published on nuget.org (runs from any folder, no installer).
 const PYTHON_URL: &str =
     "https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg";
@@ -122,6 +125,16 @@ pub fn ready(model: &str) -> bool {
     up_to_date(&r) && has_model(&r, model)
 }
 
+/// Can Parakeet give a second opinion? It needs Whisper's packages as well as its own.
+pub fn parakeet_ready() -> bool {
+    let r = root();
+    up_to_date(&r) && has_parakeet(&r)
+}
+
+fn has_parakeet(root: &Path) -> bool {
+    has_model(root, PARAKEET) && root.join("parakeet").join("onnx_asr").is_dir()
+}
+
 fn folder_size(dir: &Path) -> u64 {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return 0;
@@ -170,6 +183,7 @@ pub fn status() -> Value {
     v["folder"] = json!(r.display().to_string());
     v["installed"] = json!(has_packages(&r));
     v["outdated"] = json!(has_packages(&r) && !up_to_date(&r));
+    v["parakeet"] = json!(has_parakeet(&r));
     v["models"] = json!(MODELS
         .iter()
         .filter(|m| has_model(&r, m))
@@ -194,8 +208,11 @@ fn phase(text: &str, progress: f64) {
 
 /// Installs whatever is still missing for this model, in the background.
 pub fn start_install(model: &str) -> Result<(), String> {
-    if !MODELS.contains(&model) {
+    if !MODELS.contains(&model) && model != PARAKEET {
         return Err("Unknown model".into());
+    }
+    if model == PARAKEET && !up_to_date(&root()) {
+        return Err("Install or update Whisper first".into());
     }
     let busy = install(|i| {
         let was = i.running;
@@ -276,17 +293,8 @@ fn run_install(model: &str) -> Result<(), String> {
                 get_python(&r, &tmp)?;
             }
             go()?;
-            let pip = [
-                "-I", "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
-                "--no-cache-dir", "--no-deps", "--only-binary", ":all:",
-            ];
-            let req = tmp.join("requirements.txt");
-            std::fs::write(&req, REQUIREMENTS).map_err(|e| e.to_string())?;
-            let mut a: Vec<String> = pip.iter().map(|x| x.to_string()).collect();
-            a.extend(["--index-url", "https://pypi.org/simple", "--require-hashes", "-r"].map(String::from));
-            a.push(req.display().to_string());
             phase("Step 2 of 3: installing Whisper (about 1.3 GB)", -1.0);
-            python_step(&r, &tmp, &a)?;
+            pip(&r, &tmp, REQUIREMENTS, None)?;
             let c = worker_answer(&r, &tmp, &["--check"])?;
             if c["cuda"].as_bool() != Some(true) {
                 install(|i| i.warning = "Whisper is installed, but it can't use an NVIDIA graphics card here. Update the NVIDIA driver and try again.".into());
@@ -294,24 +302,14 @@ fn run_install(model: &str) -> Result<(), String> {
             std::fs::write(&marker, packages_version()).map_err(|e| e.to_string())?;
         }
         go()?;
+        if model == PARAKEET {
+            return get_parakeet(&r, &tmp);
+        }
         if !has_model(&r, model) {
             std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-            let folder = r.join("models").join(model);
             let size = if model == "large-v3" { 3.09e9 } else { 1.62e9 };
             let text = format!("Step 3 of 3: downloading the {model} model ({:.1} GB)", size / 1e9);
-            phase(&text, 0.0);
-            let done = std::sync::Arc::new(AtomicBool::new(false));
-            let (d2, f2) = (done.clone(), folder.clone());
-            std::thread::spawn(move || {
-                while !d2.load(Ordering::SeqCst) {
-                    phase(&text, (folder_size(&f2) as f64 / size).min(0.99));
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            });
-            let got = worker_answer(&r, &tmp, &["--fetch", model]);
-            done.store(true, Ordering::SeqCst);
-            got?;
-            std::fs::write(folder.join("downloaded.ok"), b"").map_err(|e| e.to_string())?;
+            fetch_model(&r, &tmp, model, size, text)?;
         }
         Ok(())
     })();
@@ -320,6 +318,74 @@ fn run_install(model: &str) -> Result<(), String> {
     let mut c = lock(&st().cfg);
     c.whisper_dir = r.display().to_string();
     c.save();
+    Ok(())
+}
+
+/// Installs exactly these packages (checked against their hashes), into Python itself or `to`.
+fn pip(root: &Path, tmp: &Path, requirements: &str, to: Option<&Path>) -> Result<(), String> {
+    let req = tmp.join("requirements.txt");
+    std::fs::write(&req, requirements).map_err(|e| e.to_string())?;
+    let mut a: Vec<String> = [
+        "-I", "-m", "pip", "install", "--no-input", "--disable-pip-version-check",
+        "--no-cache-dir", "--no-deps", "--only-binary", ":all:",
+        "--index-url", "https://pypi.org/simple", "--require-hashes", "-r",
+    ]
+    .map(String::from)
+    .to_vec();
+    a.push(req.display().to_string());
+    if let Some(t) = to {
+        a.extend(["--target".to_string(), t.display().to_string()]);
+    }
+    python_step(root, tmp, &a).map(|_| ())
+}
+
+/// Downloads a model, showing how far it is.
+fn fetch_model(root: &Path, tmp: &Path, model: &str, size: f64, text: String) -> Result<(), String> {
+    let folder = root.join("models").join(model);
+    phase(&text, 0.0);
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let (d2, f2) = (done.clone(), folder.clone());
+    std::thread::spawn(move || {
+        while !d2.load(Ordering::SeqCst) {
+            phase(&text, (folder_size(&f2) as f64 / size).min(0.99));
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+    let got = worker_answer(root, tmp, &["--fetch", model]);
+    done.store(true, Ordering::SeqCst);
+    got?;
+    std::fs::write(folder.join("downloaded.ok"), b"").map_err(|e| e.to_string())
+}
+
+/// Parakeet's package goes into a folder of its own, so Whisper's packages stay as they are.
+fn get_parakeet(root: &Path, tmp: &Path) -> Result<(), String> {
+    if has_parakeet(root) {
+        return Ok(());
+    }
+    let _ = std::fs::remove_dir_all(tmp);
+    std::fs::create_dir_all(tmp).map_err(|e| e.to_string())?;
+    let to = root.join("parakeet");
+    let _ = std::fs::remove_dir_all(&to);
+    phase("Installing Parakeet", -1.0);
+    pip(root, tmp, PARAKEET_REQUIREMENTS, Some(&to))?;
+    go()?;
+    if !has_model(root, PARAKEET) {
+        fetch_model(root, tmp, PARAKEET, 0.646e9, "Downloading Parakeet (0.65 GB)".into())?;
+    }
+    Ok(())
+}
+
+/// Deletes Parakeet and leaves Whisper alone.
+pub fn remove_parakeet() -> Result<(), String> {
+    if installing() {
+        return Err("Stop the install first".into());
+    }
+    let r = root();
+    for p in [r.join("parakeet"), r.join("models").join(PARAKEET)] {
+        if p.exists() {
+            std::fs::remove_dir_all(&p).map_err(|e| format!("Couldn't delete {}: {e}", p.display()))?;
+        }
+    }
     Ok(())
 }
 
@@ -474,7 +540,7 @@ pub fn uninstall() -> Result<(), String> {
     }
     let r = root();
     let _ = std::fs::remove_file(r.join("packages.ok"));
-    for d in ["python", "models", "tmp"] {
+    for d in ["python", "models", "parakeet", "tmp"] {
         let p = r.join(d);
         if p.exists() {
             std::fs::remove_dir_all(&p).map_err(|e| format!("Couldn't delete {}: {e}", p.display()))?;

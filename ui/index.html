@@ -254,6 +254,8 @@
         <div class="field"><div class="lab muted small">Whisper model</div><select id="trModel" class="sel"></select></div>
         <div class="field"><div class="lab muted small">Graphics card use</div><select id="trGpu" class="sel"><option value="full">Full: fastest</option><option value="balanced">Balanced: pauses between pieces</option><option value="light">Light: longer pauses</option></select></div>
       </div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trSecond"><span>Second opinion: also run Parakeet<br><span class="muted small">Another program listens to each track after Whisper and writes what it hears in <code>&lt;clip&gt;.mic.parakeet.json</code> and <code>&lt;clip&gt;.discord.parakeet.json</code>. Lines where the two differ are worth checking. It uses the processor, not the graphics card. Whisper's own files don't change.</span></span></label>
+        <div class="small" id="trSecondBox" style="margin-top:8px"></div></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trWordsOn"><span>Use my word list</span></label>
         <textarea id="trWords" rows="3" spellcheck="false" placeholder="Friends' names, gamertags, game terms, slang. Separate them with commas or new lines."></textarea>
         <div class="small" id="trWordCount"></div>
