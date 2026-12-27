@@ -119,12 +119,14 @@
 
   <!-- ================= QUEUE ================= -->
   <section class="screen hidden" id="queue">
-    <div class="qbar"><div class="segctl qtabs" id="qtabs"><button data-qtab="jobs" class="on">Queue</button><button data-qtab="immich" title="Videos already in Immich">In Immich</button></div>
+    <div class="qbar"><div class="segctl qtabs" id="qtabs"><button data-qtab="jobs" class="on">Queue</button><button data-qtab="transcripts" title="Clips waiting for a transcript, and finished ones">Transcripts<span class="cnt" id="trCount"></span></button><button data-qtab="immich" title="Videos already in Immich">In Immich</button></div>
       <span class="muted small" id="qsummary"></span><span style="flex:1"></span>
       <span class="qjobsonly"><span class="muted small" id="qspace"></span> <button class="icon" id="qclear">Clear finished</button></span>
+      <span class="qtronly hidden"><button class="icon primary hidden" id="trNow" title="Start even if a game is running">Transcribe now</button> <button class="icon" id="trAddFiles">Add clips&hellip;</button> <button class="icon" id="trAddFolder">Add a folder&hellip;</button> <button class="icon" id="trClear">Clear finished</button></span>
       <span class="qimonly hidden"><span class="segctl" id="imScope"><button data-scope="album" class="on" title="Only the album set in Settings">Album</button><button data-scope="all" title="Every video in your Immich library">All videos</button></span> <button class="icon" id="imRefresh" title="Load again from Immich">Refresh</button></span></div>
     <div class="muted small hidden" id="qnote" style="padding:10px 20px 0">Closing Clip Creator pauses the queue. It carries on from here the next time you open it.</div>
     <div id="qlist"></div>
+    <div id="trView" class="hidden"><div class="muted small hidden" id="trNote"></div><div id="trList"></div></div>
     <div id="imView" class="hidden"><div id="imGrid" class="imgrid"></div><div class="immore"><button class="icon hidden" id="imMore">Load more</button><span class="muted small" id="imMsg"></span></div></div>
   </section>
 
@@ -189,7 +191,7 @@
 <!-- settings -->
 <div class="modal hidden" id="settingsModal"><div class="dialog wide">
   <h3>Settings</h3>
-  <div class="tabs"><button class="stab on" data-tab="immich">Immich</button><button class="stab" data-tab="keys">Shortcut keys</button><button class="stab" data-tab="markers">Markers</button><button class="stab" data-tab="names">Names &amp; dates</button><button class="stab" data-tab="app">App</button></div>
+  <div class="tabs"><button class="stab on" data-tab="immich">Immich</button><button class="stab" data-tab="keys">Shortcut keys</button><button class="stab" data-tab="markers">Markers</button><button class="stab" data-tab="names">Names &amp; dates</button><button class="stab" data-tab="transcripts">Transcripts</button><button class="stab" data-tab="app">App</button></div>
   <div class="body">
     <div data-pane="immich">
     <div class="field"><div class="lab muted small">Immich server address</div><input type="text" id="setUrl" placeholder="http://192.168.1.50:2283"></div>
@@ -233,6 +235,35 @@
         <div class="muted small" style="margin-top:6px">Dates stored inside a file are saved in UTC, so they're converted to this time zone, and so are the Modified and Created dates. Dates in file names are used as they are. Europe/London switches between GMT and BST by itself.</div>
       </div>
     </div>
+    <div data-pane="transcripts" class="hidden">
+      <div class="status err hidden" id="trErr"></div>
+      <div class="trbox" id="trWhisper"></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trAuto"><span>Transcribe clips automatically after they're saved<br><span class="muted small">In the background, one at a time. You can keep making and uploading clips. While a game is running, it waits.</span></span></label></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trWhole"><span>Whole recordings too<br><span class="muted small">Recordings exported whole from the Library. They can take a long time. You can always add one by hand instead.</span></span></label></div>
+      <div class="trtwo">
+        <div class="field"><div class="lab muted small">Your microphone</div><select id="trMic" class="sel"></select></div>
+        <div class="field"><div class="lab muted small">Discord</div><select id="trDiscord" class="sel"></select></div>
+      </div>
+      <details class="field" id="trListenWrap"><summary>Not sure which track is which? Listen to them</summary>
+        <div id="trTracks"></div><button class="linkbtn" id="trOther">Use another clip&hellip;</button><audio id="trAudio"></audio></details>
+      <div class="trtwo">
+        <div class="field"><div class="lab muted small">Whisper model</div><select id="trModel" class="sel"></select></div>
+        <div class="field"><div class="lab muted small">Graphics card use</div><select id="trGpu" class="sel"><option value="full">Full: fastest</option><option value="balanced">Balanced: pauses between pieces</option><option value="light">Light: longer pauses, least memory</option></select></div>
+      </div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trWordsOn"><span>Use my word list</span></label>
+        <textarea id="trWords" rows="3" spellcheck="false" placeholder="Friends' names, gamertags, game terms, slang. Separate them with commas or new lines."></textarea>
+        <div class="small" id="trWordCount"></div>
+        <div class="muted small">Helps Whisper spell these words, on both tracks. Keep it short. If it starts inserting words nobody said, switch it off and redo the clip to compare.</div></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trSrt"><span>Save subtitle files (.srt) too, with one word per subtitle</span></label></div>
+      <div class="field"><div class="lab muted small">Where transcripts go</div><select id="trWhere" class="sel"><option value="beside">Beside each clip</option><option value="one">All in one folder</option></select>
+        <div class="muted small" id="trWhereNote" style="margin-top:8px"></div>
+        <div class="folderf"><div class="path" id="trFolderPath"></div><button class="linkbtn" id="trFolderBtn">Change</button><button class="linkbtn" id="trFolderReset">Reset</button></div></div>
+      <div class="trtwo">
+        <div class="field"><div class="lab muted small">Also wait for these programs</div><textarea id="trGames" rows="2" spellcheck="false" placeholder="mygame.exe"></textarea></div>
+        <div class="field"><div class="lab muted small">Don't wait for these</div><textarea id="trNotGames" rows="2" spellcheck="false" placeholder="notagame.exe"></textarea></div>
+      </div>
+      <div class="muted small">Games from Steam, Epic, Riot, GOG, Xbox, EA, Ubisoft and Rockstar are noticed by their folder, others if Windows knows them as games. Add any that are missed, one per line.</div>
+    </div>
     <div data-pane="markers" class="hidden">
       <p class="muted" style="margin-top:4px">Press the marker key while watching to mark a moment. Turning a marker into a section uses this much video around it (then snaps to keyframes, so it can be a little more):</p>
       <div class="field" style="display:flex;gap:24px;align-items:center">
@@ -263,6 +294,22 @@
   <div class="foot"><button class="left" id="helpEdit">Change editor keys&hellip;</button><button class="primary" id="helpClose">Close</button></div>
 </div></div>
 
+<!-- transcribing clips picked by hand -->
+<div class="modal hidden" id="trModal"><div class="dialog">
+  <h3 id="trAddTitle"></h3>
+  <div class="body">
+    <div class="trtwo">
+      <div class="field"><div class="lab muted small">Your microphone</div><select id="trAddMic" class="sel"></select></div>
+      <div class="field"><div class="lab muted small">Discord</div><select id="trAddDiscord" class="sel"></select></div>
+    </div>
+    <div class="muted small">Each track is transcribed on its own and gets its own file. They're never mixed.</div>
+    <div class="field" id="trRedoField" style="margin-top:14px"><label class="chk"><input type="checkbox" id="trRedo"><span>Redo clips that already have transcripts</span></label></div>
+    <div class="small muted" id="trAddInfo"></div>
+    <div class="small qerr" id="trAddErr"></div>
+  </div>
+  <div class="foot"><button id="trAddCancel">Cancel</button><button class="primary" id="trAddGo">Add to the queue</button></div>
+</div></div>
+
 <!-- playing a video from Immich -->
 <div class="modal hidden" id="imPlayer"><div class="dialog wide implayer">
   <h3 id="imTitle"></h3>
@@ -286,6 +333,7 @@
 <script src="js/hdrfix.js"></script>
 <script src="js/queue.js"></script>
 <script src="js/immich.js"></script>
+<script src="js/transcripts.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/player.js"></script>
 <script src="js/menus.js"></script>

@@ -108,10 +108,11 @@ function updateQueueChips() {
   const waiting = c.waiting + c.upWaiting;
   if (waiting) parts.push(waiting + ' waiting');
   if (c.failed) parts.push(c.failed + ' failed');
+  $('#qsummary').textContent = active ? parts.join(' · ') : (QS.jobs.length ? 'All done' : '');
+  if (typeof TR !== 'undefined' && trChip()) parts.push(trChip());
   const chip = $('#queueChip');
   chip.classList.toggle('hidden', !parts.length || UI.screen === 'queue');
   chip.textContent = parts.join(' · ');
-  $('#qsummary').textContent = active ? parts.join(' · ') : (QS.jobs.length ? 'All done' : '');
 }
 async function pollQueue() {
   let q; try { q = await api('/api/queue'); } catch (e) { return; }

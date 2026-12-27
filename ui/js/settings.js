@@ -34,6 +34,7 @@ function openSettings(tab) {
   KEYS_EDIT = JSON.parse(JSON.stringify(KEYS));
   $('#keyNote2').textContent = '';
   openNamesPane();
+  openTranscriptsPane();
   renderKeyTable();
   openModal('#settingsModal');
   showTab(typeof tab === 'string' ? tab : 'immich');
@@ -80,7 +81,7 @@ async function makeShortcut(where) {
 }
 $('#scDesktop').onclick = () => makeShortcut('desktop');
 $('#scStart').onclick = () => makeShortcut('start');
-$('#setCancel').onclick = () => { stopCapture(); closeModal('#settingsModal'); };
+$('#setCancel').onclick = () => { stopCapture(); trStop(); closeModal('#settingsModal'); };
 $('#testBtn').onclick = async () => {
   const el = $('#testResult'); el.className = 'status'; el.textContent = 'Testing…';
   $('#testBtn').disabled = true;
@@ -93,6 +94,9 @@ $('#testBtn').onclick = async () => {
 $('#setSave').onclick = async () => {
   stopCapture();
   const num = (v, d) => { const n = parseFloat(v); return isFinite(n) && n >= 0 ? Math.min(300, n) : d; };
+  trStop();
+  try { cfg.transcripts = await api('/api/tr/settings', transcriptsPaneValues()); }
+  catch (e) { showTab('transcripts'); const el = $('#trErr'); el.classList.remove('hidden'); el.textContent = e.message; el.scrollIntoView({ block: 'nearest' }); return; }
   try {
     const st = await api('/api/settings', { url: $('#setUrl').value.trim(), key: $('#setKey').value.trim(), album: $('#setAlbum').value.trim() });
     const before = num($('#mkBefore').value, 10), after = num($('#mkAfter').value, 5);

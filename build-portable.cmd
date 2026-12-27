@@ -43,15 +43,21 @@ if errorlevel 1 (
 if errorlevel 1 goto :failed
 
 set "OUT=dist\Clip Creator"
-if exist "%OUT%" rmdir /s /q "%OUT%"
-mkdir "%OUT%"
+rem The app's folder is updated in place, never emptied: Whisper (several GB) and your
+rem transcripts are kept in it.
+if not exist "%OUT%" mkdir "%OUT%"
 copy /y "target\release\clip-creator.exe" "%OUT%\Clip Creator.exe" >nul
+if errorlevel 1 (
+  echo.
+  echo Couldn't replace "%OUT%\Clip Creator.exe". Close Clip Creator, then run this again.
+  exit /b 1
+)
 copy /y "tools\ffmpeg.exe" "%OUT%\" >nul
 copy /y "tools\ffprobe.exe" "%OUT%\" >nul
 copy /y "README-portable.txt" "%OUT%\README.txt" >nul
 
 rem --- licences: Clip Creator is MIT; the bundled ffmpeg/ffprobe builds are GPLv3 ---
-mkdir "%OUT%\licenses"
+if not exist "%OUT%\licenses" mkdir "%OUT%\licenses"
 copy /y "LICENSE" "%OUT%\licenses\Clip Creator LICENSE.txt" >nul
 copy /y "licenses\GPL-3.0.txt" "%OUT%\licenses\ffmpeg GPL-3.0.txt" >nul
 call :ffmpegnotice > "%OUT%\licenses\ffmpeg NOTICE.txt"
@@ -63,7 +69,14 @@ if errorlevel 1 (
   echo Check that "licenses\ffmpeg NOTICE.txt" says where its source code can be found.
 )
 if exist "dist\Clip Creator.zip" del /q "dist\Clip Creator.zip"
-powershell -NoProfile -Command "Compress-Archive -Path 'dist\Clip Creator' -DestinationPath 'dist\Clip Creator.zip'"
+rem Only the app's own files go in the zip, not Whisper or your transcripts.
+set "ZIP=dist\for-zip"
+if exist "%ZIP%" rmdir /s /q "%ZIP%"
+mkdir "%ZIP%\Clip Creator\licenses"
+for %%F in ("Clip Creator.exe" ffmpeg.exe ffprobe.exe README.txt) do copy /y "%OUT%\%%~F" "%ZIP%\Clip Creator\" >nul
+copy /y "%OUT%\licenses\*" "%ZIP%\Clip Creator\licenses\" >nul
+powershell -NoProfile -Command "Compress-Archive -Path '%ZIP%\Clip Creator' -DestinationPath 'dist\Clip Creator.zip'"
+rmdir /s /q "%ZIP%"
 echo.
 echo Done: dist\Clip Creator  (and dist\Clip Creator.zip to share)
 exit /b 0

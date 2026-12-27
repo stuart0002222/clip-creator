@@ -324,7 +324,7 @@ video{width:100%;height:100%;object-fit:contain;display:block}
 .qbar h2{margin:0;font-size:22px;font-weight:700;letter-spacing:-.3px}
 #qclear{height:34px;padding:0 14px;border-radius:17px}
 #qnote{padding:0 14px 10px!important;color:var(--dim)}
-#qlist{flex:1;overflow:auto;padding:0 14px 30px;display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:12px;align-content:start}
+#qlist,#trList{flex:1;overflow:auto;padding:0 14px 30px;display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:12px;align-content:start}
 .qitem{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:14px;align-items:start;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;transition:border-color .2s}
 .qitem.failed{border-color:rgba(255,122,133,.45)}
 .qitem.working{border-color:rgba(168,151,255,.55);background:linear-gradient(var(--card),var(--card)) padding-box}
@@ -494,3 +494,18 @@ body.booting .app{opacity:0;transform:scale(.985)}
 .fixbright input{flex:1;min-width:0}
 #fixBrightVal{width:38px;text-align:right;font-variant-numeric:tabular-nums}
 .fixfoot{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+
+/* ---------- transcripts ---------- */
+#trView{flex:1;min-height:0;display:flex;flex-direction:column}
+#trView.hidden{display:none}
+#trNote{padding:0 14px 12px}
+.trstate{margin-top:8px;font-size:13px}
+.trstate .bar{width:100%;margin-top:6px}
+.trbox{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:16px;overflow-wrap:anywhere}
+.trbox>div{flex-basis:100%}
+.trbox .bar{width:100%}
+.trtwo{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+[data-pane=transcripts] textarea{width:100%;resize:vertical;margin:6px 0 4px;padding:8px 10px;font:inherit;font-size:13px;color:var(--text);background:var(--card2);border:1px solid var(--border);border-radius:12px;outline:none}
+[data-pane=transcripts] textarea:focus{border-color:var(--accent)}
+#trListenWrap summary{cursor:pointer;color:var(--accent);font-size:13px;margin-bottom:8px}
+.trtrack{display:grid;grid-template-columns:70px minmax(0,1fr) 100px 130px;gap:10px;align-items:center;padding:6px 0}

@@ -40,6 +40,36 @@ pub struct Cfg {
     pub name_template: String,
     /// IANA time zone, e.g. "Europe/London".
     pub time_zone: String,
+    // transcripts (see transcribe.rs)
+    /// Transcribe clips by themselves after they're saved.
+    pub tr_auto: bool,
+    /// ... and whole recordings exported from the Library.
+    pub tr_whole: bool,
+    /// Audio track numbers, counted from 1. 0 = not chosen.
+    pub tr_mic: i64,
+    pub tr_discord: i64,
+    pub tr_model: String,
+    /// The word list, and whether it's used.
+    pub tr_words: String,
+    pub tr_words_on: bool,
+    pub tr_srt: bool,
+    /// How hard the graphics card works: "full", "balanced" or "light".
+    pub tr_gpu: String,
+    /// Put every transcript in one folder instead of beside its clip.
+    pub tr_one_folder: bool,
+    /// That folder, also used for Immich-only clips. Empty = "Transcripts" next to the app.
+    pub tr_folder: String,
+    /// Programs that count as games, and ones that don't (see games.rs).
+    pub tr_games: Vec<String>,
+    pub tr_not_games: Vec<String>,
+    /// Where Whisper was last installed (see whisper::root).
+    pub whisper_dir: String,
+}
+
+pub const TR_GPU: [&str; 3] = ["full", "balanced", "light"];
+
+fn strings(v: &Value) -> Vec<String> {
+    arr(v).iter().filter_map(vstr).filter(|s| !s.trim().is_empty()).collect()
 }
 
 impl Default for Cfg {
@@ -75,6 +105,20 @@ impl Default for Cfg {
                 .collect(),
             name_template: crate::naming::DEFAULT_TEMPLATE.into(),
             time_zone: crate::naming::DEFAULT_TZ.into(),
+            tr_auto: false,
+            tr_whole: false,
+            tr_mic: 0,
+            tr_discord: 0,
+            tr_model: crate::whisper::MODELS[0].into(),
+            tr_words: String::new(),
+            tr_words_on: true,
+            tr_srt: false,
+            tr_gpu: "balanced".into(),
+            tr_one_folder: false,
+            tr_folder: String::new(),
+            tr_games: vec![],
+            tr_not_games: vec![],
+            whisper_dir: String::new(),
         }
     }
 }
@@ -175,7 +219,56 @@ impl Cfg {
         if let Some(x) = vstr(&v["TimeZone"]).filter(|x| x.parse::<chrono_tz::Tz>().is_ok()) {
             c.time_zone = x;
         }
+        c.read_transcripts(&v["Transcripts"]);
+        if let Some(x) = vstr(&v["WhisperDir"]) {
+            c.whisper_dir = x;
+        }
         c
+    }
+    /// The transcript settings, from the settings file or the window. What's missing stays.
+    pub fn read_transcripts(&mut self, v: &Value) {
+        for (k, to) in [
+            ("auto", &mut self.tr_auto),
+            ("whole", &mut self.tr_whole),
+            ("wordsOn", &mut self.tr_words_on),
+            ("srt", &mut self.tr_srt),
+            ("oneFolder", &mut self.tr_one_folder),
+        ] {
+            if let Some(x) = vbool(&v[k]) {
+                *to = x;
+            }
+        }
+        for (k, to) in [("mic", &mut self.tr_mic), ("discord", &mut self.tr_discord)] {
+            if let Some(x) = vnum(&v[k]) {
+                *to = (x as i64).clamp(0, 32);
+            }
+        }
+        if let Some(x) = vstr(&v["model"]).filter(|x| crate::whisper::MODELS.contains(&x.as_str())) {
+            self.tr_model = x;
+        }
+        if let Some(x) = vstr(&v["gpu"]).filter(|x| TR_GPU.contains(&x.as_str())) {
+            self.tr_gpu = x;
+        }
+        if let Some(x) = vstr(&v["words"]) {
+            self.tr_words = x;
+        }
+        if let Some(x) = vstr(&v["folder"]) {
+            self.tr_folder = x;
+        }
+        if v["games"].is_array() {
+            self.tr_games = strings(&v["games"]);
+        }
+        if v["notGames"].is_array() {
+            self.tr_not_games = strings(&v["notGames"]);
+        }
+    }
+    pub fn transcripts(&self) -> Value {
+        json!({
+            "auto": self.tr_auto, "whole": self.tr_whole, "mic": self.tr_mic, "discord": self.tr_discord,
+            "model": self.tr_model, "words": self.tr_words, "wordsOn": self.tr_words_on, "srt": self.tr_srt,
+            "gpu": self.tr_gpu, "oneFolder": self.tr_one_folder, "folder": self.tr_folder,
+            "games": self.tr_games, "notGames": self.tr_not_games,
+        })
     }
     fn to_json(&self) -> Value {
         json!({
@@ -187,6 +280,7 @@ impl Cfg {
             "Volume": self.volume, "Muted": self.muted, "AutoNext": self.auto_next,
             "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg,
             "DateOrder": self.date_order, "NameTemplate": self.name_template, "TimeZone": self.time_zone,
+            "Transcripts": self.transcripts(), "WhisperDir": self.whisper_dir,
         })
     }
     pub fn save(&self) {
@@ -250,5 +344,6 @@ pub fn get_state() -> Value {
         "immichConfigured": !c.immich_url.is_empty() && !c.immich_key.is_empty(),
         "toolsOk": tools_ok(),
         "dateOrder": c.date_order, "nameTemplate": c.name_template, "timeZone": c.time_zone,
+        "transcripts": c.transcripts(),
     })
 }
