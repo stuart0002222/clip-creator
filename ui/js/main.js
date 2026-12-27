@@ -58,7 +58,7 @@ async function init() {
   $('#toolsBanner').classList.toggle('hidden', !!cfg.toolsOk);
   loadKeys(cfg.shortcuts);
   AU.vol = Math.max(0, Math.min(1, cfg.volume ?? 1)); AU.muted = !!cfg.muted; applyAudio(); showVolume();
-  AN.on = !!cfg.autoNext; showAutoNext();
+  AN.on = !!cfg.autoNext; showAutoNext(); $('#sugLevel').value = cfg.suggest || 'normal';
   updateUndoButtons();
   L.view = cfg.view === 'list' ? 'list' : 'grid';
   L.tw = cfg.thumbSize || 360; $('#tsize').value = L.tw;

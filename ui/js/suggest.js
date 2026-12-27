@@ -1,0 +1,78 @@
+// Clip Creator: Suggested moments: peaks in the sound of the microphone and Discord tracks, to keep or dismiss.
+// (The files in this folder are loaded in order and share one scope; see index.html.)
+
+'use strict';
+
+// S.suggested: everything found, [{ start, end, who }]. S.handled: the times already kept or
+// dismissed, saved with the sections and markers. S.sugSel: the one being looked at.
+const WHO = { mic: 'Mic', discord: 'Discord', all: '' };
+
+async function loadSuggestions(id) {
+  let r; try { r = await api('/api/suggestions'); } catch (e) { return; }
+  if (!S.file || S.file.id !== id || r.id !== id || !r.ready) return;
+  S.suggested = toArr(r.moments).filter(s => s.start < S.duration);
+  $('#sugNote').classList.toggle('hidden', r.known || AU.tracks.length < 2);
+  renderSuggestions();
+}
+
+// The ones still to answer. A spot that already has a marker needs no suggestion.
+function openSuggestions() {
+  return S.suggested.filter(s => !S.handled.some(t => Math.abs(t - s.start) < 1) &&
+    !S.markers.some(m => m > s.start - 3 && m < s.end + 1));
+}
+
+function renderSuggestions() {
+  const list = openSuggestions();
+  if (!list.includes(S.sugSel)) S.sugSel = null;
+  $('#dismissAll').classList.toggle('hidden', !list.length);
+  $('#suglist').innerHTML = list.map(s =>
+    `<div class="mrow sug${s === S.sugSel ? ' on' : ''}" data-i="${S.suggested.indexOf(s)}"><span class="mflag">&#9872;</span>` +
+    `<span><span class="tm">${fmt(s.start)}</span><span class="who">${s.who.map(w => WHO[w]).join(' + ')}</span></span>` +
+    `<button class="icon ghost" data-act="keep" title="Keep it as a marker">Keep</button>` +
+    `<button class="icon ghost" data-act="drop" title="Dismiss">&#x2715;</button></div>`).join('');
+  dirtyCanvas = true;
+}
+
+// A little before it gets loud, to hear what led up to it.
+function showSuggestion(s) {
+  S.sugSel = s; renderSuggestions(); seek(s.start - 2);
+  const row = $('#suglist .on'); if (row) row.scrollIntoView({ block: 'nearest' });
+}
+
+function nextSuggestion() {
+  const list = openSuggestions();
+  if (!list.length) { flash('No suggested moments left in this recording.'); return; }
+  const from = S.sugSel ? S.sugSel.start : video.currentTime;
+  showSuggestion(list.find(s => s.start > from) || list[0]);
+}
+
+function answerSuggestion(s, keep) {
+  mutate(() => {
+    S.handled = [...S.handled, s.start];
+    if (keep) S.markers = [...S.markers, +s.start.toFixed(3)].sort((a, b) => a - b);
+    renderMarkers();
+  });
+}
+
+function answerSelected(keep) {
+  if (S.sugSel) answerSuggestion(S.sugSel, keep);
+  else if (openSuggestions().length) flash(`Go to a suggested moment first (${keysFor('nextSuggestion')}).`);
+}
+
+$('#suglist').addEventListener('click', e => {
+  const r = e.target.closest('.mrow'); if (!r) return;
+  const s = S.suggested[+r.dataset.i], b = e.target.closest('button[data-act]');
+  if (b) answerSuggestion(s, b.dataset.act === 'keep'); else showSuggestion(s);
+});
+$('#sugLevel').addEventListener('change', async e => {
+  const el = e.target, id = S.file && S.file.id; el.blur();
+  cfg.suggest = el.value;
+  try { await api('/api/save', { suggest: el.value }); } catch (err) { flash(err.message); return; }
+  if (id) loadSuggestions(id);
+});
+$('#dismissAll').onclick = () => {
+  const list = openSuggestions();
+  if (!list.length) return;
+  undoToast(`Dismissed ${list.length} suggestion${list.length === 1 ? '' : 's'}`);
+  mutate(() => { S.handled = [...S.handled, ...list.map(s => s.start)]; renderMarkers(); });
+};

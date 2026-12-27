@@ -47,6 +47,9 @@ queue.
   when only an SDR version is made.
 - Markers are also saved beside the recording as `<name>.moments.json` (seconds from its start). An exported clip
   gets its own, with the times inside that clip. Immich-only clips: in the transcripts folder.
+- **Suggested moments:** faint flags where the microphone or Discord track suddenly peaks above its usual level.
+  Keep one to make it a marker, or dismiss it, and choose how many you get. It only goes by loudness, so expect
+  wrong ones and missed quiet laughs.
 - Markers, J/K/L speed, undo/redo, volume, separate audio tracks, full screen and auto-next.
 - Every shortcut key can be changed. Press F1 or ? to see them all.
 
@@ -154,6 +157,7 @@ Thumbnails and keyframe lists are already shared (`%LOCALAPPDATA%\ClipCreator\th
 | `ui/js/toasts.js` | Toasts (with Undo), quick tooltips, the shortcut key list (F1 / ?), keys that work everywhere |
 | `ui/js/timeline.js` | Drawing the timeline and sections, playback, dragging on the timeline |
 | `ui/js/keys.js` | Buttons, configurable shortcut keys, undo/redo, markers, J/K/L |
+| `ui/js/suggest.js` | Suggested moments: the list and faint flags, keep and dismiss |
 | `ui/js/screens.js` | Saved sections, timeline thumbnails and waveform, status messages, screens |
 | `ui/js/library.js` | The library: grid/list, sort and filter, hover previews, selection |
 | `ui/js/select.js` | Library selection: drag a box, keyboard, the selection bar, files dropped onto the window |
@@ -187,6 +191,7 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `hdrfix.rs` | Fix washed-out HDR: converting to SDR, or correcting the colour labels |
 | `immich.rs` | Immich uploads and albums |
 | `transcribe.rs` | Transcripts: their queue and lane, reading one track, the files they're saved in |
+| `suggest.rs` | Finds the suggested moments in the waveforms |
 | `moments.rs` | Editor markers saved beside clips for other programs |
 | `whisper.rs` | Installing Whisper into the app's folder, and running it |
 | `games.rs` | Is a game running? (transcribing waits for it) |

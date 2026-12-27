@@ -54,6 +54,9 @@ const ACTIONS = [
   ['prevMarker', 'Previous marker', ['[']],
   ['nextMarker', 'Next marker', [']']],
   ['markerToSection', 'Turn nearest marker into a section', ['Shift+M']],
+  ['nextSuggestion', 'Next suggested moment', ['S']],
+  ['keepSuggestion', 'Keep the suggested moment as a marker', ['Enter']],
+  ['dismissSuggestion', 'Dismiss the suggested moment', ['X']],
   ['addSection', 'Add section', ['A']],
   ['setStart', 'Set section start', ['I']],
   ['setEnd', 'Set section end', ['O']],
@@ -132,7 +135,7 @@ function updateKeyTitles() {
 }
 
 // ---------- undo / redo ----------
-function snapshot() { return JSON.stringify({ s: S.segs, m: S.markers }); }
+function snapshot() { return JSON.stringify({ s: S.segs, m: S.markers, h: S.handled }); }
 function updateUndoButtons() { $('#undoBtn').disabled = !S.undo.length; $('#redoBtn').disabled = !S.redo.length; }
 function mutate(fn) {
   const before = snapshot();
@@ -142,7 +145,7 @@ function mutate(fn) {
 }
 function restore(snap) {
   const o = JSON.parse(snap);
-  S.segs = o.s; S.markers = o.m; clearSecSel();
+  S.segs = o.s; S.markers = o.m; S.handled = o.h; clearSecSel();
   renderList(); renderMarkers();
 }
 function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); updateUndoButtons(); }
@@ -157,6 +160,7 @@ function renderMarkers() {
     `<button class="icon ghost" data-act="mdel" data-i="${i}" title="Delete marker">&#x2715;</button></div>`).join('')
     : (S.duration ? `<div class="empty" style="padding:12px">Press <kbd>${esc(pretty((KEYS.addMarker || ['M'])[0] || 'M'))}</kbd> while watching to mark a moment.</div>` : '');
   dirtyCanvas = dirtySegs = true;
+  renderSuggestions();
   saveMarksSoon();
 }
 function addMarker() {
@@ -273,6 +277,9 @@ function runAction(id) {
     case 'prevMarker': jumpMarker(-1); break;
     case 'nextMarker': jumpMarker(1); break;
     case 'markerToSection': { const i = nearestMarkerIndex(); if (i >= 0) mutate(() => markerToSection(i)); break; }
+    case 'nextSuggestion': nextSuggestion(); break;
+    case 'keepSuggestion': answerSelected(true); break;
+    case 'dismissSuggestion': answerSelected(false); break;
     case 'addSection': mutate(addSection); break;
     case 'setStart': mutate(setStart); break;
     case 'setEnd': mutate(setEnd); break;

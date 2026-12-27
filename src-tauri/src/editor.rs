@@ -392,11 +392,13 @@ pub fn marks_save(b: &Value) {
         .iter()
         .filter_map(|x| x.as_f64())
         .collect();
+    // suggested moments that were kept or dismissed, so they aren't suggested again
+    let handled: Vec<f64> = arr(&b["handled"]).iter().filter_map(|x| x.as_f64()).collect();
     let f = thumb_file(&format!("{id}.marks.json"));
-    if segs.is_empty() && markers.is_empty() {
+    if segs.is_empty() && markers.is_empty() && handled.is_empty() {
         let _ = std::fs::remove_file(f);
     } else {
-        let _ = std::fs::write(f, json!({ "segs": segs, "markers": markers }).to_string());
+        let _ = std::fs::write(f, json!({ "segs": segs, "markers": markers, "handled": handled }).to_string());
     }
     if let Some(p) = path {
         let _ = crate::moments::save(&p, duration, &markers);

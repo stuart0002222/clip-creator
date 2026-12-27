@@ -7,7 +7,7 @@
 let marksTimer = null, marksBody = null;
 function saveMarksSoon() {
   if (!S.marksLoaded || !S.file || !S.file.id) return;
-  marksBody = { id: S.file.id, segs: S.segs.map(x => ({ start: x.start, end: x.end })), markers: S.markers.slice() };
+  marksBody = { id: S.file.id, segs: S.segs.map(x => ({ start: x.start, end: x.end })), markers: S.markers.slice(), handled: S.handled.slice() };
   clearTimeout(marksTimer);
   marksTimer = setTimeout(() => { const b = marksBody; marksBody = null; if (b) api('/api/marks', b).catch(() => {}); }, 600);
 }
@@ -76,6 +76,7 @@ async function loadExtras(id) {
     if (stripDone && wavesDone && tracksDone) break;
     await sleep(800);
   }
+  if (S.file && S.file.id === id) loadSuggestions(id);
 }
 
 // ---------- overlay & status ----------

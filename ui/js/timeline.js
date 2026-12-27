@@ -83,6 +83,17 @@ function drawCanvas() {
   ctx.drawImage(bgLayer.canvas, 0, 0);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (!S.duration) return;
+  // suggested moments: faint and dashed until they're kept
+  for (const s of openSuggestions()) {
+    const x = Math.round(tx(s.start)) + 0.5;
+    if (x < -8 || x > w + 8) continue;
+    ctx.globalAlpha = s === S.sugSel ? 1 : 0.5;
+    ctx.strokeStyle = '#FFC56B'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+    ctx.beginPath(); ctx.moveTo(x, 14); ctx.lineTo(x, h); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(x, 13); ctx.lineTo(x + 8, 17); ctx.lineTo(x, 21); ctx.closePath(); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
   // markers
   for (const m of S.markers) {
     const x = Math.round(tx(m)) + 0.5;
@@ -152,6 +163,10 @@ function drawOverview() {
   for (const m of S.markers) {
     const d = document.createElement('div'); d.className = 'mmk';
     d.style.left = (m / S.duration * W - 1) + 'px'; ov.appendChild(d);
+  }
+  for (const s of openSuggestions()) {
+    const d = document.createElement('div'); d.className = 'mmk sug';
+    d.style.left = (s.start / S.duration * W - 1) + 'px'; ov.appendChild(d);
   }
   const p = document.createElement('div'); p.className = 'mph';
   p.style.left = ((video.currentTime || 0) / S.duration * W - 1) + 'px'; ov.appendChild(p);
