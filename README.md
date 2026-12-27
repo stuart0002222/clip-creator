@@ -47,7 +47,8 @@ queue.
   when only an SDR version is made.
 - Markers are also saved beside the recording as `<name>.moments.json` (seconds from its start). An exported clip
   gets its own, with the times inside that clip. Immich-only clips: in the transcripts folder.
-- **Suggested moments:** faint flags where the microphone or Discord track suddenly peaks above its usual level.
+- **Suggested moments:** faint flags where the microphone or Discord track suddenly peaks above its usual level,
+  placed 8 seconds earlier (5 to 10, in Settings > Markers) to catch what led up to it.
   Keep one to make it a marker, or dismiss it, and choose how many you get. It only goes by loudness, so expect
   wrong ones and missed quiet laughs.
 - Markers, J/K/L speed, undo/redo, volume, separate audio tracks, full screen and auto-next.

@@ -30,6 +30,7 @@ function openSettings(tab) {
   $('#testResult').classList.add('hidden');
   $('#mkBefore').value = cfg.markerBefore ?? 10;
   $('#mkAfter').value = cfg.markerAfter ?? 5;
+  $('#sugBefore').value = cfg.suggestBefore ?? 8;
   $('#prepBg').checked = cfg.prepBg !== false;
   KEYS_EDIT = JSON.parse(JSON.stringify(KEYS));
   $('#keyNote2').textContent = '';
@@ -100,12 +101,13 @@ $('#setSave').onclick = async () => {
   try {
     const st = await api('/api/settings', { url: $('#setUrl').value.trim(), key: $('#setKey').value.trim(), album: $('#setAlbum').value.trim() });
     const before = num($('#mkBefore').value, 10), after = num($('#mkAfter').value, 5);
+    const suggestBefore = clamp(num($('#sugBefore').value, 8), 5, 10);
     const names = namesPaneValues();
-    await api('/api/save', { shortcuts: KEYS_EDIT, markerBefore: before, markerAfter: after, ...names });
+    await api('/api/save', { shortcuts: KEYS_EDIT, markerBefore: before, markerAfter: after, suggestBefore, ...names });
     Object.assign(cfg, st); cfg.gameNames = toArr(st.gameNames);
     cfg.dateOrder = names.dateOrder; cfg.nameTemplate = names.nameTemplate; cfg.timeZone = names.timeZone;
     namesChanged();
-    cfg.markerBefore = before; cfg.markerAfter = after; cfg.shortcuts = KEYS_EDIT;
+    cfg.markerBefore = before; cfg.markerAfter = after; cfg.suggestBefore = suggestBefore; cfg.shortcuts = KEYS_EDIT;
     KEYS = JSON.parse(JSON.stringify(KEYS_EDIT)); rebuildBindings(); renderMarkers();
     applyImmichState();
     // the server, key or album may have changed: the In Immich tab loads again

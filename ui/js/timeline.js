@@ -85,7 +85,7 @@ function drawCanvas() {
   if (!S.duration) return;
   // suggested moments: faint and dashed until they're kept
   for (const s of openSuggestions()) {
-    const x = Math.round(tx(s.start)) + 0.5;
+    const x = Math.round(tx(suggestedAt(s))) + 0.5;
     if (x < -8 || x > w + 8) continue;
     ctx.globalAlpha = s === S.sugSel ? 1 : 0.5;
     ctx.strokeStyle = '#FFC56B'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
@@ -166,7 +166,7 @@ function drawOverview() {
   }
   for (const s of openSuggestions()) {
     const d = document.createElement('div'); d.className = 'mmk sug';
-    d.style.left = (s.start / S.duration * W - 1) + 'px'; ov.appendChild(d);
+    d.style.left = (suggestedAt(s) / S.duration * W - 1) + 'px'; ov.appendChild(d);
   }
   const p = document.createElement('div'); p.className = 'mph';
   p.style.left = ((video.currentTime || 0) / S.duration * W - 1) + 'px'; ov.appendChild(p);

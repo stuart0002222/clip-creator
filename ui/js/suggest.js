@@ -3,8 +3,9 @@
 
 'use strict';
 
-// S.suggested: everything found, [{ start, end, who }]. S.handled: the times already kept or
-// dismissed, saved with the sections and markers. S.sugSel: the one being looked at.
+// S.suggested: everything found, [{ start, end, who }], where start and end are of the loud part.
+// S.handled: the starts already kept or dismissed. S.kept: [marker, end of the loud part] for the
+// kept ones. Both are saved with the sections and markers. S.sugSel: the one being looked at.
 const WHO = { mic: 'Mic', discord: 'Discord', all: '' };
 
 async function loadSuggestions(id) {
@@ -15,10 +16,14 @@ async function loadSuggestions(id) {
   renderSuggestions();
 }
 
+// Where a suggestion goes: some seconds before it gets loud, because that's usually the laugh and
+// the funny part comes first.
+function suggestedAt(s) { return Math.max(0, +(s.start - clamp(+cfg.suggestBefore || 8, 5, 10)).toFixed(3)); }
+
 // The ones still to answer. A spot that already has a marker needs no suggestion.
 function openSuggestions() {
   return S.suggested.filter(s => !S.handled.some(t => Math.abs(t - s.start) < 1) &&
-    !S.markers.some(m => m > s.start - 3 && m < s.end + 1));
+    !S.markers.some(m => m > Math.min(s.start - 3, suggestedAt(s) - 1) && m < s.end + 1));
 }
 
 function renderSuggestions() {
@@ -27,15 +32,14 @@ function renderSuggestions() {
   $('#dismissAll').classList.toggle('hidden', !list.length);
   $('#suglist').innerHTML = list.map(s =>
     `<div class="mrow sug${s === S.sugSel ? ' on' : ''}" data-i="${S.suggested.indexOf(s)}"><span class="mflag">&#9872;</span>` +
-    `<span><span class="tm">${fmt(s.start)}</span><span class="who">${s.who.map(w => WHO[w]).join(' + ')}</span></span>` +
+    `<span><span class="tm">${fmt(suggestedAt(s))}</span><span class="who">${s.who.map(w => WHO[w]).join(' + ')}</span></span>` +
     `<button class="icon ghost" data-act="keep" title="Keep it as a marker">Keep</button>` +
     `<button class="icon ghost" data-act="drop" title="Dismiss">&#x2715;</button></div>`).join('');
   dirtyCanvas = true;
 }
 
-// A little before it gets loud, to hear what led up to it.
 function showSuggestion(s) {
-  S.sugSel = s; renderSuggestions(); seek(s.start - 2);
+  S.sugSel = s; renderSuggestions(); seek(suggestedAt(s));
   const row = $('#suglist .on'); if (row) row.scrollIntoView({ block: 'nearest' });
 }
 
@@ -49,7 +53,11 @@ function nextSuggestion() {
 function answerSuggestion(s, keep) {
   mutate(() => {
     S.handled = [...S.handled, s.start];
-    if (keep) S.markers = [...S.markers, +s.start.toFixed(3)].sort((a, b) => a - b);
+    if (keep) {
+      const at = suggestedAt(s);
+      S.kept = [...S.kept.filter(k => k[0] !== at), [at, s.end]];
+      if (!S.markers.includes(at)) S.markers = [...S.markers, at].sort((a, b) => a - b);
+    }
     renderMarkers();
   });
 }

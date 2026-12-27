@@ -269,6 +269,9 @@ pub fn handle(mut req: Request) {
             if let Some(x) = b["suggest"].as_str().filter(|x| ["off", "few", "normal", "many"].contains(x)) {
                 c.suggest = x.into();
             }
+            if let Some(x) = b["suggestBefore"].as_f64() {
+                c.suggest_before = x.clamp(5.0, 10.0);
+            }
             if let Some(x) = b["prepBg"].as_bool() {
                 c.prep_bg = x;
                 if !x {

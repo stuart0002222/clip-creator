@@ -135,7 +135,7 @@ function updateKeyTitles() {
 }
 
 // ---------- undo / redo ----------
-function snapshot() { return JSON.stringify({ s: S.segs, m: S.markers, h: S.handled }); }
+function snapshot() { return JSON.stringify({ s: S.segs, m: S.markers, h: S.handled, k: S.kept }); }
 function updateUndoButtons() { $('#undoBtn').disabled = !S.undo.length; $('#redoBtn').disabled = !S.redo.length; }
 function mutate(fn) {
   const before = snapshot();
@@ -145,7 +145,7 @@ function mutate(fn) {
 }
 function restore(snap) {
   const o = JSON.parse(snap);
-  S.segs = o.s; S.markers = o.m; S.handled = o.h; clearSecSel();
+  S.segs = o.s; S.markers = o.m; S.handled = o.h; S.kept = o.k; clearSecSel();
   renderList(); renderMarkers();
 }
 function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); updateUndoButtons(); }
@@ -188,8 +188,10 @@ function addRange(st, en) {
 }
 function markerRange(t) {
   const before = +cfg.markerBefore >= 0 ? +cfg.markerBefore : 10, after = +cfg.markerAfter >= 0 ? +cfg.markerAfter : 5;
-  const st = kfFloor(Math.max(0, t - before));
-  let en = endCeil(Math.min(S.duration, t + after), S.duration);
+  // a kept suggestion already sits before the loud part: from there until `after` past its end
+  const kept = S.kept.find(k => Math.abs(k[0] - t) < 0.002);
+  const st = kfFloor(kept ? t : Math.max(0, t - before));
+  let en = endCeil(Math.min(S.duration, (kept ? kept[1] : t) + after), S.duration);
   if (en <= st + 1e-6) en = endCeil(st + 1e-3, S.duration);
   return [st, en];
 }
