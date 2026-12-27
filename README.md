@@ -97,7 +97,7 @@ queue.
 - **Check and correct:** press **Check transcript** in the queue or the right-click menu, or switch the editor's side
   panel to **Transcript**. Click a line to hear it, edit its words, take it out, and pick who said each Discord
   line from your list of names. Doubtful words are highlighted: Whisper was unsure (below 50%), the time may be
-  wrong, possibly made up, or Parakeet heard something else.
+  wrong, possibly made up, or Parakeet heard something else. Right-click those last ones to use Parakeet's words.
 - Corrections go into the same `.json` (and `.srt`). Untouched words keep their times, and a retyped word takes the time of the one it
   replaces. The file as Whisper wrote it is kept as `<clip>.mic.original.json`, so every line can go back, and a
   redo asks before it replaces corrections. New fields, only there when used: `"speaker"` and `"checked"` on a

@@ -556,6 +556,7 @@ button.ckwho:hover{background:color-mix(in srgb,var(--c) 26%,transparent)}
 .ckline .ckw:hover{background:var(--hover)}
 .ckw.low{text-decoration:underline solid var(--warn) 2px}
 .ckw.differs{background:rgba(143,184,255,.2)}
+.ckline .ckw.swap{background:rgba(143,184,255,.45)}
 .ckw.timing{text-decoration:underline dotted var(--accent) 2px}
 .ckw.made{color:var(--err);text-decoration:underline wavy var(--err) 1.5px}
 .ckline .ckw.say{background:var(--accent);color:var(--onaccent)}

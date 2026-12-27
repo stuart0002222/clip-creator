@@ -19,13 +19,67 @@ function ckColor(name) {
   return CK_COLORS[(i >= 0 ? i : [...name].reduce((a, c) => a + c.charCodeAt(0), 0)) % CK_COLORS.length];
 }
 
+// ---------- Parakeet's words ----------
+// l.differs: the stretches where Parakeet heard something else, { from, to, heard }. from = to means
+// it heard something extra before that word, which shows on the word before it.
+const ckMarked = (d, i) => d.to > d.from ? i >= d.from && i < d.to : i === Math.max(0, d.from - 1);
+const ckStretch = (l, i) => toArr(l.differs).find(d => ckMarked(d, i));
+const ckSaid = (l, d) => l.now.words.slice(d.from, d.to).map(w => w.word).join(' ');
+function ckSwapTip(l, d) {
+  const was = ckSaid(l, d);
+  if (!was) return `Parakeet also heard “${d.heard}”. Right-click to add it ${d.from ? 'after' : 'before'} this word`;
+  if (!d.heard) return `Parakeet heard nothing here. Right-click to take out “${was}”`;
+  return `Right-click to change “${was}” to Parakeet's “${d.heard}”`;
+}
+// The line's text with that stretch swapped. The rest of it stays exactly as it's written.
+function ckSwapped(l, d) {
+  const text = l.now.text, at = [];
+  let k = 0;
+  for (const w of l.now.words) { const a = Math.max(k, text.indexOf(w.word, k)); k = a + w.word.length; at.push([a, k]); }
+  const a = d.from < at.length ? at[d.from][0] : text.length, b = d.to > d.from ? at[d.to - 1][1] : a;
+  return `${text.slice(0, a)}${d.to > d.from ? d.heard : ` ${d.heard} `}${text.slice(b)}`.split(/\s+/).filter(Boolean).join(' ');
+}
+async function ckSwap(k, word) {
+  const l = CK.lines[k], d = l && l.now && ckStretch(l, word); if (!d) return;
+  const path = CK.path, was = ckSaid(l, d);
+  // an earlier change may still be on its way, and could be in the same line
+  await CK.saving;
+  if (CK.path !== path) return;
+  const now = CK.lines.find(x => x.role === l.role && x.line === l.line);
+  const same = now && now.now && toArr(now.differs).filter(x => x.heard === d.heard && ckSaid(now, x) === was)
+    .sort((a, b) => Math.abs(a.from - d.from) - Math.abs(b.from - d.from))[0];
+  if (!same) return;
+  const steps = CK.undo.length, c = ckCorrection(now);
+  await ckSave([{ ...c, text: ckSwapped(now, same), partly: true, checked: false }]);
+  if (CK.path !== path || CK.undo.length !== steps + 1) return;
+  const step = CK.undo[steps];
+  toast(!was ? `Added “${esc(d.heard)}”` : d.heard ? `Changed “${esc(was)}” to “${esc(d.heard)}”` : `Took out “${esc(was)}”`, { kind: 'ok', action: 'Undo', onAction: () => {
+    if (CK.undo[CK.undo.length - 1] === step) ckUndo();
+    else flash('Other changes were made since. Use Undo (Ctrl+Z) to step back.');
+  } });
+}
+$('#ckList').addEventListener('contextmenu', e => {
+  const w = e.target.closest('.ckw.differs'); if (!w) return;
+  e.preventDefault(); hideTip();
+  const k = +w.closest('.ckline').dataset.k;
+  ckSelect(k); ckSwap(k, +w.dataset.w);
+});
+// pointing at one word shows how much of the line would change
+$('#ckList').addEventListener('mouseover', e => {
+  const w = e.target.closest('.ckw.differs'), el = w && w.closest('.ckline');
+  document.querySelectorAll('#ckList .ckw.swap').forEach(x => x.classList.remove('swap'));
+  if (!w) return;
+  const l = CK.lines[+el.dataset.k], d = ckStretch(l, +w.dataset.w);
+  if (d) el.querySelectorAll('.ckw').forEach(x => x.classList.toggle('swap', ckMarked(d, +x.dataset.w)));
+});
+
 // ---------- doubtful words ----------
 // What to look at in a word: [class, explanation] for each reason, the most serious first.
 function ckDoubts(l, i) {
   if (ckDone(l)) return [];
-  const w = l.now.words[i], d = l.differs.find(x => x.word === i), out = [];
+  const w = l.now.words[i], d = ckStretch(l, i), out = [];
   if (w.possibly_invented) out.push(['made', 'Possibly made up: there\'s almost no sound here']);
-  if (d) out.push(['differs', d.heard ? `Parakeet heard “${d.heard}”` : 'Parakeet heard nothing here']);
+  if (d) out.push(['differs', ckSwapTip(l, d)]);
   if (w.confidence < CK_LOW) out.push(['low', `Whisper was only ${Math.round(w.confidence * 100)}% sure`]);
   if (w.timing_suspect) out.push(['timing', 'The time may be wrong: nobody speaks here']);
   return out;
@@ -86,7 +140,7 @@ function ckLineHTML(k) {
   const b = [];
   if (l.now) {
     b.push(btn('edit', svg('<path d="M4 20h4L19 9l-4-4L4 16ZM13 7l4 4"/>'), 'Correct the words (Enter)'));
-    if (!c || !c.text) b.push(`<span class="${c && c.checked ? 'ckyes' : ''}">${btn('ok', svg('<path d="m5 12 5 5L20 7"/>'), c && c.checked ? 'Marked as right. Click to take that back (C)' : 'It\'s right as it is (C)')}</span>`);
+    if (!c || !c.text || c.partly) b.push(`<span class="${c && c.checked ? 'ckyes' : ''}">${btn('ok', svg('<path d="m5 12 5 5L20 7"/>'), c && c.checked ? 'Marked as right. Click to take that back (C)' : 'It\'s right as it is (C)')}</span>`);
     b.push(btn('del', svg(ICONS.x), 'Take this line out (Delete)'));
   }
   if (c && (c.text || c.removed)) b.push(btn('revert', svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/>'), 'Back to what Whisper wrote'));
@@ -223,7 +277,7 @@ for (const e of ['mouseup', 'blur', 'dragend']) window.addEventListener(e, () =>
 
 const ckEach = f => ckSave(ckSelected().map(k => CK.lines[k]).map(l => f(ckCorrection(l), l)).filter(Boolean));
 function ckOk() {
-  const all = ckSelected().map(k => CK.lines[k]).filter(l => l.now && !(l.correction && l.correction.text));
+  const all = ckSelected().map(k => CK.lines[k]).filter(l => l.now && !(l.correction && l.correction.text && !l.correction.partly));
   const yes = all.some(l => !(l.correction && l.correction.checked));
   return ckSave(all.map(l => ({ ...ckCorrection(l), checked: yes })));
 }
@@ -245,7 +299,7 @@ function ckEditDone(keep) {
   if (!t || !l) return;
   const text = t.value.split(/\s+/).filter(Boolean).join(' ');
   if (!keep || text === ckText(l)) { setTimeout(async () => { while (ckHeld) await sleep(30); renderChecker(); }, 0); return; }
-  ckSave([{ ...ckCorrection(l), text, removed: false }]);
+  ckSave([{ ...ckCorrection(l), text, removed: false, partly: false }]);
 }
 $('#ckList').addEventListener('input', e => { if (e.target.id === 'ckEdit') ckGrow(e.target); });
 $('#ckList').addEventListener('focusout', e => { if (e.target.id === 'ckEdit' && CK.edit >= 0 && document.hasFocus()) ckEditDone(true); });
@@ -326,7 +380,7 @@ const CK_PASS = new Set(['playPause', 'jklBack', 'jklPause', 'jklFwd', 'back1', 
   'toggleMute', 'fullscreen', 'nextTrack', 'nextRecording', 'prevRecording']);
 const CK_KEYS = [
   ['Click', 'Hear a line, or from a word in it on'], ['↑ ↓', 'Previous or next line'], ['D', 'Next doubtful line'], ['Enter', 'Correct the words'],
-  ['C', 'It\'s right as it is'], ['Delete', 'Take the line out'], ['1 to 9', 'Who said it (Discord)'], ['Shift+Click', 'Select several lines'], ['Ctrl+Z', 'Undo'],
+  ['Right-click', 'Use Parakeet\'s words, where the two differ'], ['C', 'It\'s right as it is'], ['Delete', 'Take the line out'], ['1 to 9', 'Who said it (Discord)'], ['Shift+Click', 'Select several lines'], ['Ctrl+Z', 'Undo'],
 ];
 document.addEventListener('keydown', e => {
   if (!CK.on || UI.screen !== 'editor' || capturingAction || isFs()) return;
