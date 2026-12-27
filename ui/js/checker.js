@@ -94,13 +94,15 @@ const ckShown = () => CK.lines.map((l, k) => k).filter(k => (!CK.role || CK.line
 async function ckLoad() {
   const path = S.file ? S.file.path : null, seq = ++CK.seq;
   if (CK.path !== path) Object.assign(CK, { path, out: CK.wanted, tracks: [], lines: [], sel: -1, from: -1, now: -1, edit: -1, undo: [], before: null, stopAt: null });
+  else if (CK.wanted) CK.out = CK.wanted;
   CK.wanted = '';
   if (path === null) return;
   let r;
   try { r = await api('/api/tr/check', { clip: path, out: CK.out }); }
   catch (e) { if (seq === CK.seq) $('#ckList').innerHTML = `<div class="ckempty">${esc(e.message)}</div>`; return; }
   if (seq !== CK.seq) return;
-  CK.out = r.out; CK.tracks = toArr(r.tracks);
+  CK.tracks = toArr(r.tracks);
+  CK.out = CK.tracks.length ? r.out : '';   // no transcript yet: where it will be isn't known
   ckMerge(); renderChecker();
 }
 function ckMerge() {
@@ -112,7 +114,9 @@ const ckJob = () => TR.jobs.find(j => trActive(j) && ((CK.out && j.out === CK.ou
 let ckWasBusy = false;
 function ckJobs() {
   const busy = !!ckJob();
-  if (CK.on && CK.edit < 0) { if (ckWasBusy && !busy) ckLoad(); else if (!CK.lines.length) renderChecker(); }
+  // a short one can be done before it was ever seen as busy
+  const made = !busy && !CK.tracks.length && S.file && S.file.path && TR.jobs.some(j => j.clip === S.file.path && j.file);
+  if (CK.on && CK.edit < 0) { if ((ckWasBusy && !busy) || made) ckLoad(); else if (!CK.lines.length) renderChecker(); }
   ckWasBusy = busy;
 }
 
