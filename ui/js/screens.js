@@ -7,7 +7,7 @@
 let marksTimer = null, marksBody = null;
 function saveMarksSoon() {
   if (!S.marksLoaded || !S.file || !S.file.id) return;
-  marksBody = { id: S.file.id, segs: S.segs.map(x => ({ start: x.start, end: x.end })), markers: S.markers.slice(), handled: S.handled.slice() };
+  marksBody = { id: S.file.id, segs: S.segs.map(x => ({ start: x.start, end: x.end })), markers: S.markers.slice(), handled: S.handled.slice(), kept: S.kept.slice() };
   clearTimeout(marksTimer);
   marksTimer = setTimeout(() => { const b = marksBody; marksBody = null; if (b) api('/api/marks', b).catch(() => {}); }, 600);
 }

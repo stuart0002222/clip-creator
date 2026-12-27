@@ -33,6 +33,8 @@ pub struct Cfg {
     pub auto_next: bool,
     /// How many moments to suggest: off, few, normal or many.
     pub suggest: String,
+    /// How many seconds before the peak a suggested moment is placed (5 to 10).
+    pub suggest_before: f64,
     pub lib_sort: String,
     pub lib_filter: String,
     pub lib_scroll: f64,
@@ -102,6 +104,7 @@ impl Default for Cfg {
             muted: false,
             auto_next: false,
             suggest: "normal".into(),
+            suggest_before: 8.0,
             lib_sort: "new".into(),
             lib_filter: "all".into(),
             lib_scroll: 0.0,
@@ -208,6 +211,9 @@ impl Cfg {
         if let Some(x) = vstr(&v["Suggest"]) {
             c.suggest = x;
         }
+        if let Some(x) = vnum(&v["SuggestBefore"]) {
+            c.suggest_before = x.clamp(5.0, 10.0);
+        }
         if let Some(x) = vstr(&v["LibSort"]) {
             c.lib_sort = x;
         }
@@ -297,7 +303,7 @@ impl Cfg {
             "ImmichUrl": self.immich_url, "ImmichKey": self.immich_key, "ImmichAlbum": self.immich_album,
             "View": self.view, "ThumbSize": self.thumb_size, "Shortcuts": self.shortcuts,
             "MarkerBefore": self.marker_before, "MarkerAfter": self.marker_after,
-            "Volume": self.volume, "Muted": self.muted, "AutoNext": self.auto_next, "Suggest": self.suggest,
+            "Volume": self.volume, "Muted": self.muted, "AutoNext": self.auto_next, "Suggest": self.suggest, "SuggestBefore": self.suggest_before,
             "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg,
             "DateOrder": self.date_order, "NameTemplate": self.name_template, "TimeZone": self.time_zone,
             "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "TranscribeNewSince": self.tr_new_since, "WhisperDir": self.whisper_dir,
@@ -359,7 +365,7 @@ pub fn get_state() -> Value {
         "replace": c.replace, "upload": c.upload, "keepLocal": c.keep_local, "remux": c.remux,
         "view": c.view, "thumbSize": c.thumb_size,
         "shortcuts": c.shortcuts, "markerBefore": c.marker_before, "markerAfter": c.marker_after,
-        "volume": c.volume, "muted": c.muted, "autoNext": c.auto_next, "suggest": c.suggest,
+        "volume": c.volume, "muted": c.muted, "autoNext": c.auto_next, "suggest": c.suggest, "suggestBefore": c.suggest_before,
         "libSort": c.lib_sort, "libFilter": c.lib_filter, "libScroll": c.lib_scroll, "prepBg": c.prep_bg,
         "immichUrl": c.immich_url, "immichAlbum": c.immich_album, "immichHasKey": !c.immich_key.is_empty(),
         "immichConfigured": !c.immich_url.is_empty() && !c.immich_key.is_empty(),

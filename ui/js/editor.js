@@ -11,7 +11,7 @@ function resetPlayer() {
   resetTracks();
   S.marksLoaded = false;
   S.duration = 0; S.kf = []; S.segs = []; clearSecSel(); S.playSections = false;
-  S.markers = []; S.suggested = []; S.handled = []; S.sugSel = null; $('#sugNote').classList.add('hidden'); S.strip = null; S.waves = []; showTrackWave(); S.undo = []; S.redo = [];
+  S.markers = []; S.suggested = []; S.handled = []; S.kept = []; S.sugSel = null; $('#sugNote').classList.add('hidden'); S.strip = null; S.waves = []; showTrackWave(); S.undo = []; S.redo = [];
   bgDirty(); dirtySegs = true; renderList(); renderMarkers(); updateUndoButtons(); updateSpeed();
   showOverlay('Open a recording from the Library.', null);
 }
@@ -56,6 +56,7 @@ async function openFile(path) {
       }
       S.markers = toArr(mk.markers).map(Number).filter(t => t >= 0 && t <= S.duration).sort((p, q) => p - q);
       S.handled = toArr(mk.handled).map(Number).filter(isFinite);
+      S.kept = toArr(mk.kept).filter(k => Array.isArray(k) && k.length === 2);
     }
     S.marksLoaded = true;
     renderList(); renderMarkers();
