@@ -7,6 +7,7 @@
 //! What's already there stays as it is: the setting only decides about new transcripts. Hold
 //! `checker::FILES` while changing anything.
 
+use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -75,6 +76,17 @@ pub fn read(out: &str, tail: &str) -> Option<Vec<u8>> {
 pub fn exists(out: &str, tail: &str) -> bool {
     let p = zip_for(out);
     loose_for(out, tail).is_file() || (p.is_file() && unzip(&p).is_ok_and(|f| f.iter().any(|(n, _)| *n == inside(out, tail))))
+}
+
+/// Everything a video has, by tail. Opens a zip only once.
+pub fn gather(out: &str) -> HashMap<String, Vec<u8>> {
+    let start = format!("{}.", file_name(out));
+    let mut all: HashMap<String, Vec<u8>> = TAILS.iter().filter_map(|t| Some((t.to_string(), std::fs::read(loose_for(out, t)).ok()?))).collect();
+    if zip_for(out).is_file() {
+        let zipped = unzip(&zip_for(out)).unwrap_or_default();
+        all.extend(zipped.into_iter().filter_map(|(n, b)| Some((n.strip_prefix(&start)?.to_string(), b))));
+    }
+    all
 }
 
 /// Every file a video has, with its name.

@@ -19,6 +19,8 @@ pub struct Paths {
     /// Exports kept only until Immich confirms the upload ("Immich only"). Unlike work_dir,
     /// this is not cleared at startup, so a clip waiting to upload survives a restart.
     pub pending_dir: PathBuf,
+    /// Immich-only clips whose transcript hasn't been checked yet.
+    pub keep_dir: PathBuf,
     /// Sound copied out of Immich-only clips, until it's transcribed. Also kept over restarts.
     pub sound_dir: PathBuf,
     pub settings: PathBuf,
@@ -53,7 +55,8 @@ pub fn paths() -> &'static Paths {
         let work_dir = std::env::temp_dir().join("ClipCreatorApp");
         let pending_dir = local.join("waiting-for-immich");
         let sound_dir = local.join("waiting-for-whisper");
-        for d in [&data_dir, &thumb_dir, &work_dir, &pending_dir, &sound_dir] {
+        let keep_dir = local.join("waiting-to-be-checked");
+        for d in [&data_dir, &thumb_dir, &work_dir, &pending_dir, &sound_dir, &keep_dir] {
             let _ = std::fs::create_dir_all(d);
         }
         Paths {
@@ -65,6 +68,7 @@ pub fn paths() -> &'static Paths {
             thumb_dir,
             pending_dir,
             sound_dir,
+            keep_dir,
             work_dir,
         }
     })

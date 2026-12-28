@@ -108,12 +108,13 @@ function updateQueueChips() {
   const waiting = c.waiting + c.upWaiting;
   if (waiting) parts.push(waiting + ' waiting');
   if (c.failed) parts.push(c.failed + ' failed');
-  const transcripts = typeof TR !== 'undefined' ? trChip() : '';
-  if (transcripts) parts.push(transcripts);
-  $('#qsummary').textContent = active || transcripts ? parts.join(' · ') : (QS.jobs.length ? 'All done' : '');
+  $('#qsummary').textContent = active ? parts.join(' · ') : (QS.jobs.length ? 'All done' : '');
   const chip = $('#queueChip');
-  chip.classList.toggle('hidden', !parts.length || UI.screen === 'queue');
-  chip.textContent = parts.join(' · ');
+  // what the screen that's open shows anyway is left out
+  const queue = UI.screen === 'queue' ? [] : parts, transcripts = UI.screen === 'transcripts' ? '' : trChip();
+  chip.dataset.to = queue.length ? 'queue' : 'transcripts';
+  chip.textContent = [...queue, transcripts].filter(Boolean).join(' · ');
+  chip.classList.toggle('hidden', !chip.textContent);
 }
 async function pollQueue() {
   let q; try { q = await api('/api/queue'); } catch (e) { return; }
@@ -123,7 +124,7 @@ async function pollQueue() {
     const sig = JSON.stringify(QS.jobs) + QS.outputFree;
     if (sig !== QS.sig) { QS.sig = sig; renderQueue(); }
   }
-  updateQueueChips();
+  updateQueueChips(); csQueue();
   queueFinishedCheck();
   // when exports finish, the library's badges change
   const done = QS.jobs.filter(j => j.state === 'done').length + QS.jobs.filter(j => j.uploadState === 'done').length;

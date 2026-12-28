@@ -110,7 +110,7 @@ const LIB_KEYS = [
   ['F5', 'Refresh'],
 ];
 const APP_KEYS = [
-  ['Ctrl+1', 'Library'], ['Ctrl+2', 'Editor'], ['Ctrl+3', 'Queue'],
+  ['Ctrl+1', 'Library'], ['Ctrl+2', 'Editor'], ['Ctrl+3', 'Transcripts'], ['Ctrl+4', 'Queue'],
   ['Ctrl+,', 'Settings'], ['F1 / ?', 'This list'],
   ['Esc', 'Go back one step: close a menu or window, clear the selection, then back to the library'],
 ];
@@ -121,7 +121,7 @@ function openHelp() {
   $('#helpBody').innerHTML =
     `<div class="hcol"><h4>Anywhere</h4>${APP_KEYS.map(([k, l]) => row(keyCaps(k), l)).join('')}` +
     `<h4>Library</h4>${LIB_KEYS.map(([k, l]) => row(keyCaps(k), l)).join('')}</div>` +
-    `<div class="hcol"><h4>Editor</h4>${ed}<h4>Transcript view</h4>${CK_KEYS.map(([k, l]) => row(`<kbd>${esc(k)}</kbd>`, l)).join('')}</div>`;
+    `<div class="hcol"><h4>Editor</h4>${ed}<h4>Transcripts</h4>${CK_KEYS.map(([k, l]) => row(`<kbd>${esc(k)}</kbd>`, l)).join('')}</div>`;
   openModal('#helpModal');
 }
 $('#helpBtn').onclick = openHelp;
@@ -154,7 +154,9 @@ document.addEventListener('keydown', e => {
   if (ctrl && !e.shiftKey && !e.altKey) {
     if (k === '1') { e.preventDefault(); $('#tabLib').click(); return; }
     if (k === '2') { e.preventDefault(); if (S.file) showScreen('editor'); return; }
-    if (k === '3') { e.preventDefault(); showScreen('queue'); return; }
+    if (k === '3') { e.preventDefault(); showScreen('transcripts'); return; }
+    if (k === '4') { e.preventDefault(); showScreen('queue'); return; }
+    if (k === 'f' && UI.screen === 'transcripts') { e.preventDefault(); $('#svQ').focus(); $('#svQ').select(); return; }
     if (k === ',') { e.preventDefault(); openSettings(); return; }
   }
 });
