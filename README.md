@@ -164,6 +164,10 @@ queue.
   is off.
 - Messages and Undo appear at the top of the window, so they never cover the timeline.
 
+**DaVinci Resolve** (draft, needs Resolve Studio)
+- A script for Resolve that puts your clips on a timeline and turns their transcripts into captions. See
+  [`resolve/README.md`](resolve/README.md).
+
 ## One-time setup
 
 Run these in PowerShell or Windows Terminal.
