@@ -57,6 +57,7 @@
 
   <!-- ================= EDITOR ================= -->
   <section class="screen hidden" id="editor">
+    <div class="edmain">
     <div class="stage">
       <video id="video" preload="auto" crossorigin="anonymous"></video>
       <canvas id="fxCanvas" class="hidden"></canvas>
@@ -66,6 +67,7 @@
         <span class="chip" id="prepChip"></span>
         <select id="trackSel" class="hidden" title="Audio track to listen to"></select>
         <span class="vol glass"><button class="round" id="muteBtn" title="Mute" aria-label="Mute"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></button><input type="range" id="vol" min="0" max="1" step="0.02" title="Volume" aria-label="Volume"></span>
+        <button class="pillbtn glass" id="ewBtn" aria-pressed="true"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
         <button class="round glass" id="fsBtn" title="Full screen" aria-label="Full screen"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
         <button class="round glass danger" id="delRec" title="Send this recording to the Recycle Bin" aria-label="Delete recording"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M18 7l-.9 12.5a1.6 1.6 0 0 1-1.6 1.5H8.5a1.6 1.6 0 0 1-1.6-1.5L6 7M10 11v6M14 11v6"/></svg></button>
       </div>
@@ -81,6 +83,11 @@
         <div class="bar hidden" id="ovBarWrap"><div id="ovBar"></div></div>
         <div class="muted small" id="ovSub"></div>
       </div>
+    </div>
+    <aside class="edwords hidden" id="edWords" aria-label="Transcript">
+      <div class="ewbar"><b>Transcript</b><button class="linkbtn hidden" id="ewOpen" title="Show it in the Transcripts tab">Open</button><button class="round" id="ewClose" title="Hide the transcript" aria-label="Hide the transcript"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+      <div id="ewList"></div>
+    </aside>
     </div>
     <div class="dock">
     <div class="controls">
@@ -405,6 +412,7 @@
 <script src="js/checker.js"></script>
 <script src="js/said.js"></script>
 <script src="js/checkstep.js"></script>
+<script src="js/edwords.js"></script>
 <script src="js/voices.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/player.js"></script>

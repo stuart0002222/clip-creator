@@ -433,14 +433,15 @@ pub fn video(out: &str) -> Option<String> {
 }
 
 /// What the window needs to show one. A whole recording comes with its lines, to read and not to change.
-pub fn open(out: &str) -> Value {
+/// `lines` = a clip as well, for beside the video in the editor.
+pub fn open(out: &str, lines: bool) -> Value {
     let whole = {
         let _one = lock(&ONE);
         places().iter().find(|p| same(&p.out, out)).is_some_and(|p| p.whole)
     };
     let video = video(out);
     let mut v = json!({ "out": out, "whole": whole, "video": video, "kept": video.as_deref().is_some_and(|c| in_keep_dir(c) || in_pending_dir(c)) });
-    if whole {
+    if whole || lines {
         let d = crate::checker::digest(&store::gather(out), false).unwrap_or_default();
         v["length"] = json!(d.duration);
         v["lines"] = d.lines.iter().map(|l| json!({ "start": l.start, "end": l.end, "role": l.role, "speaker": l.speaker, "text": l.text })).collect();

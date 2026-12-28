@@ -57,6 +57,7 @@ async function init() {
   applyImmichState();
   $('#toolsBanner').classList.toggle('hidden', !!cfg.toolsOk);
   loadKeys(cfg.shortcuts);
+  ewShow();
   AU.vol = Math.max(0, Math.min(1, cfg.volume ?? 1)); AU.muted = !!cfg.muted; applyAudio(); showVolume();
   AN.on = !!cfg.autoNext; showAutoNext(); $('#sugLevel').value = cfg.suggest || 'normal';
   updateUndoButtons();
