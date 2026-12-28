@@ -1,0 +1,16 @@
+[package]
+name = "clip-voices"
+version = "1.7.0"
+description = "Clip Creator's voice program: finds who speaks when, and makes voiceprints"
+edition = "2021"
+license = "MIT"
+
+[[bin]]
+name = "clip-voices"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+# "shared": its Windows files are built with another C runtime than Rust programs use, which only
+# goes together when they're in DLLs of their own
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }

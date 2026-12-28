@@ -6,7 +6,10 @@
 //! says where).
 //!
 //! With "second opinion" on, a clip then goes to a second lane for Parakeet. That runs on the
-//! processor, so Whisper gets on with the next clip meanwhile. A clip is done when both are.
+//! processor, so Whisper gets on with the next clip meanwhile.
+//!
+//! With speaker recognition on, it then goes to a third lane, which works out who said what
+//! (voices.rs). A clip is done when all of them are.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -64,6 +67,8 @@ pub struct Job {
     pub later: bool,
     /// Whisper has finished, and it's Parakeet's turn.
     pub second: bool,
+    /// The words are done, and it's the turn of who said them.
+    pub voices: bool,
     /// The clip itself is gone, only its sound was kept.
     pub sound_only: bool,
     /// How much later the video starts than the sound, and how long it is (sound_only).
@@ -115,7 +120,7 @@ pub fn save() {
         .map(|(j, _)| {
             let j = lock(j);
             json!({
-                "Id": j.id, "Clip": j.clip, "Name": j.name, "Out": j.out, "Twin": j.twin, "TwinOut": j.twin_out, "Later": j.later, "Second": j.second,
+                "Id": j.id, "Clip": j.clip, "Name": j.name, "Out": j.out, "Twin": j.twin, "TwinOut": j.twin_out, "Later": j.later, "Second": j.second, "Voices": j.voices,
                 "Parts": j.parts.iter().map(|p| json!({ "Track": p.track, "Done": p.done, "Second": p.second, "Sound": p.sound, "Problem": p.problem })).collect::<Vec<_>>(),
                 "Redo": j.redo, "ReplaceEdits": j.replace_edits, "Now": j.now, "SoundOnly": j.sound_only, "Shift": j.shift, "Duration": j.duration,
                 "Created": j.created, "State": if j.state == "working" { "waiting" } else { &j.state }, "Error": j.error, "Note": j.note,
@@ -157,6 +162,7 @@ pub fn load() {
                 twin_out: s("TwinOut"),
                 later: b("Later"),
                 second: b("Second"),
+                voices: b("Voices"),
                 parts: [part(0), part(1)],
                 redo: b("Redo"),
                 replace_edits: b("ReplaceEdits"),
@@ -519,8 +525,9 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool, replace_edits: bool) 
             let made = |role: &str| store::exists(&j.out, &format!("{role}.json"));
             tracks[i] > 0 && !(made(ROLES[i]) && (!second || made(&second_role(ROLES[i]))))
         });
-        let all_kept = !second && (0..2).all(|i| tracks[i] == 0 || j.parts[i].done);
-        if (!redo && !missing) || (redo && all_kept) {
+        let unnamed = crate::voices::wanted() && wants_voices(&j);
+        let all_kept = !second && !unnamed && (0..2).all(|i| tracks[i] == 0 || j.parts[i].done);
+        if (!redo && !missing && !unnamed) || (redo && all_kept) {
             skipped += 1;
             continue;
         }
@@ -587,6 +594,7 @@ pub fn scan(clips: &[String]) -> Value {
             let name = file_name(c);
             let has = |r: &str| store::exists(&out, &format!("{r}.json"));
             json!({ "path": c, "name": name, "mic": has("mic"), "discord": has("discord"),
+                "speakers": !crate::voices::wanted() || ROLES.iter().all(|r| !has(r) || crate::checker::has_speakers(&out, r)),
                 "corrected": ROLES.iter().filter(|r| crate::checker::corrected(&out, r)).collect::<Vec<_>>() })
         })
         .collect();
@@ -694,7 +702,7 @@ fn keep_sound(t: &mut Job) -> Result<(), String> {
 
 /// How long after the file's own start the video starts (ffmpeg counts the sound from the
 /// file's start), and how long the video is.
-fn video_times(file: &str) -> Result<(f64, f64), String> {
+pub fn video_times(file: &str) -> Result<(f64, f64), String> {
     let r = run_tool(
         &ffprobe()?,
         &[
@@ -722,7 +730,7 @@ fn video_times(file: &str) -> Result<(f64, f64), String> {
 
 /// Copies one audio track (and only that one) into a file for Whisper: 16 kHz mono. Gaps in it,
 /// and a late start, are filled with silence so its times stay right.
-fn copy_sound(
+pub fn copy_sound(
     clip: &str,
     track: i64,
     count: usize,
@@ -778,13 +786,13 @@ const GAME_CHECK: Duration = Duration::from_secs(3);
 const CANCELED: &str = "\u{1}canceled";
 const PAUSED: &str = "\u{1}paused";
 
-/// The next clip for Whisper, or for Parakeet (`second`).
-fn next(second: bool) -> Option<(JobRef, Arc<AtomicBool>)> {
+/// The next clip for Whisper, for Parakeet (`second`), or for finding out who's talking (`voices`).
+fn next(second: bool, voices: bool) -> Option<(JobRef, Arc<AtomicBool>)> {
     snapshot()
         .into_iter()
         .filter(|(j, _)| {
             let j = lock(j);
-            j.state == "waiting" && j.second == second
+            j.state == "waiting" && j.voices == voices && (voices || j.second == second)
         })
         // the first of the most urgent ones
         .min_by_key(|(j, _)| {
@@ -826,7 +834,7 @@ fn work(second: bool) {
     };
     while !stopping() {
         set_loaded(second, whisper.is_some());
-        let Some((jr, cancel)) = next(second) else {
+        let Some((jr, cancel)) = next(second, false) else {
             whisper = None; // nothing left to do: this frees its memory
             if !snapshot().iter().any(|(j, _)| lock(j).state == "waiting") {
                 set_game(None);
@@ -844,7 +852,7 @@ fn work(second: bool) {
             // it was switched off or removed since: Whisper's transcripts are what there is
             let mut j = lock(&jr);
             j.second = false;
-            finish(&mut j);
+            move_on(&mut j);
             drop(j);
             save();
             continue;
@@ -898,7 +906,7 @@ fn work(second: bool) {
                 if more {
                     j.state = "waiting".into();
                 } else {
-                    finish(&mut j);
+                    move_on(&mut j);
                 }
             }
         }
@@ -907,7 +915,139 @@ fn work(second: bool) {
     }
 }
 
+/// The words are done. Then it's time for who said them, if that's wanted.
+fn move_on(j: &mut Job) {
+    j.second = false;
+    j.voices = crate::voices::wanted() && wants_voices(j);
+    if j.voices {
+        j.state = "waiting".into();
+    } else {
+        finish(j);
+    }
+}
+
+/// Is there a transcript that doesn't say who's talking?
+fn wants_voices(j: &Job) -> bool {
+    ROLES.iter().any(|r| store::exists(&j.out, &format!("{r}.json")) && !crate::checker::has_speakers(&j.out, r))
+}
+
+/// Finds out who said what, with a program of its own. It never holds up the other lanes, and
+/// trouble here only leaves a note: the transcripts are already there.
+pub fn voices_lane() {
+    LOW_PRIORITY.with(|l| l.set(true));
+    let mut program = None;
+    let nap = |n: u32| {
+        for _ in 0..n * 4 {
+            if !stopping() {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+    };
+    crate::voices::tidy();
+    while !stopping() {
+        let Some((jr, cancel)) = next(false, true) else {
+            program = None;
+            nap(1);
+            continue;
+        };
+        if !crate::voices::wanted() {
+            // switched off since
+            let mut j = lock(&jr);
+            j.voices = false;
+            finish(&mut j);
+            drop(j);
+            save();
+            continue;
+        }
+        if crate::voicetest::running() || (!lock(&jr).now && set_game(crate::games::running())) {
+            program = None;
+            nap(2);
+            continue;
+        }
+        set_game(None);
+        {
+            let mut j = lock(&jr);
+            if j.state != "waiting" {
+                continue;
+            }
+            j.state = "working".into();
+            j.phase = "Finding out who's talking".into();
+            j.progress = 0.0;
+        }
+        cancel.store(false, Ordering::SeqCst);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_voices(&jr, &cancel, &mut program)))
+            .unwrap_or_else(|_| Err("it stopped unexpectedly".into()));
+        if r.is_err() {
+            program = None;
+        }
+        let trouble = match r {
+            Err(e) if e == CANCELED => {
+                lock(&jr).state = "canceled".into();
+                None
+            }
+            Err(e) if e == PAUSED || stopping() => {
+                lock(&jr).state = "waiting".into();
+                None
+            }
+            Err(e) => Some(format!("couldn't find out who's talking: {e}")),
+            Ok(()) => Some(String::new()),
+        };
+        if let Some(note) = trouble {
+            if !note.is_empty() {
+                add_note(&jr, &note);
+            }
+            let mut j = lock(&jr);
+            j.voices = false;
+            finish(&mut j);
+        }
+        {
+            let mut j = lock(&jr);
+            j.phase.clear();
+            j.progress = 0.0;
+        }
+        save();
+    }
+}
+
+fn run_voices(jr: &JobRef, cancel: &AtomicBool, program: &mut Option<crate::voices::Program>) -> Result<(), String> {
+    let mut job = lock(jr).clone();
+    if job.parts[1].track == 0 {
+        // only the microphone was done now, and Discord was before
+        job.parts[1].track = lock(&st().cfg).tr_discord;
+    }
+    let go = keep_going(jr, cancel);
+    let made = |r: &str| store::exists(&job.out, &format!("{r}.json"));
+    // files that were replaced while this waited, or an HDR copy without transcripts, are left out
+    let outs: Vec<String> = places(&job).into_iter().map(|p| p.0).filter(|o| ROLES.iter().any(|r| store::exists(o, &format!("{r}.json")))).collect();
+    let own = paths().work_dir.join(format!("voices-{}.pcm", job.id));
+    let r = (|| {
+        let listen = made(ROLES[1]) && job.parts[1].track > 0;
+        let (sound, shift) = if listen {
+            let s = Source::of(&job)?;
+            (Some(s.sound(&job, 1, own.clone(), &go)?), s.shift)
+        } else {
+            (None, 0.0)
+        };
+        if made(ROLES[1]) && !listen {
+            return Err("it isn't known which audio track is Discord".into());
+        }
+        let work = crate::voices::Work {
+            outs,
+            name: job.name.clone(),
+            video: if job.sound_only { String::new() } else { job.clip.clone() },
+            track: job.parts[1].track,
+            sound: sound.as_deref(),
+            shift,
+        };
+        crate::voices::label_clip(work, program, &|p| lock(jr).progress = p, &go)
+    })();
+    let _ = std::fs::remove_file(&own);
+    r
+}
+
 fn finish(j: &mut Job) {
+    // the sound that was kept for this has been used
+    j.parts.iter().filter(|p| p.done).for_each(drop_part_sound);
     j.state = if j.error.is_empty() { "done" } else { "failed" }.into();
 }
 
@@ -1041,8 +1181,8 @@ fn run(
         let _ = std::fs::remove_file(&own);
         match result {
             Ok(()) => {
-                // Parakeet needs the sound that was kept as well
-                if !second {
+                // Parakeet and the voices need the sound that was kept as well
+                if !second && !crate::voices::wanted() {
                     drop_part_sound(part);
                 }
             }
@@ -1108,7 +1248,9 @@ fn run_second(jr: &JobRef, cancel: &AtomicBool, parakeet: &mut Option<Whisper>) 
             Ok(()) => {}
         }
         lock(jr).parts[i].second = true;
-        drop_part_sound(&job.parts[i]);
+        if !crate::voices::wanted() {
+            drop_part_sound(&job.parts[i]);
+        }
         save();
     }
     Ok(())
@@ -1180,6 +1322,9 @@ fn write(
         if second.is_none() {
             // it belonged to the transcript that's being replaced
             changes.push((&original, None));
+            if ROLES.iter().any(|r| crate::checker::has_speakers(&out, r)) {
+                changes.push((store::REPORT, None));
+            }
         }
         store::change(&out, &changes)?;
     }
@@ -1216,7 +1361,7 @@ pub fn view() -> Value {
                 .next();
             json!({
                 "id": j.id, "clip": j.clip, "name": j.name, "state": j.state, "error": j.error, "note": j.note,
-                "phase": j.phase, "progress": round3(j.progress), "now": j.now, "second": j.second, "soundOnly": j.sound_only,
+                "phase": j.phase, "progress": round3(j.progress), "now": j.now, "second": j.second, "voices": j.voices, "soundOnly": j.sound_only,
                 "mic": j.parts[0].track, "discord": j.parts[1].track,
                 "micDone": j.parts[0].done, "discordDone": j.parts[1].done,
                 "file": made, "out": j.out, "canRedo": !j.sound_only,
@@ -1310,6 +1455,7 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
             }
             j.replace_edits = replace_edits;
             j.second = false;
+            j.voices = false;
             for i in 0..2 {
                 // corrected ones stay, unless they're to be replaced
                 let kept = !replace_edits && j.parts[i].track > 0 && has_corrections(&j, ROLES[i]);

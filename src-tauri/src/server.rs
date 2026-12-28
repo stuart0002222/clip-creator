@@ -28,6 +28,7 @@ pub const UI_FILES: &[(&str, &str)] = &[
     ("/js/immich.js", include_str!("../../ui/js/immich.js")),
     ("/js/transcripts.js", include_str!("../../ui/js/transcripts.js")),
     ("/js/checker.js", include_str!("../../ui/js/checker.js")),
+    ("/js/voices.js", include_str!("../../ui/js/voices.js")),
     ("/js/settings.js", include_str!("../../ui/js/settings.js")),
     ("/js/hdrfix.js", include_str!("../../ui/js/hdrfix.js")),
     ("/js/player.js", include_str!("../../ui/js/player.js")),

@@ -76,6 +76,15 @@ pub struct Cfg {
     pub tr_not_games: Vec<String>,
     /// Names to choose from in the transcript checker.
     pub tr_friends: Vec<String>,
+    /// Say who's talking in the Discord transcripts (see voices.rs).
+    pub tr_voices: bool,
+    /// The name for the microphone.
+    pub tr_me: String,
+    /// How sure it must be of a name, 0.5 to 0.99. Below that it's "unsure".
+    pub tr_sure: f64,
+    pub tr_voice_model: String,
+    /// Where the voices were last kept (see voices::root).
+    pub voices_dir: String,
     /// Where Whisper was last installed (see whisper::root).
     pub whisper_dir: String,
 }
@@ -126,6 +135,11 @@ impl Default for Cfg {
             tr_open: false,
             tr_open_folder: String::new(),
             tr_second: false,
+            tr_voices: true,
+            tr_me: "Stuart".into(),
+            tr_sure: 0.9,
+            tr_voice_model: crate::voices::MODELS[0].id.into(),
+            voices_dir: String::new(),
             tr_mic: 0,
             tr_discord: 0,
             tr_model: crate::whisper::MODELS[0].into(),
@@ -254,6 +268,9 @@ impl Cfg {
         if let Some(x) = vstr(&v["WhisperDir"]) {
             c.whisper_dir = x;
         }
+        if let Some(x) = vstr(&v["VoicesDir"]) {
+            c.voices_dir = x;
+        }
         c
     }
     /// The transcript settings, from the settings file or the window. What's missing stays.
@@ -267,6 +284,7 @@ impl Cfg {
             ("second", &mut self.tr_second),
             ("zip", &mut self.tr_zip),
             ("clearOld", &mut self.tr_clear),
+            ("voices", &mut self.tr_voices),
         ] {
             if let Some(x) = vbool(&v[k]) {
                 *to = x;
@@ -282,6 +300,15 @@ impl Cfg {
         }
         if let Some(x) = vstr(&v["gpu"]).filter(|x| TR_GPU.contains(&x.as_str())) {
             self.tr_gpu = x;
+        }
+        if let Some(x) = vstr(&v["me"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) {
+            self.tr_me = x;
+        }
+        if let Some(x) = vnum(&v["sure"]) {
+            self.tr_sure = x.clamp(0.5, 0.99);
+        }
+        if let Some(x) = vstr(&v["voiceModel"]).filter(|x| crate::voices::MODELS.iter().any(|m| m.id == x)) {
+            self.tr_voice_model = x;
         }
         if let Some(x) = vstr(&v["words"]) {
             self.tr_words = x;
@@ -308,6 +335,7 @@ impl Cfg {
             "model": self.tr_model, "words": self.tr_words, "wordsOn": self.tr_words_on, "srt": self.tr_srt,
             "gpu": self.tr_gpu, "folder": self.tr_folder, "zip": self.tr_zip, "clearOld": self.tr_clear,
             "games": self.tr_games, "notGames": self.tr_not_games, "friends": self.tr_friends,
+            "voices": self.tr_voices, "me": self.tr_me, "sure": self.tr_sure, "voiceModel": self.tr_voice_model,
         })
     }
     fn to_json(&self) -> Value {
@@ -320,7 +348,7 @@ impl Cfg {
             "Volume": self.volume, "Muted": self.muted, "AutoNext": self.auto_next, "Suggest": self.suggest, "SuggestBefore": self.suggest_before,
             "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg,
             "DateOrder": self.date_order, "NameTemplate": self.name_template, "TimeZone": self.time_zone,
-            "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "WhisperDir": self.whisper_dir,
+            "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "WhisperDir": self.whisper_dir, "VoicesDir": self.voices_dir,
         })
     }
     pub fn save(&self) {

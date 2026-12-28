@@ -260,6 +260,10 @@ const KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Did Clip Creator write this file, and is it still as it was? `all` has the files it came with.
 fn ours(tail: &str, data: &[u8], all: &HashMap<String, Vec<u8>>) -> bool {
+    if tail == store::REPORT {
+        let main: Vec<Vec<u8>> = ROLES.iter().filter_map(|r| all.get(&format!("{r}.json")).cloned()).collect();
+        return crate::checker::report_of(&main).as_bytes() == data;
+    }
     let (role, kind) = tail.split_once('.').unwrap_or_default();
     if kind == "srt" {
         // one that was edited isn't
@@ -418,7 +422,10 @@ mod tests {
         put("loose.mic.json", &mic);
         put("loose.mic.parakeet.json", &second);
         put("loose.mic.srt", &srt);
-        put("zipped.zip", &zip(&[("zipped.mic.json", &mic), ("zipped.mic.parakeet.json", &second), ("zipped.mic.srt", &srt)]));
+        let report = crate::checker::report_of(&[mic.clone()]).into_bytes();
+        put("zipped.zip", &zip(&[("zipped.mic.json", &mic), ("zipped.mic.parakeet.json", &second), ("zipped.mic.srt", &srt), ("zipped.transcript.txt", &report)]));
+        put("myreport.mic.json", &mic);
+        put("myreport.transcript.txt", b"my own notes");
         // these stay
         put("fixed.mic.json", &fixed);
         put("fixed.mic.original.json", &mic);

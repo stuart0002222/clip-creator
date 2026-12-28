@@ -14,10 +14,12 @@ use crate::app::lock;
 use crate::util::*;
 
 /// Every file that can belong to a video.
-pub const TAILS: [&str; 8] = [
+pub const TAILS: [&str; 9] = [
     "mic.json", "mic.original.json", "mic.parakeet.json", "mic.srt",
-    "discord.json", "discord.original.json", "discord.parakeet.json", "discord.srt",
+    "discord.json", "discord.original.json", "discord.parakeet.json", "discord.srt", REPORT,
 ];
+/// The readable report of both tracks, with who said each line.
+pub const REPORT: &str = "transcript.txt";
 
 pub fn zip_for(out: &str) -> PathBuf {
     PathBuf::from(format!("{out}.zip"))

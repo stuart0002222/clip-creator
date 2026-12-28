@@ -1,5 +1,6 @@
 [workspace]
-members = ["src-tauri"]
+members = ["src-tauri", "voices"]
+default-members = ["src-tauri"]
 resolver = "2"
 exclude = ["vendor"]
 

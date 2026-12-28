@@ -71,6 +71,7 @@ async function init() {
   await files;
   pollQueueSoon(0);
   pollTranscriptsSoon(0);
+  pollVoicesSoon(0);
   if (cfg.openPath) openFile(cfg.openPath);
   setInterval(() => api('/api/heartbeat', {}, 10000).catch(() => {}), 20000);
 }
