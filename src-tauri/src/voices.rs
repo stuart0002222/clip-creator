@@ -636,7 +636,13 @@ fn people(b: &[Voice]) -> Vec<Voice> {
 }
 
 fn all_known(v: &[Voice], model: &str) -> Vec<Known> {
-    v.iter().filter_map(|v| v.known(model)).collect()
+    v.iter()
+        .filter_map(|v| {
+            let mut k = v.known(model)?;
+            k.unnamed = v.name.is_empty();
+            Some(k)
+        })
+        .collect()
 }
 
 /// Samples saved with another model get a voiceprint from this one, from their sound.
@@ -738,8 +744,9 @@ pub fn label_clip(w: Work, p: &mut Option<Program>, show: &dyn Fn(f64), go: Go) 
         listen(prog, m, sound, &on_sound, show, go)?
     };
     let mut c = Clip { outs: w.outs, name: w.name, video: w.video, track: w.track, model: m.id.into(), lines, parts, voices };
-    let known_people = people(&book());
-    let labels = pieces(&c, &known_people, &all_known(&known_people, m.id), sure);
+    let all = book();
+    let known_people = people(&all);
+    let labels = pieces(&c, &known_people, &all_known(&all, m.id), sure);
     let mut cut = false;
     for out in &c.outs {
         cut = checker::label(out, &me, &c.lines, &labels, true, None)?;
@@ -797,7 +804,7 @@ fn remember_strangers(c: &Clip, pcm: &[u8], sure: f64) -> Res<()> {
         Ok(())
     })?;
     let b = book();
-    let found = who(&c.parts, &c.voices, &all_known(&people(&b), &c.model), w, sure);
+    let found = who(&c.parts, &c.voices, &all_known(&b, &c.model), w, sure);
     for (i, (print, secs)) in c.voices.iter().enumerate() {
         let mine: Vec<usize> = (0..c.parts.len()).filter(|k| c.parts[*k].voice == Some(i) && c.parts[*k].sample()).collect();
         let said: f64 = mine.iter().map(|k| c.parts[*k].secs()).sum();
@@ -855,8 +862,9 @@ pub fn check_again(renamed: Option<(String, String)>) {
 
 fn again(c: &Clip, renamed: Option<&(String, String)>) -> Res<()> {
     let (me, sure) = me_and_sure();
-    let known_people = people(&book());
-    let found = pieces(c, &known_people, &all_known(&known_people, &c.model), sure);
+    let all = book();
+    let known_people = people(&all);
+    let found = pieces(c, &known_people, &all_known(&all, &c.model), sure);
     let usable = known_people.iter().any(|v| v.known(&c.model).is_some());
     for out in &c.outs {
         if !crate::store::exists(out, "discord.json") {
@@ -879,22 +887,6 @@ fn again(c: &Clip, renamed: Option<&(String, String)>) -> Res<()> {
         checker::label(out, &me, &c.lines, &labels, false, renamed.map(|r| (r.0.as_str(), r.1.as_str())))?;
     }
     Ok(())
-}
-
-/// Voices without a name that are recognised now don't need one any more.
-fn drop_recognised() {
-    let (m, sure) = (model(), me_and_sure().1);
-    let _ = change(|b| {
-        let known = all_known(&people(b), m.id);
-        b.retain(|v| {
-            let found = v.known(m.id).filter(|_| v.name.is_empty() && !v.skipped).and_then(|_| {
-                let p = middle(v.samples.iter().filter(|s| s.model == m.id).map(|s| (&s.print, 1.0)))?;
-                best(&p, 5.0, &known, &m.weights)
-            });
-            found.is_none_or(|f| f.sure < sure.max(0.8))
-        });
-        Ok(())
-    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -959,7 +951,6 @@ pub fn name(id: &str, name: &str) -> Res<Value> {
         Ok(name)
     })?;
     into_list(&name, "");
-    drop_recognised();
     check_again(None);
     Ok(json!({ "name": name }))
 }
@@ -1108,7 +1099,6 @@ pub fn learn(who: &str, picks: &[(String, usize)], instead: bool) -> Res<usize> 
         Ok(())
     })?;
     into_list(&who, "");
-    drop_recognised();
     if instead {
         check_again(None);
     }

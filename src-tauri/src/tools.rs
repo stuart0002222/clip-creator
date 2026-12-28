@@ -176,8 +176,11 @@ pub fn run_tool(
         .map(|l| l.trim())
         .filter(|l| !l.is_empty())
         .collect();
-    let err = lines[lines.len().saturating_sub(3)..].join(" ");
+    let mut err = lines[lines.len().saturating_sub(3)..].join(" ");
     let code = status.ok().and_then(|s| s.code()).unwrap_or(-1);
+    if code != 0 && err.is_empty() {
+        err = format!("it was stopped before it was done (code {code})");
+    }
     Ok(ToolOut { code, out, err })
 }
 

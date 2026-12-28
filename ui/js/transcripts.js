@@ -1,4 +1,4 @@
-// Clip Creator: Transcripts: the Queue's Transcripts tab, adding clips, and their settings.
+// Clip Creator: Transcripts: what's being transcribed, adding videos, and the settings.
 // (The files in this folder are loaded in order and share one scope; see index.html.)
 
 'use strict';
@@ -8,49 +8,27 @@ const TR_MODELS = { 'large-v3-turbo': ['large-v3-turbo (default)', '1.6 GB'], 'l
 const trSet = () => cfg.transcripts || {};
 const trActive = j => j.state === 'waiting' || j.state === 'working';
 
-// ---------- the Transcripts tab ----------
-function trPartLine(j) {
-  const one = (n, done, name) => n ? `${name}: track ${n}${done ? ' <span class="qok">&#10003;</span>' : ''}` : '';
-  return [one(j.mic, j.micDone, 'Mic'), one(j.discord, j.discordDone, 'Discord')].filter(Boolean).join(' · ');
+// ---------- what's being transcribed ----------
+// What one that isn't finished is doing, or waiting for.
+function trWaits(j) {
+  const v = TR.view || {};
+  if (j.state === 'working') return `${j.phase || 'Transcribing'}, ${Math.round(j.progress * 100)}%`;
+  if (j.second && !j.voices) return 'Waiting for the second opinion';
+  const game = v.game && !j.now ? `Waiting for ${v.game} to close` : '';
+  if (j.voices) return game || 'Waiting to find out who\'s talking';
+  if (v.whisper && !v.ready) return v.whisper.installing ? 'Waiting for Whisper to be installed' : 'Waiting for Whisper. It has to be set up in Settings';
+  return game || 'Waiting to be transcribed';
 }
-function trStateLine(j) {
-  if (j.state === 'working') return `${esc(j.phase || 'Working')} · ${Math.round(j.progress * 100)}%<div class="bar"><div style="width:${Math.round(j.progress * 100)}%"></div></div>`;
-  if (j.state === 'done') return '<span class="qok">Done</span>' + (j.note ? `<div class="qwarn">Check it: ${esc(j.note)}.</div>` : '');
-  if (j.state === 'failed') return `<span class="qerr">Failed: ${esc(j.error)}</span>`;
-  if (j.state === 'canceled') return '<span class="qmuted">Canceled</span>';
-  if (j.voices) return `<span class="qmuted">The words are done. Waiting to find out who's talking${TR.view && TR.view.game && !j.now ? ', after the game' : ''}</span>`;
-  if (j.second) return `<span class="qmuted">Whisper is done. Waiting for Parakeet's second opinion</span>`;
-  return `<span class="qmuted">Waiting${j.now ? ', starts even if a game is running' : ''}</span>`;
-}
-function trItemHTML(j) {
-  const btn = (act, label, cls) => `<button class="${cls || ''}" data-act="${act}" data-id="${j.id}">${label}</button>`;
-  const b = [];
-  if (j.state === 'waiting' && !j.now) b.push(btn('now', 'Transcribe now', 'primary'));
-  if (trActive(j)) b.push(btn('cancel', 'Cancel'));
-  if (j.state === 'failed' || j.state === 'canceled') b.push(btn('retry', 'Retry', 'primary'));
-  const fresh = j.file ? voIn(j.out).length : 0;
-  if (fresh) b.push(btn('voices', `${fresh} new voice${fresh > 1 ? 's' : ''}`, 'newvoice'));
-  if (j.file) b.push(btn('check', 'View transcript', j.state === 'done' ? 'primary' : ''));
-  if (j.file) b.push(btn('reveal', 'Show in folder'));
-  if (j.canRedo && !trActive(j)) b.push(btn('redo', 'Redo'));
-  if (j.state !== 'working') b.push(btn('remove', 'Remove'));
-  return `<div class="qitem ${j.state === 'failed' ? 'failed' : j.state === 'working' ? 'working' : ''}" data-id="${j.id}"><div class="qicon">&#8220;&#8221;</div>` +
-    `<div><div class="qtitle">${esc(j.name)}</div><div class="qsub">${trPartLine(j)}${j.soundOnly ? ' · Immich only' : ''}</div>` +
-    `<div class="trstate">${trStateLine(j)}</div></div><div class="qbtns">${b.join('')}</div></div>`;
-}
-function renderTranscripts() {
+// above the list: what everything is waiting for
+function renderTrNote() {
   const v = TR.view; if (!v) return;
-  const waiting = TR.jobs.filter(j => j.state === 'waiting').length;
+  const waiting = TR.jobs.some(j => j.state === 'waiting');
   let note = '';
   if (v.whisper.installing) note = `${esc(v.whisper.phase)}${v.whisper.progress >= 0 ? ' · ' + Math.round(v.whisper.progress * 100) + '%' : ''}`;
   else if (!v.ready) note = (v.whisper.outdated ? 'Whisper needs an update for this version of Clip Creator.' : v.whisper.installed ? `The ${esc(v.model)} model isn't downloaded yet.` : "Whisper isn't installed yet.") + ' <button class="linkbtn" data-tr="setup">Set up in Settings</button>';
   else if (v.game && waiting) note = `Waiting for <b>${esc(v.game)}</b> to close. <button class="linkbtn" data-tr="notgame">That's not a game</button>`;
   $('#trNote').innerHTML = note;
   $('#trNote').classList.toggle('hidden', !note);
-  $('#trNow').classList.toggle('hidden', !TR.jobs.some(j => j.state === 'waiting' && !j.now));
-  $('#trCancelAll').classList.toggle('hidden', !waiting);
-  $('#trList').innerHTML = TR.jobs.length ? TR.jobs.map(trItemHTML).join('')
-    : '<div class="qempty">No transcripts yet.<br>Add clips here, or switch on automatic transcripts in Settings.<br>They run in the background while you keep making and uploading clips.</div>';
 }
 async function pollTranscripts() {
   let v; try { v = await api('/api/tr/view'); } catch (e) { return; }
@@ -58,11 +36,10 @@ async function pollTranscripts() {
   const sig = JSON.stringify(v);
   if (sig !== TR.sig) {
     TR.sig = sig;
-    if (UI.screen === 'queue' && IM.tab === 'transcripts') renderTranscripts();
+    renderTrNote();
     if (!$('#settingsModal').classList.contains('hidden')) renderWhisperBox();
-    const n = TR.jobs.filter(trActive).length, failed = TR.jobs.some(j => j.state === 'failed');
-    $('#trCount').textContent = n || (failed ? '!' : '');
-    updateQueueChips(); showAutoTranscribe(); ckJobs();
+    $('#trCount').textContent = v.toCheck; $('#trCount').classList.toggle('hidden', !v.toCheck);
+    updateQueueChips(); showAutoTranscribe(); ckJobs(); svRender();
   }
 }
 function pollTranscriptsSoon(ms) {
@@ -70,10 +47,10 @@ function pollTranscriptsSoon(ms) {
   TR.timer = setTimeout(async () => {
     await pollTranscripts();
     const busy = TR.jobs.some(trActive) || (TR.view && TR.view.whisper.installing);
-    pollTranscriptsSoon(busy || (UI.screen === 'queue' && IM.tab === 'transcripts') ? 1000 : 5000);
+    pollTranscriptsSoon(busy || UI.screen === 'transcripts' ? 1000 : 5000);
   }, ms);
 }
-// what the header's queue button says about transcripts
+// what the button at the top says about transcripts
 function trChip() {
   const w = TR.jobs.find(j => j.state === 'working');
   if (w) return 'Transcribing ' + Math.round(w.progress * 100) + '%';
@@ -84,18 +61,6 @@ async function trAction(id, action, replaceEdits) {
   try { await api('/api/tr/action', { id, action, replaceEdits }); } catch (e) { flash(e.message); }
   pollTranscriptsSoon(0);
 }
-$('#trList').addEventListener('click', async e => {
-  const b = e.target.closest('[data-act]'); if (!b) return;
-  const j = TR.jobs.find(x => x.id === b.dataset.id); if (!j) return;
-  const act = b.dataset.act;
-  if (act === 'reveal') { api('/api/reveal', { path: j.file }).catch(() => {}); return; }
-  if (act === 'voices') { openVoicesTab(j.out); return; }
-  if (act === 'check') { openChecker(j.soundOnly ? '' : j.clip, j.out, j.name); return; }
-  if (act === 'redo') { trRedo(j); return; }
-  if (act === 'remove' && j.soundOnly && j.state !== 'done' && !(await confirmBox('Remove this item?', 'The clip is only in Immich, so its sound is deleted and it can\'t be transcribed here afterwards.', 'Remove'))) return;
-  b.disabled = true;
-  trAction(j.id, act);
-});
 // Transcripts you've corrected are only replaced if you say so.
 async function trRedo(j) {
   let c; try { c = await api('/api/tr/corrected', { id: j.id }); } catch (e) { flash(e.message); return; }
@@ -117,19 +82,16 @@ $('#trNote').addEventListener('click', async e => {
   catch (err) { flash(err.message); }
   pollTranscriptsSoon(0);
 });
-$('#trNow').onclick = () => trAction('', 'nowAll');
-$('#trCancelAll').onclick = () => trAction('', 'cancelAll');
-$('#trClear').onclick = () => trAction('', 'clear');
 
 // ---------- the tickbox in the editor ----------
 // The same setting as in Settings > Transcripts, saved straight away.
 const AUTO_TR = { error: '' };
 function showAutoTranscribe() {
   const on = !!trSet().auto, v = TR.view;
-  $('#autoTr').checked = on;
+  $('#autoTr').checked = on; csShowMode();
   let note = AUTO_TR.error;
   if (!note && on && v && !v.ready && !v.whisper.installing)
-    note = (v.whisper.outdated ? 'Whisper needs an update first.' : v.whisper.installed ? `The ${v.model} model isn't downloaded yet.` : "Whisper isn't installed yet.") + ' Clips wait in the queue until then.';
+    note = (v.whisper.outdated ? 'Whisper needs an update first.' : v.whisper.installed ? `The ${v.model} model isn't downloaded yet.` : "Whisper isn't installed yet.") + ' Clips wait until then.';
   $('#autoTrNote').innerHTML = note ? esc(note) + ' <button class="linkbtn">Set up in Settings</button>' : '';
 }
 $('#autoTr').addEventListener('change', async e => {
@@ -148,8 +110,12 @@ async function trPick(what) {
   if (!toArr(r.clips).length) { flash('No .mp4 or .mkv clips in that folder.'); return; }
   openTranscribe(toArr(r.clips));
 }
-$('#trAddFiles').onclick = () => trPick('files');
-$('#trAddFolder').onclick = () => trPick('folder');
+// "Show", after adding: the list that has them in it
+async function trShowAdded(c) {
+  await pollTranscripts();
+  const j = TR.jobs.find(x => x.clip === c.path);
+  if (j) openTranscript(j.out); else showScreen('transcripts');
+}
 function trackOptions(sel, tracks, chosen, none) {
   const list = tracks.length ? tracks : [1, 2, 3, 4, 5, 6].map(track => ({ track, title: '' }));
   if (chosen && !list.some(t => t.track === chosen)) list.push({ track: chosen, title: '' });
@@ -196,11 +162,12 @@ document.addEventListener('keydown', e => {
 $('#trAddGo').onclick = async () => {
   try {
     const r = await api('/api/tr/add', { clips: TR.add.map(c => c.path), mic: +$('#trAddMic').value, discord: +$('#trAddDiscord').value, redo: $('#trRedo').checked, replaceEdits: $('#trReplace').checked }, 120000);
+    const first = TR.add[0];
     closeTrAdd();
     const bits = [`${r.added} added to the queue`];
     if (r.skipped) bits.push(`${r.skipped} skipped`);
     if (r.queued) bits.push(`${r.queued} already waiting`);
-    toast(bits.join(', ') + '.', { kind: 'ok', action: 'Show', onAction: () => { showScreen('queue'); showQueueTab('transcripts'); } });
+    toast(bits.join(', ') + '.', { kind: 'ok', action: 'Show', onAction: () => trShowAdded(first) });
     pollTranscriptsSoon(0);
   } catch (e) { $('#trAddErr').textContent = e.message; }
 };
@@ -249,7 +216,7 @@ async function trOpenAgreed() {
   if (!$('#trOpen').checked || (was.onOpen && (was.openFolder || '') === TR.openFolder)) return true;
   const { count, folder } = await api('/api/tr/open-count', { folder: TR.openFolder }, 120000);
   if (!count) return true; // nothing to warn about
-  return confirmBox(`Transcribe ${count === 1 ? '1 video' : count + ' videos'}?`, `${count === 1 ? 'It goes' : 'They go'} into the queue now, the newest first:<br><b>${esc(folder)}</b><br><br>${count > 1 ? 'That can take a long time. ' : ''}It runs in the background, waits while a game is running, and your own clips go first. You can cancel it in the queue.`, count === 1 ? 'Transcribe it' : 'Transcribe them');
+  return confirmBox(`Transcribe ${count === 1 ? '1 video' : count + ' videos'}?`, `${count === 1 ? 'It goes' : 'They go'} into the queue now, the newest first:<br><b>${esc(folder)}</b><br><br>${count > 1 ? 'That can take a long time. ' : ''}It runs in the background, waits while a game is running, and your own clips go first. You can cancel it under Transcripts.`, count === 1 ? 'Transcribe it' : 'Transcribe them');
 }
 $('#trFolderBtn').onclick = async () => { const r = await api('/api/tr/pick', { what: 'out' }).catch(() => ({})); if (r.folder) { TR.folder = r.folder; showTrFolder(); } };
 $('#trFolderReset').onclick = () => { TR.folder = ''; showTrFolder(); };

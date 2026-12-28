@@ -187,7 +187,7 @@ async function exportClip() {
   dropPendingMarks(); S.marksLoaded = false;   // the export clears the saved sections
   try {
     const r = await api('/api/queue/clip', { segments: S.segs.map(x => ({ start: x.start, end: x.end })), markers: S.markers, game, outputFolder: cfg.outputFolder, replace, upload, local, date: S.dateManual || undefined, fix, brightness: FX.bright });
-    rememberGame(game);
+    rememberGame(game); CS.mine.add(r.id);
     S.segs = []; pollQueueSoon(0);
     if (AN.on) { await goNext('clip', r.title); return; }
     setStatus(`Added <b>${esc(r.title)}</b> to the queue.<br><span class="muted">You can open the next recording now.</span>`, 'ok');

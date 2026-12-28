@@ -137,11 +137,14 @@ function showScreen(name) {
   $('#library').classList.toggle('hidden', name !== 'library');
   $('#editor').classList.toggle('hidden', name !== 'editor');
   $('#queue').classList.toggle('hidden', name !== 'queue');
+  $('#transcripts').classList.toggle('hidden', name !== 'transcripts');
   const app = document.querySelector('.app');
   app.classList.toggle('qmode', name === 'queue');
+  app.classList.toggle('trmode', name === 'transcripts');
   app.classList.toggle('libmode', name === 'library');
   app.classList.toggle('edmode', name === 'editor');
   $('#tabQueue').classList.toggle('active', name === 'queue');
+  $('#tabTr').classList.toggle('active', name === 'transcripts');
   if (name === 'queue') { renderQueue(); pollQueueSoon(0); }
   if (typeof QS !== 'undefined') updateQueueChips();
   $('#secPanel').classList.toggle('hidden', name !== 'editor');
@@ -154,11 +157,12 @@ function showScreen(name) {
   if (name === 'editor') { dirtyCanvas = dirtySegs = true; }
   if (typeof updateSelBar === 'function') updateSelBar();
   updateExportUI();
-  ckScreen(name);
+  svScreen(name, changed);
 }
 $('#tabLib').onclick = () => { if (UI.screen === 'editor') leaveEditor(); else if (UI.screen !== 'library') { showScreen('library'); loadFiles(true); } };
 $('#tabQueue').onclick = () => showScreen('queue');
-$('#queueChip').onclick = () => showScreen('queue');
+$('#tabTr').onclick = () => showScreen('transcripts');
+$('#queueChip').onclick = () => showScreen($('#queueChip').dataset.to);
 $('#tabEd').onclick = () => { if (S.file) showScreen('editor'); };
 $('#backLib').onclick = () => leaveEditor();
 

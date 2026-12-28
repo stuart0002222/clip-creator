@@ -66,6 +66,16 @@ pub fn handle(mut req: Request) {
             send_range(req, path)
         }
 
+        // a clip or recording whose transcript is showing, or only its voices
+        "/media/said" => {
+            let out = query(&url, "out").unwrap_or_default();
+            send_range(req, crate::said::video(&out))
+        }
+        "/media/said-voices" => {
+            let out = query(&url, "out").unwrap_or_default();
+            send_range(req, crate::said::voices_made(&out))
+        }
+
         "/media/listen" => {
             let n = query(&url, "track").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
             let f = paths().work_dir.join(format!("listen-{n}.m4a"));
@@ -417,6 +427,7 @@ pub fn handle(mut req: Request) {
             ok(req)
         }
         p if p.starts_with("/api/voices/") => voices(req, &p["/api/voices/".len()..].to_string()),
+        p if p.starts_with("/api/said/") => said(req, &p["/api/said/".len()..].to_string()),
         p if p.starts_with("/api/tr/") => transcripts(req, &p["/api/tr/".len()..].to_string()),
         "/api/open" => open(req),
         "/api/delete" => delete(req),
@@ -990,7 +1001,7 @@ pub fn names(mut req: Request) {
 }
 
 /// Transcripts and Whisper (see transcribe.rs and whisper.rs).
-/// The Voices tab and the names in the transcript checker (see voices.rs).
+/// The Voices view and the names in the transcript checker (see voices.rs).
 fn voices(mut req: Request, what: &str) {
     use crate::{voices as v, voicetest};
     let b = body(&mut req);
@@ -1144,6 +1155,30 @@ fn transcripts(mut req: Request, what: &str) {
             Ok(c.transcripts())
         }
         "settings" => save_transcript_settings(&b),
+        _ => return fail(req, "not found", 404),
+    };
+    match r {
+        Ok(v) => send_json(req, v, 200),
+        Err(e) => fail(req, e, 400),
+    }
+}
+
+fn said(mut req: Request, what: &str) {
+    use crate::said;
+    let b = body(&mut req);
+    let text = |k: &str| b[k].as_str().unwrap_or("").to_string();
+    let r: Result<Value, String> = match what {
+        "list" => Ok(said::list()),
+        "search" => Ok(said::search(&text("q"), &text("kind"), &text("who"))),
+        "open" => Ok(said::open(&text("out"))),
+        "find" => Ok(json!({ "out": crate::shelf::existing(&text("clip")) })),
+        "voices" => said::voices_only(&text("out")).map(|_| json!({ "ok": true })),
+        "mark" => {
+            let outs: Vec<String> = arr(&b["outs"]).iter().filter_map(|x| x.as_str().map(String::from)).collect();
+            said::mark(&outs, b["checked"] != false);
+            Ok(json!({ "ok": true }))
+        }
+        "delete" => said::delete(&text("out")).map(|_| json!({ "ok": true })),
         _ => return fail(req, "not found", 404),
     };
     match r {

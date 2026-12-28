@@ -18,6 +18,7 @@ mod moments;
 mod naming;
 mod platform;
 mod queue;
+mod said;
 mod server;
 mod settings;
 mod shelf;
@@ -60,6 +61,7 @@ fn start_background() {
     settings::update_creds();
     queue::load();
     shelf::load();
+    said::load();
     transcribe::load();
     app::spawn_named("thumbnails", library::thumb_worker);
     app::spawn_named("export lane", queue::export_lane);

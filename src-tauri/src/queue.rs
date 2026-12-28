@@ -57,9 +57,13 @@ pub struct Job {
     /// With "both": the lossless HDR version that goes with `output`, and its Immich id.
     pub output2: String,
     pub asset_id2: String,
+    /// Where its transcripts go ("" = it gets none).
+    pub transcript: String,
     // while running
     /// Where `moments` are in the finished clip.
     pub clip_moments: Vec<f64>,
+    /// The parts of the recording the finished clip is made of.
+    pub pieces: Vec<(f64, f64)>,
     pub phase: String,
     pub progress: f64,
     pub pid: Option<u32>,
@@ -165,6 +169,7 @@ pub fn save() {
                 "Note": j.note, "UploadState": j.upload_state, "Uploaded": j.uploaded, "UploadError": j.upload_error,
                 "Local": j.local, "AssetId": j.asset_id, "RecycleAfter": j.recycle_after, "UploadName": j.upload_name,
                 "Fix": j.fix, "Brightness": j.brightness, "Output2": j.output2, "AssetId2": j.asset_id2,
+                "Transcript": j.transcript,
             })
         })
         .collect();
@@ -228,6 +233,7 @@ pub fn load() {
             brightness: crate::hdrfix::clean_brightness(x["Brightness"].as_f64()),
             output2: s("Output2"),
             asset_id2: s("AssetId2"),
+            transcript: s("Transcript"),
             ..Default::default()
         };
         // anything interrupted by closing the app starts again
@@ -291,7 +297,7 @@ pub fn view() -> Value {
             "upload": j.upload, "uploadState": j.upload_state, "uploaded": j.uploaded, "uploadError": j.upload_error,
             "upProgress": (up_p * 10000.0).round() / 10000.0, "upSpeed": up_speed.round(), "upEta": up_eta, "upTotal": j.up_total,
             "local": j.local, "assetId": j.asset_id, "recycleAfter": j.recycle_after,
-            "fix": j.fix, "upPart": j.up_part,
+            "fix": j.fix, "upPart": j.up_part, "transcript": j.transcript,
             // with Immich only, the file only exists until the upload is confirmed
             "temp": in_pending_dir(&j.output) && Path::new(&j.output).is_file(),
         }));
@@ -575,7 +581,10 @@ fn after_upload(jr: &JobRef) {
         return;
     }
     for f in outputs.iter().filter(|f| in_pending_dir(f)) {
-        let _ = std::fs::remove_file(f);
+        // one whose transcript still has to be checked stays a while, so it can be played
+        if !crate::said::keep(f) {
+            let _ = std::fs::remove_file(f);
+        }
     }
     if recycle && Path::new(&source).is_file() {
         match crate::platform::recycle(Path::new(&source)) {

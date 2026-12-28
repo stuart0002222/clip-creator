@@ -83,9 +83,19 @@ queue.
   Switch zipping off in Settings to get the same files loose, for example for a program that reads the `.json`
   files. Videos with the same name get `-1`, `-2` and so on. Transcripts that are beside videos from older
   versions stay there and still open.
-- Transcripts in that folder that are over 30 days old go to the Recycle Bin (you can switch that off). Ones you've
-  corrected stay, and so does every file Clip Creator didn't write. Nothing is cleared on network drives and memory
-  sticks. A video whose transcript was cleared isn't transcribed again by itself.
+- **The Transcripts tab** lists every transcript: clips **To check**, **All clips** and whole **Recordings**. Pick one to
+  read it, with a small player beside it. **Search** finds what anybody said in all of them. Every word has to be in the
+  line, in any order, and quotes find an exact phrase. Pick a name to see only their lines. From a line in a recording,
+  **Cut a clip from here** opens the editor at that moment.
+- A clip cut from a recording that has a transcript starts with the recording's own words, so there's nothing to wait for.
+  Others are transcribed after the export.
+- **Check this clip** opens after each export, while the clip uploads, as a window or a panel at the side. Choose Off,
+  Window or Side panel there, under the export button or in Settings. A clip you don't check then waits under To check.
+  It only opens for clips you've just made, and not while you're typing or a dialog is open.
+- Clips' transcripts in that folder that are over 30 days old go to the Recycle Bin (you can switch that off). Ones you've
+  corrected or marked as checked stay, and so do whole recordings, so they can be searched, and every file Clip Creator
+  didn't write. Nothing is cleared on network drives and memory sticks. A clip whose transcript was cleared isn't
+  transcribed again by itself.
 - A line is split wherever there's more than a second between two words. A word where nobody speaks gets
   `"timing_suspect": true`, and one with almost no sound under it `"possibly_invented": true`. Both are
   only there when they're true.
@@ -97,40 +107,43 @@ queue.
   short word list of names and slang.
 - It runs in its own lane, one clip at a time, next to exports and uploads. It waits while a game is
   running, unless you press **Transcribe now**, and frees the graphics memory when it's done.
-- Transcribe existing clips from the Queue's Transcripts tab, or right-click recordings in the Library.
+- Transcribe videos you already have with **Add videos** in the Transcripts tab, or right-click recordings in the Library.
 - Optional second opinion, off by default: NVIDIA's Parakeet (`parakeet-tdt-0.6b-v2`, CC BY 4.0, a 0.65 GB
   download) also listens to each track, on the processor. Its text goes into `<clip>.mic.parakeet.json` and
   `<clip>.discord.parakeet.json`, in the same layout, so the two can be compared. It works on one video while
   Whisper does the next. A possibly invented word that Parakeet hears too gets `"heard_by_parakeet": true` instead
   of that mark, and its time is put right if there's sound where Parakeet heard it.
-- **Check and correct:** press **View transcript** in the queue or the right-click menu, or switch the editor's side
-  panel to **Transcript**. Click a line to hear it, edit its words, take it out, and pick who said each Discord
-  line from your list of names. Doubtful words are highlighted: Whisper was unsure (below 50%), the time may be
-  wrong, possibly made up, or Parakeet heard something else. Right-click those last ones to use Parakeet's words.
+- **Correct:** click a line to hear it, edit its words or take it out. Doubtful words are highlighted: Whisper was unsure
+  (below 50%), nobody speaks at that time, there's almost no sound, or Parakeet heard something else. Click one to see
+  why, and to change it, keep it or type it yourself. **Voices only** mutes the game while you check. Whole recordings
+  can be read but not changed.
+- **Names:** select a line, or tick several (Shift+click for a range), then press a name above the lines or its key,
+  1 to 9. Click the name on a line to change just that one, or all the lines of that person.
 - **Who's talking:** after a clip is transcribed, its Discord lines get a name (`"speaker"`, with
   `"speaker_confidence"` and `"overlap"`), and both files list everybody in `"speakers"`. The microphone is always you.
-  New voices wait in the Queue's **Voices** tab and above the lines in the editor: listen to a few samples and type
+  New voices wait under **Voices** in the Transcripts tab, and beside the clip they're in: listen to a few samples and type
   a name, and the lines of earlier clips get it too. It says `unsure` when the match is weak, there's under 0.4
   seconds of a voice, or people talk over each other. A line with two people in it is cut at the word where the
   voice changes. A readable `<clip>.transcript.txt` with both tracks goes with it.
-- In the Voices tab you can play, rename, merge, re-record and delete people, and move a sample to somebody else.
+- Under Voices you can find a person's lines, play, rename, merge, re-record and delete people, and move a sample to somebody else.
   Names you gave by hand and words you corrected are never changed. A transcript you've corrected isn't cut into new
   lines any more.
 - It needs one download (32 MB), runs on the processor after everything else, and never uses the internet after that.
   Voices are in the `Voices` folder next to the app: short samples, and the voiceprints (numbers) of the lines of
   each clip, so names can be worked out again later. Clips transcribed by an older version have none until you add
   them again. Switch it off, or change how sure it must be, in Settings > Transcripts.
-- **Test it on your own clips** (Voices tab) counts right, wrong and unsure names for each person, with the lines you
+- **Test it on your own clips** (under Voices) counts right, wrong and unsure names for each person, with the lines you
   named by hand as the answers and voices learned only from other clips.
 - Right-click a clip or a finished transcript to save its transcript files as a zip.
 - Corrections go into the same `.json` (and `.srt`). Untouched words keep their times, and a retyped word takes the time of the one it
   replaces. The file as it was before is kept as `<clip>.mic.original.json`, so every line can go back, and a
   redo asks before it replaces corrections. New fields, only there when used: `"speaker"` and `"checked"` on a
-  segment, `"corrected"` (typed by hand, confidence 1.0) and `"timing_estimated"` (its start was worked out, not
+  segment, `"corrected"` (typed by hand, confidence 1.0), `"fine"` (a doubtful word you kept) and `"timing_estimated"` (its start was worked out, not
   heard) on a word, and `"corrections"` for the app itself.
 - Optional, off by default: when the app opens, transcribe every video in a folder you pick, the newest first.
   Videos that already have a transcript are skipped. It says how many there are before it starts.
-- **Immich only** clips have their sound copied out before the upload.
+- **Immich only** clips have their sound copied out before the upload. While one waits to be checked, the clip itself is
+  kept as well, in AppData, so it can be played. It's deleted when you mark it as checked, or after 30 days.
 
 **Look and feel**
 - A dark "Cinema" design: floating panels, one violet accent, and short fades for screens,
@@ -205,9 +218,12 @@ Thumbnails and keyframe lists are already shared (`%LOCALAPPDATA%\ClipCreator\th
 | `ui/js/export.js` | The export panel: game name, output folder, add to queue |
 | `ui/js/hdrfix.js` | Fix washed-out HDR: the options and the live preview |
 | `ui/js/queue.js` | The queue screen |
-| `ui/js/transcripts.js` | Transcripts: the Queue's tab, adding clips, the settings |
-| `ui/js/checker.js` | The transcript checker beside the video in the editor |
-| `ui/js/voices.js` | The Voices tab, naming new voices |
+| `ui/js/said.js` | The Transcripts tab: the list, searching, the transcript that's showing |
+| `ui/js/checker.js` | The lines of a transcript: correcting words, names |
+| `ui/js/miniplayer.js` | The small player beside the lines, with Voices only |
+| `ui/js/checkstep.js` | Check this clip, after an export |
+| `ui/js/transcripts.js` | What's being transcribed, adding videos, the settings |
+| `ui/js/voices.js` | Voices: naming new ones, the people |
 | `ui/js/settings.js` | The settings window |
 | `ui/js/player.js` | Auto-next, volume and audio tracks, full screen |
 | `ui/js/menus.js` | Deleting (with Undo), right-click menus, window behaviour |
@@ -235,6 +251,7 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `transcribe.rs` | Transcripts: their queue, the Whisper and Parakeet lanes, reading one track |
 | `store.rs` | A video's transcript files, in one zip or loose |
 | `shelf.rs` | The Transcripts folder: where each video's go, which videos are done, clearing out old ones |
+| `said.rs` | The list of every transcript, searching them, which clips still have to be checked |
 | `checker.rs` | The transcript checker: saving corrections, times for corrected words, comparing with Parakeet |
 | `voices.rs` | Speaker recognition: the voice program, the people, labelling clips |
 | `speakers.rs` | Who said what: cutting lines and comparing voiceprints, without files |

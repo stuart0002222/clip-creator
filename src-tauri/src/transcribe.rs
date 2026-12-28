@@ -389,6 +389,17 @@ pub fn outs() -> Vec<String> {
     snapshot().iter().flat_map(|(j, _)| places(&lock(j))).map(|(o, _)| o).collect()
 }
 
+/// Every job's clip, with where its transcripts go.
+pub fn clips() -> Vec<(String, String)> {
+    snapshot().iter().map(|(j, _)| lock(j)).map(|j| (j.clip.clone(), j.out.clone())).collect()
+}
+
+/// Its transcripts were deleted, so its finished item goes too.
+pub fn drop_done(out: &str) {
+    lock(&LANE).jobs.retain(|(j, _)| lock(j).out != out);
+    save();
+}
+
 /// Where the jobs for this clip put its transcripts.
 pub fn outs_of(clip: &str) -> Vec<String> {
     snapshot().iter().map(|(j, _)| lock(j)).filter(|j| j.clip == clip).map(|j| j.out.clone()).collect()
@@ -531,6 +542,15 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool, replace_edits: bool) 
             skipped += 1;
             continue;
         }
+        // instead of its finished item, so a clip isn't listed twice
+        lock(&LANE).jobs.retain(|(old, _)| {
+            let old = lock(old);
+            old.sound_only || old.state == "waiting" || old.state == "working" || !old.clip.eq_ignore_ascii_case(c)
+        });
+        if !kinds.whole(c) {
+            crate::said::to_check(&j.out, None);
+        }
+        crate::said::drop_voices(&j.out);
         push(j);
         added += 1;
     }
@@ -646,9 +666,9 @@ pub fn videos_in(folder: &Path) -> Vec<String> {
 
 /// Called when an export has just been saved.
 pub fn after_export(jr: &crate::queue::JobRef) {
-    let (kind, output, twin, out_name, local) = {
+    let (kind, source, pieces, output, twin, out_name, local) = {
         let j = lock(jr);
-        (j.kind.clone(), j.output.clone(), j.output2.clone(), j.out_name.clone(), j.local)
+        (j.kind.clone(), j.source.clone(), j.pieces.clone(), j.output.clone(), j.output2.clone(), j.out_name.clone(), j.local)
     };
     let (on, whole, tracks) = {
         let c = lock(&st().cfg);
@@ -676,8 +696,45 @@ pub fn after_export(jr: &crate::queue::JobRef) {
             t.error = e;
         }
     }
+    lock(jr).transcript = t.out.clone();
+    if kind == "clip" {
+        crate::said::to_check(&t.out, (!local).then_some(t.clip.as_str()));
+        // the recording's own words are ready at once
+        if t.state == "waiting" && take_over(&mut t, &source, &pieces) {
+            t.second = second_wanted().1 && wants_second(&t);
+            if !t.second {
+                move_on(&mut t);
+            }
+        }
+    }
     push(t);
     save();
+}
+
+/// Starts a clip with the words its recording has, if it has them. True = nothing's left for Whisper.
+fn take_over(t: &mut Job, recording: &str, pieces: &[(f64, f64)]) -> bool {
+    let Some(from) = shelf_place(recording).filter(|_| !pieces.is_empty()) else { return false };
+    let srt = lock(&st().cfg).tr_srt;
+    // names that were given by hand stay as they are
+    let by_hand = !crate::checker::named_by_hand(&from, ROLES[1]).is_empty();
+    let named = by_hand || !crate::voices::wanted();
+    let all = places(t);
+    for (part, role) in t.parts.iter_mut().zip(ROLES).filter(|(p, _)| p.track > 0) {
+        part.done = all.iter().all(|(out, clip)| crate::checker::carry(&from, out, clip, role, pieces, srt, named) == Ok(true));
+    }
+    // what's there now isn't an older clip's, so Whisper only does what's missing
+    t.redo = false;
+    if !t.sound_only {
+        for (clip, (out, _)) in [&t.clip, &t.twin].into_iter().zip(&all) {
+            remember(clip, out);
+        }
+    }
+    t.parts.iter().all(|p| p.track == 0 || p.done)
+}
+
+/// Where a recording's transcripts are, if they're finished.
+fn shelf_place(recording: &str) -> Option<String> {
+    existing(recording).filter(|o| !in_use(o))
 }
 
 fn keep_sound(t: &mut Job) -> Result<(), String> {
@@ -931,10 +988,28 @@ fn wants_voices(j: &Job) -> bool {
     ROLES.iter().any(|r| store::exists(&j.out, &format!("{r}.json")) && !crate::checker::has_speakers(&j.out, r))
 }
 
+/// How the note starts when that went wrong. It's always the last part of the note.
+const NO_VOICES: &str = "couldn't find out who's talking";
+
+/// Can the speakers be tried again, without the rest?
+fn no_voices(j: &Job) -> bool {
+    j.state == "done" && !j.sound_only && j.note.contains(NO_VOICES)
+}
+
+fn voices_again(j: &mut Job) {
+    if let Some(i) = j.note.find(NO_VOICES) {
+        let before = j.note[..i].trim_end_matches(". ").to_string();
+        j.note = before;
+    }
+    j.voices = true;
+    j.state = "waiting".into();
+}
+
 /// Finds out who said what, with a program of its own. It never holds up the other lanes, and
 /// trouble here only leaves a note: the transcripts are already there.
 pub fn voices_lane() {
-    LOW_PRIORITY.with(|l| l.set(true));
+    // not LOW_PRIORITY: ffmpeg would count as getting recordings ready then, and be stopped whenever
+    // a clip is opened (see bgprep.rs). The voice program itself does run at low priority.
     let mut program = None;
     let nap = |n: u32| {
         for _ in 0..n * 4 {
@@ -989,7 +1064,7 @@ pub fn voices_lane() {
                 lock(&jr).state = "waiting".into();
                 None
             }
-            Err(e) => Some(format!("couldn't find out who's talking: {e}")),
+            Err(e) => Some(format!("{NO_VOICES}: {e}")),
             Ok(()) => Some(String::new()),
         };
         if let Some(note) = trouble {
@@ -1364,7 +1439,8 @@ pub fn view() -> Value {
                 "phase": j.phase, "progress": round3(j.progress), "now": j.now, "second": j.second, "voices": j.voices, "soundOnly": j.sound_only,
                 "mic": j.parts[0].track, "discord": j.parts[1].track,
                 "micDone": j.parts[0].done, "discordDone": j.parts[1].done,
-                "file": made, "out": j.out, "canRedo": !j.sound_only,
+                "file": made, "out": j.out, "canRedo": !j.sound_only, "created": j.created,
+                "whole": crate::shelf::is_whole(&j.out), "noVoices": no_voices(&j),
             })
         })
         .collect();
@@ -1374,7 +1450,7 @@ pub fn view() -> Value {
     };
     let model = lock(&st().cfg).tr_model.clone();
     json!({
-        "jobs": jobs, "game": game, "loaded": loaded, "ready": crate::whisper::ready(&model),
+        "jobs": jobs, "game": game, "loaded": loaded, "toCheck": crate::said::waiting(), "ready": crate::whisper::ready(&model),
         "model": model, "whisper": crate::whisper::status(),
         "defaultFolder": crate::whisper::app_folder("Transcripts").display().to_string(),
         "cleared": *lock(&crate::shelf::CLEARED),
@@ -1401,6 +1477,16 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
             let mut j = lock(&j);
             if j.state == "waiting" {
                 j.now = true;
+            }
+        }
+        save();
+        return Ok(());
+    }
+    if what == "voicesAll" {
+        for (j, _) in snapshot() {
+            let mut j = lock(&j);
+            if no_voices(&j) {
+                voices_again(&mut j);
             }
         }
         save();
@@ -1443,6 +1529,7 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
             j.state = "waiting".into();
             j.error.clear();
         }
+        "voices" if no_voices(&j) => voices_again(&mut j),
         // from the clip again, with the tracks set in Settings now
         "redo" if j.state != "working" && !j.sound_only => {
             j.redo = true;
@@ -1452,6 +1539,9 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
                         p.track = t;
                     }
                 }
+            }
+            if !crate::shelf::is_whole(&j.out) {
+                crate::said::to_check(&j.out, None);
             }
             j.replace_edits = replace_edits;
             j.second = false;

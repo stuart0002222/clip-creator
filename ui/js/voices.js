@@ -1,9 +1,9 @@
-// Clip Creator: Voices: the Queue's Voices tab, naming new voices, and their settings.
+// Clip Creator: Voices: the part of the Transcripts screen with that name, naming new voices, and their settings.
 // (The files in this folder are loaded in order and share one scope; see index.html.)
 
 'use strict';
 
-// heard: the samples that were played, so a voice isn't named without listening to it.
+// heard: the samples that were started (nobody has to sit through to the end), so a voice isn't named without listening to it.
 // open: whose samples are showing. playing: what's to be played, the first of it now.
 const VO = { view: null, sig: '', timer: 0, heard: new Set(), open: '', playing: [], seq: 0, again: 0, only: '', box: '' };
 const VO_KINDS = ['talking', 'laughing', 'shouting'];
@@ -20,20 +20,20 @@ async function pollVoices() {
   const sig = JSON.stringify(v), was = VO.again;
   VO.again = v.again;
   // names were worked out again: show them
-  if (was && !v.again && CK.on && CK.edit < 0 && CK.out) ckLoad();
+  if (was && !v.again && CK.edit < 0) ckLoad();
   if (sig === VO.sig) return;
   VO.sig = sig;
   const n = voNew().length;
   $('#voCount').textContent = n || '';
   renderVoices(); renderCkVoices(); renderVoiceBox();
-  if (UI.screen === 'queue' && IM.tab === 'transcripts') renderTranscripts();
+  svRender();
 }
 function pollVoicesSoon(ms) {
   clearTimeout(VO.timer);
   VO.timer = setTimeout(async () => {
     await pollVoices();
     const v = VO.view, busy = v && (v.again || v.getting.running || v.test.running);
-    pollVoicesSoon(busy || (UI.screen === 'queue' && IM.tab === 'voices') ? 1000 : 5000);
+    pollVoicesSoon(busy || (UI.screen === 'transcripts' && SV.view === 'voices') ? 1000 : 5000);
   }, ms);
 }
 // Asks the app to change something and shows the result. Undefined = it didn't work.
@@ -53,11 +53,12 @@ function voPlay(items) {
   const same = VO.playing.length && items.length === 1 && VO.playing[0].key === items[0].key;
   voStop();
   if (same) return;
-  trStop(); video.pause();
+  trStop(); video.pause(); mpStop();
   VO.playing = items; voNext();
 }
 async function voNext() {
   const now = VO.playing[0], seq = ++VO.seq;
+  if (now && !now.line && !VO.heard.has(now.key)) { VO.heard.add(now.key); renderVoices(); renderCkVoices(); }
   voMarks();
   if (!now) return;
   if (now.line) {
@@ -71,8 +72,7 @@ async function voNext() {
 }
 function voStop() { VO.seq++; VO.playing = []; voAudio.pause(); voMarks(); }
 voAudio.addEventListener('ended', () => {
-  const done = VO.playing.shift();
-  if (done && !done.line) { VO.heard.add(done.key); renderVoices(); renderCkVoices(); }
+  VO.playing.shift();
   voNext();
 });
 function voMarks() {
@@ -90,17 +90,17 @@ function voSampleHTML(s, i) {
 }
 function voNewHTML(v) {
   const clips = toArr(v.clips), ready = voHeard(v) >= voNeeded(v), dis = ready ? '' : ' disabled';
-  const names = voPeople().map(p => p.name), first = v.like && names.includes(v.like) ? [v.like] : [];
+  const names = [...new Set([...voPeople().map(p => p.name), ...ckFriends()])], first = v.like && names.includes(v.like) ? [v.like] : [];
   const chip = n => `<button data-v="is" data-name="${esc(n)}"${dis}><span class="ckdot" style="background:${ckColor(n)}"></span>${n === v.like ? `Maybe ${esc(n)}` : esc(n)}</button>`;
   return `<div class="vcard new" data-voice="${v.id}"><div class="vhead"><b>Who is this?</b><span class="muted small">${clips.length > 1 ? `Heard in ${clips.length} clips` : esc(clips[0] || '')}</span>` +
     `<button class="icon ghost" data-v="skip" title="Don't ask about this voice again. You can still name it later, under Skipped">Skip</button></div>` +
     `<div class="vsamples">${toArr(v.samples).map(voSampleHTML).join('')}${toArr(v.samples).length > 1 ? '<button class="linkbtn" data-v="all">Play all</button>' : ''}</div>` +
-    (ready ? '' : `<div class="muted small">Listen to ${voNeeded(v) > 1 ? 'at least two samples' : 'the sample'} first, to be sure they're all the same person.</div>`) +
+    (ready ? '' : `<div class="muted small">Play ${voNeeded(v) === 1 ? 'the sample' : voHeard(v) ? 'one more sample' : 'two of the samples'} to switch on Save. They should all be the same person.</div>`) +
     `<div class="vchips">${[...first, ...names.filter(n => !first.includes(n))].map(chip).join('')}</div>` +
     `<form class="vname"><input type="text" id="vn-${v.id}" class="vinput" maxlength="40" autocomplete="off" spellcheck="false" placeholder="${names.length ? 'Or type a new name' : 'Type a name'}" aria-label="Name"><button class="primary"${dis}>Save</button></form></div>`;
 }
 
-// ---------- the Voices tab ----------
+// ---------- the Voices view ----------
 function voPersonHTML(v) {
   const open = VO.open === v.id, samples = toArr(v.samples), n = samples.length;
   const btn = (act, label, title, cls) => `<button class="icon ${cls || ''}" data-v="${act}"${title ? ` title="${title}"` : ''}>${label}</button>`;
@@ -109,7 +109,7 @@ function voPersonHTML(v) {
     `<span class="muted small" title="${esc(s.model)}">${esc(s.clip)}</span><button class="icon ghost" data-v="sample" data-s="${s.id}">Move or delete</button></div>`).join('')}` +
     `<div class="muted small">Samples are compared with ${esc(v.model || '')}. A few different ones work best: normal talking, laughing, shouting.</div></div>`;
   return `<div class="vcard" data-voice="${v.id}"><div class="vhead"><span class="ckdot" style="background:${ckColor(v.name)}"></span><b>${esc(v.name)}</b><button class="linkbtn" data-v="open">${n} sample${n === 1 ? '' : 's'} ${open ? '&#9652;' : '&#9662;'}</button></div>` +
-    `<div class="vbtns">${n ? btn('all', '&#9654; Play') : ''}${btn('rename', 'Rename')}${voPeople().length > 1 ? btn('merge', 'Merge&hellip;', 'The same person as somebody else in this list') : ''}${btn('record', 'Re-record&hellip;', 'Pick new samples from your clips')}${btn('delete', 'Delete', '', 'danger')}</div>${rows}</div>`;
+    `<div class="vbtns">${n ? btn('all', '&#9654; Play') : ''}${btn('find', 'Find their lines', 'Everything they said, in every clip and recording')}${btn('rename', 'Rename')}${voPeople().length > 1 ? btn('merge', 'Merge&hellip;', 'The same person as somebody else in this list') : ''}${btn('record', 'Re-record&hellip;', 'Pick new samples from your clips')}${btn('delete', 'Delete', '', 'danger')}</div>${rows}</div>`;
 }
 function voSetupHTML() {
   const v = VO.view;
@@ -139,16 +139,16 @@ function voTestHTML() {
 }
 function renderVoices() {
   const box = $('#voList');
-  if (!VO.view || UI.screen !== 'queue' || IM.tab !== 'voices') return;
+  if (!VO.view || UI.screen !== 'transcripts' || SV.view !== 'voices') return;
   const fresh = voNew(), people = voPeople(), skipped = voAll().filter(v => !v.name && v.skipped), v = VO.view;
   const head = (t, more) => `<div class="vtitle">${t}${more || ''}</div>`;
   let h = voSetupHTML();
   if (VO.only) fresh.sort((a, b) => toArr(b.seen).includes(VO.only) - toArr(a.seen).includes(VO.only));
-  if (fresh.length) h += head(`New voices <span class="muted">${fresh.length}</span>`) + `<div class="vgrid">${fresh.map(voNewHTML).join('')}</div>`;
+  if (fresh.length) h += head('Who is this?') + `<div class="vgrid">${fresh.map(voNewHTML).join('')}</div>`;
   if (people.length) h += head('People', v.again ? '<span class="muted small">Updating the names in your transcripts…</span>'
     : '<button class="linkbtn" data-v="again" title="Works out the names in the clips so far again. Names you gave by hand and words you corrected stay as they are.">Check earlier clips again</button>') +
     `<div class="vgrid">${people.map(voPersonHTML).join('')}</div>`;
-  if (!fresh.length && !people.length && v.on && v.ready) h += '<div class="qempty">No voices yet.<br>They show up here after a clip with a Discord track is transcribed.<br>For a clip that already has a transcript, use Add clips in the Transcripts tab: only the voices are done then.</div>';
+  if (!fresh.length && !people.length && v.on && v.ready) h += '<div class="qempty">No voices yet.<br>They show up here after a clip with a Discord track is transcribed.<br>For a clip that already has a transcript, use Add videos at the top: only the voices are done then.</div>';
   if (skipped.length) h += `<details class="vskipped"${VO.skipOpen ? ' open' : ''}><summary>Skipped (${skipped.length})</summary><div class="vgrid">${skipped.map(voNewHTML).join('')}</div></details>`;
   if (v.ready) h += voTestHTML();
   voFill(box, h);
@@ -158,21 +158,21 @@ function voFill(box, h) {
   if (box.dataset.html === h) { voMarks(); return; }
   const typed = [...box.querySelectorAll('.vinput')].filter(i => i.value).map(i => [i.id, i.value]);
   const at = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null, sel = at && at.classList.contains('vinput') ? [at.selectionStart, at.selectionEnd] : null;
-  const top = box.scrollTop;
+  const top = box.scrollTop, find = id => box.querySelector(`[id="${CSS.escape(id)}"]`);
   // an open list would close under the mouse
   if (at && at.tagName === 'SELECT' && CSS.supports('selector(:open)') && at.matches(':open')) return;
   box.dataset.html = h; box.innerHTML = h; box.scrollTop = top;
-  for (const [id, value] of typed) { const i = document.getElementById(id); if (i) i.value = value; }
-  if (sel) { const i = document.getElementById(at.id); if (i) { i.focus(); i.setSelectionRange(...sel); } }
+  for (const [id, value] of typed) { const i = find(id); if (i) i.value = value; }
+  if (sel) { const i = find(at.id); if (i) { i.focus(); i.setSelectionRange(...sel); } }
   voMarks();
 }
-function openVoicesTab(out) { VO.only = out || ''; showScreen('queue'); showQueueTab('voices'); $('#voList').scrollTop = 0; }
 
-// ---------- above the lines in the transcript ----------
+// ---------- beside the transcript ----------
 function renderCkVoices() {
-  const box = $('#ckVoices'), list = CK.on && CK.lines.length && VO.later !== CK.out ? voIn(CK.out) : [];
-  box.classList.toggle('hidden', !list.length);
-  voFill(box, list.length ? voNewHTML(list[0]) + `<div class="muted small vmorevoices">${list.length > 1 ? `${list.length - 1} more new ${list.length === 2 ? 'voice' : 'voices'} in this clip` : ''}<button class="linkbtn" data-v="later" title="They stay in the Queue's Voices tab">Not now</button></div>` : '');
+  const box = $('#ckVoices'), list = CK.lines.length && !CK.whole ? voIn(CK.out) : [], n = list.length;
+  box.classList.toggle('hidden', !n);
+  voFill(box, !n ? '' : VO.asking === CK.out ? voNewHTML(list[0]) + `<div class="muted small vmorevoices">${n > 1 ? `${n - 1} more new ${n === 2 ? 'voice' : 'voices'} in this clip` : ''}<button class="linkbtn" data-v="later" title="They stay under Voices">Not now</button></div>`
+    : `<div class="vcard new"><b>${n > 1 ? `${n} new people are talking` : 'Someone new is talking'}</b><span class="muted small">Name them once and every line of theirs gets the name.</span><button class="icon" data-v="who">Who is it?</button></div>`);
 }
 
 // ---------- what the buttons do ----------
@@ -181,7 +181,7 @@ async function voName(id, name) {
   if (r) { voStop(); await voTrSettings(); toast(`Saved as ${esc(r.name)}. Their lines get the name, in earlier clips as well.`, { kind: 'ok' }); }
 }
 // names are in the transcript checker's list as well
-async function voTrSettings() { try { cfg.transcripts = await api('/api/tr/settings', {}); } catch (e) { } if (CK.on && CK.edit < 0) renderChecker(); }
+async function voTrSettings() { try { cfg.transcripts = await api('/api/tr/settings', {}); } catch (e) { } if (CK.edit < 0) renderChecker(); svSearch(0); }
 // Asks for a name. '' = canceled.
 async function voAskName(title, was, ok) {
   const yes = confirmBox(title, '<input type="text" id="voName" maxlength="40" autocomplete="off" spellcheck="false" aria-label="Name">', ok), box = $('#voName');
@@ -227,6 +227,7 @@ const VO_ACTIONS = {
   is: (v, b) => voName(v.id, b.dataset.name),
   sample: (v, b) => voSampleMenu(b, v, b.dataset.s),
   open: v => { VO.open = VO.open === v.id ? '' : v.id; renderVoices(); },
+  find: v => { voStop(); svFind(v.name); },
   rename: async v => { const n = await voAskName(`Rename ${v.name}`, v.name, 'Rename'); if (n && n !== v.name && await voDo('rename', { id: v.id, name: n })) voTrSettings(); },
   merge: (v, b) => {
     const r = b.getBoundingClientRect();
@@ -245,7 +246,8 @@ async function voClick(e) {
   const card = b.closest('[data-voice]'), v = card && voAll().find(x => x.id === card.dataset.voice), act = b.dataset.v;
   if (v) { VO_ACTIONS[act](v, b); return; }
   if (act === 'on') { try { cfg.transcripts = await api('/api/tr/settings', { voices: true }); } catch (err) { flash(err.message, 'err'); } pollVoicesSoon(0); }
-  else if (act === 'later') { VO.later = CK.out; renderCkVoices(); }
+  else if (act === 'later') { VO.asking = ''; voStop(); renderCkVoices(); }
+  else if (act === 'who') { VO.asking = CK.out; renderCkVoices(); }
   else if (act === 'download') voDo('download', { model: b.dataset.model });
   else if (act === 'copy-test') { try { await navigator.clipboard.writeText(VO.view.test.result); flash('Copied.', 'ok'); } catch (err) { flash('It couldn\'t be copied. The same text is in ' + VO.view.test.file); } }
   else if (act === 'test') voDo('test', { models: [VO.view.model] });
