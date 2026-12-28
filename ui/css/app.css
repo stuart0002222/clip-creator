@@ -569,3 +569,45 @@ button.ckwho:hover{background:color-mix(in srgb,var(--c) 26%,transparent)}
 .ckempty button{margin-top:14px}
 .ckfoot{align-items:center!important;padding:4px 4px 0}
 .ckdot{display:inline-block;width:9px;height:9px;border-radius:50%}
+.ckover{font-size:11px;color:var(--warn)}
+
+/* ---------- voices ---------- */
+#voView{flex:1;min-height:0;display:flex;flex-direction:column}
+#voView.hidden{display:none}
+#voList{flex:1;overflow:auto;padding:0 14px 30px}
+.vtitle{display:flex;align-items:baseline;gap:12px;font-size:15px;font-weight:650;margin:6px 0 10px}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(430px,1fr));gap:12px;align-items:start;margin-bottom:22px}
+.vcard{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.vcard.new{border-color:rgba(168,151,255,.45)}
+.vhead{display:flex;align-items:center;gap:9px;min-width:0}
+.vhead b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none;max-width:60%}
+.vhead .small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.vhead .icon{margin-left:auto}
+.vsamples,.vchips,.vbtns{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.vchips:empty{display:none}
+.vsample{display:inline-flex}
+.vsample button{height:30px;padding:0 10px;font-size:12.5px}
+.vsample button:first-child{border-radius:15px 0 0 15px;border-right:0}
+.vsample .vmore{border-radius:0 15px 15px 0;padding:0 8px;color:var(--muted)}
+.vsample .heard{color:var(--ok)}
+[data-vplay].on{background:var(--selbg);border-color:var(--accent);color:var(--accent)}
+.vchips button{height:30px;padding:0 12px;border-radius:15px;font-size:13px}
+.vname{display:flex;gap:8px;margin:0}
+.vname input{flex:1;min-width:0}
+.vrows,.vpick{display:flex;flex-direction:column;gap:6px}
+.vrow{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:10px;align-items:center;font-size:13px}
+.vrow>span{overflow:hidden;text-overflow:ellipsis}
+.vrow select{height:28px;padding:0 6px;font:inherit;font-size:12.5px;color:var(--text);background:var(--input);border:1px solid var(--border);border-radius:9px}
+.vrow select option{background:var(--card)}
+.vpick{max-height:340px;overflow:auto;margin:12px 0;padding-right:6px}
+.vtext{overflow-wrap:anywhere}
+.vtest,.vskipped{margin-top:4px;margin-bottom:16px}
+.vtest summary,.vskipped summary{cursor:pointer;color:var(--accent);font-size:13px;margin-bottom:10px}
+.vtest>*{margin-bottom:10px;max-width:760px}
+.vresult{font:12px/1.5 var(--mono);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;overflow:auto;user-select:text}
+#ckVoices{margin-top:12px;max-height:45%;overflow:auto;flex:none;padding-right:4px}
+#ckVoices .vcard{padding:12px 14px;gap:8px}
+.vmorevoices{display:flex;gap:12px;padding:6px 4px 0}
+.qbtns .newvoice{border-color:rgba(168,151,255,.55);color:var(--accent)}
+#voMe{width:100%}
+#voSureVal{width:38px;text-align:right;font-variant-numeric:tabular-nums}

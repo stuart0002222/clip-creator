@@ -21,11 +21,14 @@ mod queue;
 mod server;
 mod settings;
 mod shelf;
+mod speakers;
 mod store;
 mod suggest;
 mod tools;
 mod transcribe;
 mod util;
+mod voices;
+mod voicetest;
 mod whisper;
 
 use std::sync::OnceLock;
@@ -64,6 +67,7 @@ fn start_background() {
     app::spawn_named("queue saver", queue::saver);
     app::spawn_named("transcript lane", transcribe::lane);
     app::spawn_named("second opinion lane", transcribe::second_lane);
+    app::spawn_named("voices lane", transcribe::voices_lane);
     app::spawn_named("folder to transcribe", transcribe::on_open);
     app::spawn_named("old transcripts", shelf::keep_tidy);
     app::spawn_named("background prep", bgprep::worker);
@@ -77,6 +81,7 @@ fn shutdown() {
     }
     st().stop.store(true, Ordering::SeqCst);
     whisper::cancel_install();
+    voices::stop_download();
     // stop whatever is running; interrupted items go back to waiting
     for (j, f) in queue::snapshot() {
         f.cancel.store(true, Ordering::SeqCst);

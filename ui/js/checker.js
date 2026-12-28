@@ -137,8 +137,10 @@ function ckWords(l) {
 function ckWho(l) {
   if (l.role === 'mic') return '<span class="ckwho me">You</span>';
   if (!l.now) return '';
-  const n = l.now.speaker;
-  return `<button class="ckwho${n ? '' : ' none'}" data-ck="who"${n ? ` style="--c:${ckColor(n)}"` : ''} title="Who said this? (1 to 9)">${n ? esc(n) : 'Who?'}</button>`;
+  // "unsure" is what the voices lane writes when it doesn't know
+  const unsure = l.now.speaker === 'unsure', n = unsure ? '' : l.now.speaker, sure = l.now.speaker_confidence;
+  const why = l.now.overlap ? 'People talk over each other here' : typeof sure === 'number' ? `Recognised, ${Math.round(sure * 100)}% sure` : '';
+  return `<button class="ckwho${n ? '' : ' none'}" data-ck="who"${n ? ` style="--c:${ckColor(n)}"` : ''} title="${why ? why + '. ' : ''}Who said this? (1 to 9)">${n ? esc(n) : unsure ? 'Unsure' : 'Who?'}</button>${l.now.overlap ? '<span class="ckover" title="People talk over each other here">overlap</span>' : ''}`;
 }
 function ckLineHTML(k) {
   const l = CK.lines[k], c = l.correction, sel = ckSelected().includes(k);
@@ -164,6 +166,7 @@ function ckEmptyHTML() {
 }
 function renderChecker() {
   if (!CK.on) return;
+  renderCkVoices();
   const n = CK.lines.filter(ckDoubtful).length, list = $('#ckList'), top = list.scrollTop, shown = ckShown();
   $('#ckTools').classList.toggle('hidden', !CK.lines.length);
   $('#ckDoubtCount').textContent = n || '';
@@ -314,7 +317,9 @@ $('#ckList').addEventListener('focusout', e => { if (e.target.id === 'ckEdit' &&
 // ---------- who said it ----------
 function ckSay(name) {
   if (!ckSelected().some(k => CK.lines[k].role === 'discord')) { flash('Names are for the Discord lines. The microphone is you.'); return; }
-  ckEach((c, l) => l.role === 'discord' && l.now && { ...c, speaker: name });
+  const out = CK.out, lines = ckSelected().map(k => CK.lines[k]).filter(l => l.role === 'discord' && l.now && l.now.speaker !== name).map(l => l.line);
+  const steps = CK.undo.length;
+  ckEach((c, l) => l.role === 'discord' && l.now && { ...c, speaker: name }).then(() => { if (name && CK.undo.length > steps) voOffer(name, out, lines); });
 }
 async function ckSetFriends(friends) {
   const names = [...new Set(friends.map(n => n.trim().replace(/\s+/g, ' ')).filter(Boolean))];

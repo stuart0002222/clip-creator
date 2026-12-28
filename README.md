@@ -107,6 +107,21 @@ queue.
   panel to **Transcript**. Click a line to hear it, edit its words, take it out, and pick who said each Discord
   line from your list of names. Doubtful words are highlighted: Whisper was unsure (below 50%), the time may be
   wrong, possibly made up, or Parakeet heard something else. Right-click those last ones to use Parakeet's words.
+- **Who's talking:** after a clip is transcribed, its Discord lines get a name (`"speaker"`, with
+  `"speaker_confidence"` and `"overlap"`), and both files list everybody in `"speakers"`. The microphone is always you.
+  New voices wait in the Queue's **Voices** tab and above the lines in the editor: listen to a few samples and type
+  a name, and the lines of earlier clips get it too. It says `unsure` when the match is weak, there's under 0.4
+  seconds of a voice, or people talk over each other. A line with two people in it is cut at the word where the
+  voice changes. A readable `<clip>.transcript.txt` with both tracks goes with it.
+- In the Voices tab you can play, rename, merge, re-record and delete people, and move a sample to somebody else.
+  Names you gave by hand and words you corrected are never changed. A transcript you've corrected isn't cut into new
+  lines any more.
+- It needs one download (32 MB), runs on the processor after everything else, and never uses the internet after that.
+  Voices are in the `Voices` folder next to the app: short samples, and the voiceprints (numbers) of the lines of
+  each clip, so names can be worked out again later. Clips transcribed by an older version have none until you add
+  them again. Switch it off, or change how sure it must be, in Settings > Transcripts.
+- **Test it on your own clips** (Voices tab) counts right, wrong and unsure names for each person, with the lines you
+  named by hand as the answers and voices learned only from other clips.
 - Right-click a clip or a finished transcript to save its transcript files as a zip.
 - Corrections go into the same `.json` (and `.srt`). Untouched words keep their times, and a retyped word takes the time of the one it
   replaces. The file as it was before is kept as `<clip>.mic.original.json`, so every line can go back, and a
@@ -192,6 +207,7 @@ Thumbnails and keyframe lists are already shared (`%LOCALAPPDATA%\ClipCreator\th
 | `ui/js/queue.js` | The queue screen |
 | `ui/js/transcripts.js` | Transcripts: the Queue's tab, adding clips, the settings |
 | `ui/js/checker.js` | The transcript checker beside the video in the editor |
+| `ui/js/voices.js` | The Voices tab, naming new voices |
 | `ui/js/settings.js` | The settings window |
 | `ui/js/player.js` | Auto-next, volume and audio tracks, full screen |
 | `ui/js/menus.js` | Deleting (with Undo), right-click menus, window behaviour |
@@ -220,6 +236,9 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `store.rs` | A video's transcript files, in one zip or loose |
 | `shelf.rs` | The Transcripts folder: where each video's go, which videos are done, clearing out old ones |
 | `checker.rs` | The transcript checker: saving corrections, times for corrected words, comparing with Parakeet |
+| `voices.rs` | Speaker recognition: the voice program, the people, labelling clips |
+| `speakers.rs` | Who said what: cutting lines and comparing voiceprints, without files |
+| `voicetest.rs` | Testing speaker recognition on the user's own clips |
 | `suggest.rs` | Finds the suggested moments in the waveforms |
 | `moments.rs` | Editor markers saved beside clips for other programs |
 | `whisper.rs` | Installing Whisper into the app's folder, and running it |
@@ -233,12 +252,16 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 `vendor/tiny_http/` is the web server library tiny_http 0.12.0 (MIT or Apache-2.0) with one fix, so the window can't
 hang when it opens several connections at once.
 
+`voices/` is `clip-voices`, a small program of its own that uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
+The app starts it for each batch of clips, so trouble in it never touches the app. While developing, build it with
+`cargo build -p clip-voices`.
+
 `src-tauri/whisper/` has the Python script that runs Whisper (`worker.py`) and the exact packages it's
 installed with (`requirements.txt`). Both are built into the exe.
 
 Settings, history and the queues: `%APPDATA%\ClipCreator`. Whisper and its models: `Whisper`, and
-transcripts: `Transcripts`, both next to `Clip Creator.exe` (or in
-`%LOCALAPPDATA%\ClipCreator` if that folder can't be written to). `build-portable.cmd` keeps both. Temporary working copies:
+transcripts: `Transcripts`, and the voices: `Voices`, all next to `Clip Creator.exe` (or in
+`%LOCALAPPDATA%\ClipCreator` if that folder can't be written to). `build-portable.cmd` keeps them. Temporary working copies:
 `%TEMP%\ClipCreatorApp` (cleared on start and exit).
 
 ## How the lossless cut works
@@ -255,6 +278,10 @@ Clip Creator is released under the [MIT licence](LICENSE).
 Whisper isn't part of the download. If you install it from Settings, it comes from python.org's
 package, PyPI and Hugging Face, each under its own licence (faster-whisper and the Whisper models
 are MIT, the graphics card libraries are NVIDIA's).
+
+Speaker recognition uses sherpa-onnx (Apache 2.0) and ONNX Runtime (MIT), which are in the portable zip, and
+downloads pyannote segmentation 3.0 (MIT) and a voice model: WeSpeaker ResNet34-LM, WeSpeaker ResNet293-LM or
+NVIDIA TitaNet Large (all CC BY 4.0). See [`licenses/voices NOTICE.txt`](<licenses/voices NOTICE.txt>).
 
 The portable zip also contains `ffmpeg.exe` and `ffprobe.exe` from
 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/). They are separate programs licensed under the

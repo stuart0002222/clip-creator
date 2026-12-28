@@ -119,7 +119,7 @@
 
   <!-- ================= QUEUE ================= -->
   <section class="screen hidden" id="queue">
-    <div class="qbar"><div class="segctl qtabs" id="qtabs"><button data-qtab="jobs" class="on">Queue</button><button data-qtab="transcripts" title="Clips waiting for a transcript, and finished ones">Transcripts<span class="cnt" id="trCount"></span></button><button data-qtab="immich" title="Videos already in Immich">In Immich</button></div>
+    <div class="qbar"><div class="segctl qtabs" id="qtabs"><button data-qtab="jobs" class="on">Queue</button><button data-qtab="transcripts" title="Clips waiting for a transcript, and finished ones">Transcripts<span class="cnt" id="trCount"></span></button><button data-qtab="voices" title="The people Clip Creator recognises on Discord, and new voices to name">Voices<span class="cnt" id="voCount"></span></button><button data-qtab="immich" title="Videos already in Immich">In Immich</button></div>
       <span class="muted small" id="qsummary"></span><span style="flex:1"></span>
       <span class="qjobsonly"><span class="muted small" id="qspace"></span> <button class="icon" id="qclear">Clear finished</button></span>
       <span class="qtronly hidden"><button class="icon primary hidden" id="trNow" title="Start even if a game is running">Transcribe now</button> <button class="icon" id="trAddFiles">Add clips&hellip;</button> <button class="icon" id="trAddFolder">Add a folder&hellip;</button> <button class="icon hidden" id="trCancelAll" title="The one being transcribed now carries on">Cancel all waiting</button> <button class="icon" id="trClear">Clear finished</button></span>
@@ -127,6 +127,7 @@
     <div class="muted small hidden" id="qnote" style="padding:10px 20px 0">Closing Clip Creator pauses the queue. It carries on from here the next time you open it.</div>
     <div id="qlist"></div>
     <div id="trView" class="hidden"><div class="muted small hidden" id="trNote"></div><div id="trList"></div></div>
+    <div id="voView" class="hidden"><div id="voList"></div></div>
     <div id="imView" class="hidden"><div id="imGrid" class="imgrid"></div><div class="immore"><button class="icon hidden" id="imMore">Load more</button><span class="muted small" id="imMsg"></span></div></div>
   </section>
 
@@ -142,6 +143,7 @@
           <button class="pillbtn" id="ckNext" title="Next doubtful line (D)">Next doubt</button></div>
         <div class="cklegend" id="ckLegend"><span data-d="low"><i class="ckw low">word</i> Whisper unsure</span><span data-d="differs"><i class="ckw differs">word</i> Parakeet differs (right-click to use its words)</span><span data-d="timing"><i class="ckw timing">word</i> time may be wrong</span><span data-d="made"><i class="ckw made">word</i> possibly made up</span></div>
       </div>
+      <div id="ckVoices" class="hidden"></div>
       <div id="ckList"></div>
       <label class="chk small ckfoot"><input type="checkbox" id="ckSolo" checked><span>Hear only the voice's own track <span class="muted">(without game sound)</span></span></label>
     </div>
@@ -271,6 +273,17 @@
       </div>
       <div class="field"><label class="chk"><input type="checkbox" id="trSecond"><span>Second opinion: also run Parakeet<br><span class="muted small">Another program listens to each track after Whisper and writes what it hears in files of its own (<code>.parakeet.json</code>). Lines where the two differ are worth checking. Whisper's words stay as they are. If Parakeet hears a word that Whisper may have made up, that mark goes away, and the word's time is put right if it was off. It uses the processor, not the graphics card, so it works on one video while Whisper does the next.</span></span></label>
         <div class="small" id="trSecondBox" style="margin-top:8px"></div></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="voOn"><span>Say who's talking on Discord<br><span class="muted small">After a clip is transcribed, its Discord lines get the names of the people you've named in the Queue's Voices tab, or <code>unsure</code>. A readable .txt with both tracks is saved as well. It runs on the processor, after everything else, and saving and uploading never wait for it.</span></span></label></div>
+      <div id="voMore">
+        <div class="trbox" id="trVoices"></div>
+        <div class="trtwo">
+          <div class="field"><div class="lab muted small">Your name, for the microphone</div><input type="text" id="voMe" maxlength="40" spellcheck="false" autocomplete="off"></div>
+          <div class="field"><div class="lab muted small">Voice model</div><select id="voModel" class="sel"></select></div>
+        </div>
+        <div class="field"><div class="lab muted small">Only give a name when it's at least this sure</div>
+          <div class="fixbright"><input type="range" id="voSure" min="50" max="99" step="1"><span id="voSureVal"></span></div>
+          <div class="muted small">Higher: more lines say unsure, and fewer have a wrong name. Lines where people talk over each other, or with under 0.4 seconds of a voice, are always unsure. A change is for new transcripts. Use "Check earlier clips again" in the Voices tab for the others.</div></div>
+      </div>
       <div class="field"><label class="chk"><input type="checkbox" id="trWordsOn"><span>Use my word list</span></label>
         <textarea id="trWords" rows="3" spellcheck="false" placeholder="Friends' names, gamertags, game terms, slang. Separate them with commas or new lines."></textarea>
         <div class="small" id="trWordCount"></div>
@@ -365,6 +378,7 @@
 <script src="js/immich.js"></script>
 <script src="js/transcripts.js"></script>
 <script src="js/checker.js"></script>
+<script src="js/voices.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/player.js"></script>
 <script src="js/menus.js"></script>

@@ -1,6 +1,6 @@
 Clip Creator
 
-Double-click "Clip Creator.exe". Keep ffmpeg.exe and ffprobe.exe in the same folder.
+Double-click "Clip Creator.exe". Keep the other .exe and .dll files in the same folder.
 
 Library  - your recordings with thumbnails (move the mouse across one to preview it).
            Click a recording to open it, or drop a video onto the window.
@@ -34,14 +34,21 @@ Transcripts - turn your microphone and Discord tracks into text with a time for 
            Recycle Bin, except ones you corrected. The Queue's Transcripts tab
            shows how they're doing. They wait while a game is running.
 
+Voices   - says who's talking in the Discord transcripts, on this PC only. Press Download in
+           the Queue's Voices tab once (32 MB). After the next clip, new voices wait there:
+           listen to a few samples and type a name. From then on their lines get that name,
+           or "unsure" when it isn't clear. Wrong names can be changed in the transcript, and
+           a readable .txt with both tracks is saved with it. The voices are in the "Voices"
+           folder here. They never leave this PC. Switch it off in Settings > Transcripts.
+
 Updating - unzip the new version over this folder. Settings, history and the queue are saved
            in %APPDATA%\ClipCreator, and Whisper and your transcripts stay in this folder in
-           "Whisper" and "Transcripts". Don't delete those two folders with the old version.
+           "Whisper", "Transcripts" and "Voices". Don't delete those folders with the old version.
 Thumbnails are cached in
 %LOCALAPPDATA%\ClipCreator\thumbs.
 
 Licences are in the "licenses" folder: Clip Creator is MIT. ffmpeg.exe and ffprobe.exe are
-separate programs under the GNU GPL version 3; "ffmpeg NOTICE.txt" says which version they
+separate programs under the GNU GPL version 3, and "voices NOTICE.txt" is about speaker recognition; "ffmpeg NOTICE.txt" says which version they
 are and where to get their source code.
 
 Windows may say "Windows protected your PC" the first time (the app isn't signed):

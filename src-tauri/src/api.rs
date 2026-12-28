@@ -72,6 +72,18 @@ pub fn handle(mut req: Request) {
             send_range(req, Some(f.display().to_string()))
         }
 
+        // a saved sample of a voice, or the line that was last made ready with /api/voices/hear
+        "/media/voice" => {
+            let f = match query(&url, "id") {
+                Some(id) => crate::voices::sample_file(&id),
+                None => crate::voices::line_file(),
+            };
+            match std::fs::read(f) {
+                Ok(b) => send_bytes(req, b, "audio/wav", 200, "no-store"),
+                Err(_) => fail(req, "not found", 404),
+            }
+        }
+
         "/api/state" => {
             let mut s = settings::get_state();
             s["openPath"] = match lock(&st().pending_open).take() {
@@ -404,6 +416,7 @@ pub fn handle(mut req: Request) {
             std::thread::spawn(move || crate::platform::notify(&title, &text));
             ok(req)
         }
+        p if p.starts_with("/api/voices/") => voices(req, &p["/api/voices/".len()..].to_string()),
         p if p.starts_with("/api/tr/") => transcripts(req, &p["/api/tr/".len()..].to_string()),
         "/api/open" => open(req),
         "/api/delete" => delete(req),
@@ -977,6 +990,56 @@ pub fn names(mut req: Request) {
 }
 
 /// Transcripts and Whisper (see transcribe.rs and whisper.rs).
+/// The Voices tab and the names in the transcript checker (see voices.rs).
+fn voices(mut req: Request, what: &str) {
+    use crate::{voices as v, voicetest};
+    let b = body(&mut req);
+    let text = |k: &str| b[k].as_str().unwrap_or("").to_string();
+    let line = |x: &Value| x.as_u64().unwrap_or(u64::MAX) as usize;
+    let lines = || arr(&b["lines"]).iter().map(line).collect::<Vec<_>>();
+    let done = |r: Result<(), String>| r.map(|_| json!({ "ok": true }));
+    let r: Result<Value, String> = match what {
+        "view" => Ok(v::view()),
+        "name" => v::name(&text("id"), &text("name")),
+        "skip" => done(v::skip(&text("id"), b["skipped"] != false)),
+        "rename" => done(v::rename(&text("id"), &text("name"))),
+        "merge" => done(v::merge(&text("id"), &text("to"))),
+        "delete" => done(v::delete(&text("id"))),
+        "move-sample" => done(v::move_sample(&text("sample"), &text("to"), &text("name"))),
+        "sort-sample" => done(v::sort_sample(&text("sample"), &text("kind"))),
+        "lines" => v::lines_of(&text("id")),
+        "hear" => done(v::hear_line(&text("out"), line(&b["line"]))),
+        "usable" => Ok(json!({ "count": v::usable(&text("out"), &lines()) })),
+        "learn" => {
+            let picks: Vec<(String, usize)> = if b["picks"].is_array() {
+                arr(&b["picks"]).iter().map(|p| (p["out"].as_str().unwrap_or("").to_string(), line(&p["line"]))).collect()
+            } else {
+                lines().into_iter().map(|l| (text("out"), l)).collect()
+            };
+            v::learn(&text("name"), &picks, b["instead"] == true).map(|n| json!({ "count": n }))
+        }
+        "again" => {
+            v::check_again(None);
+            Ok(json!({ "ok": true }))
+        }
+        "download" => done(v::start_download(&text("model"))),
+        "stop-download" => {
+            v::stop_download();
+            Ok(json!({ "ok": true }))
+        }
+        "test" => done(voicetest::start(arr(&b["models"]).iter().filter_map(|x| x.as_str().map(String::from)).collect())),
+        "stop-test" => {
+            voicetest::stop();
+            Ok(json!({ "ok": true }))
+        }
+        _ => return fail(req, "not found", 404),
+    };
+    match r {
+        Ok(v) => send_json(req, v, 200),
+        Err(e) => fail(req, e, 400),
+    }
+}
+
 fn transcripts(mut req: Request, what: &str) {
     use crate::{transcribe as tr, whisper};
     let b = body(&mut req);

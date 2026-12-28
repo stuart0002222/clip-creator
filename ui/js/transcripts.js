@@ -18,6 +18,7 @@ function trStateLine(j) {
   if (j.state === 'done') return '<span class="qok">Done</span>' + (j.note ? `<div class="qwarn">Check it: ${esc(j.note)}.</div>` : '');
   if (j.state === 'failed') return `<span class="qerr">Failed: ${esc(j.error)}</span>`;
   if (j.state === 'canceled') return '<span class="qmuted">Canceled</span>';
+  if (j.voices) return `<span class="qmuted">The words are done. Waiting to find out who's talking${TR.view && TR.view.game && !j.now ? ', after the game' : ''}</span>`;
   if (j.second) return `<span class="qmuted">Whisper is done. Waiting for Parakeet's second opinion</span>`;
   return `<span class="qmuted">Waiting${j.now ? ', starts even if a game is running' : ''}</span>`;
 }
@@ -27,6 +28,8 @@ function trItemHTML(j) {
   if (j.state === 'waiting' && !j.now) b.push(btn('now', 'Transcribe now', 'primary'));
   if (trActive(j)) b.push(btn('cancel', 'Cancel'));
   if (j.state === 'failed' || j.state === 'canceled') b.push(btn('retry', 'Retry', 'primary'));
+  const fresh = j.file ? voIn(j.out).length : 0;
+  if (fresh) b.push(btn('voices', `${fresh} new voice${fresh > 1 ? 's' : ''}`, 'newvoice'));
   if (j.file) b.push(btn('check', 'View transcript', j.state === 'done' ? 'primary' : ''));
   if (j.file) b.push(btn('reveal', 'Show in folder'));
   if (j.canRedo && !trActive(j)) b.push(btn('redo', 'Redo'));
@@ -86,6 +89,7 @@ $('#trList').addEventListener('click', async e => {
   const j = TR.jobs.find(x => x.id === b.dataset.id); if (!j) return;
   const act = b.dataset.act;
   if (act === 'reveal') { api('/api/reveal', { path: j.file }).catch(() => {}); return; }
+  if (act === 'voices') { openVoicesTab(j.out); return; }
   if (act === 'check') { openChecker(j.soundOnly ? '' : j.clip, j.out, j.name); return; }
   if (act === 'redo') { trRedo(j); return; }
   if (act === 'remove' && j.soundOnly && j.state !== 'done' && !(await confirmBox('Remove this item?', 'The clip is only in Immich, so its sound is deleted and it can\'t be transcribed here afterwards.', 'Remove'))) return;
@@ -166,7 +170,9 @@ async function openTranscribe(clips) {
 }
 function showTrAdd() {
   const mic = +$('#trAddMic').value, dis = +$('#trAddDiscord').value, redo = $('#trRedo').checked;
-  const have = TR.add.filter(c => (!mic || c.mic) && (!dis || c.discord)).length;
+  const all = TR.add.filter(c => (!mic || c.mic) && (!dis || c.discord));
+  // the words are there, but not who said them: only that is done then
+  const unnamed = all.filter(c => c.speakers === false).length, have = all.length - (redo ? 0 : unnamed);
   // corrected transcripts are left alone, unless they're to be replaced
   const fixed = c => ['mic', 'discord'].filter(r => (r === 'mic' ? mic : dis) && toArr(c.corrected).includes(r)).length;
   const withFixes = TR.add.filter(fixed).length, wanted = !!mic + !!dis, replace = $('#trReplace').checked;
@@ -174,7 +180,8 @@ function showTrAdd() {
   const n = redo ? TR.add.length - kept : TR.add.length - have;
   $('#trReplaceField').classList.toggle('hidden', !redo || !withFixes);
   $('#trReplaceNote').textContent = `You've corrected ${withFixes === 1 && TR.add.length === 1 ? 'this clip' : withFixes + ' of these clips'}. ${replace ? 'Those corrections and the names you gave will be lost.' : 'Corrected transcripts stay as they are.'}`;
-  $('#trAddInfo').textContent = have && (mic || dis) ? `${have} already ${have === 1 ? 'has' : 'have'} ${mic && dis ? 'both transcripts' : 'that transcript'}${redo ? ' and will be done again' + (withFixes && !replace ? ', except what you\'ve corrected' : '') : ', so ' + (have === 1 ? "it's" : "they're") + ' skipped'}.` : '';
+  const names = unnamed && !redo && (mic || dis) ? ` ${unnamed} ${unnamed === 1 ? 'has its' : 'have their'} words already. Only who's talking is added.` : '';
+  $('#trAddInfo').textContent = (have && (mic || dis) ? `${have} already ${have === 1 ? 'has' : 'have'} ${mic && dis ? 'both transcripts' : 'that transcript'}${redo ? ' and will be done again' + (withFixes && !replace ? ', except what you\'ve corrected' : '') : ', so ' + (have === 1 ? "it's" : "they're") + ' skipped'}.` : '') + names;
   $('#trRedoField').classList.toggle('hidden', !TR.add.some(c => c.mic || c.discord));
   $('#trAddGo').disabled = !(mic || dis) || !n;
   $('#trAddGo').textContent = n > 1 ? `Add ${n} to the queue` : 'Add to the queue';
@@ -214,14 +221,14 @@ function openTranscriptsPane() {
   $('#trErr').classList.add('hidden');
   $('#trTracks').innerHTML = '';
   $('#trListenWrap').open = false;
-  showTrFolder(); countWords(); renderWhisperBox(); pollTranscriptsSoon(0);
+  showTrFolder(); countWords(); renderWhisperBox(); openVoicesPane(); pollTranscriptsSoon(0);
 }
 function transcriptsPaneValues() {
   const lines = s => $(s).value.split('\n').map(x => x.trim()).filter(Boolean);
   return {
     auto: $('#trAuto').checked, whole: $('#trWhole').checked, onOpen: $('#trOpen').checked, openFolder: TR.openFolder, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
     model: $('#trModel').value, gpu: $('#trGpu').value, words: $('#trWords').value, wordsOn: $('#trWordsOn').checked,
-    srt: $('#trSrt').checked, second: $('#trSecond').checked, folder: TR.folder, zip: $('#trZip').checked, clearOld: $('#trTidy').checked, games: lines('#trGames'), notGames: lines('#trNotGames'),
+    srt: $('#trSrt').checked, second: $('#trSecond').checked, folder: TR.folder, zip: $('#trZip').checked, clearOld: $('#trTidy').checked, games: lines('#trGames'), notGames: lines('#trNotGames'), ...voicesPaneValues(),
   };
 }
 function showTrFolder() {
