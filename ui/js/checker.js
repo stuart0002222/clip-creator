@@ -7,8 +7,9 @@
 
 // out: where the transcript is. whole: a whole recording, which is only read. lines: both tracks, by time.
 // sel: the selected line, as a number in lines. picked: the ticked lines (their keys). ask: what's
-// being asked under a line: { key, who: true } or { key, word }.
-const CK = { out: '', whole: false, tracks: [], lines: [], sel: -1, now: -1, edit: -1, picked: new Set(), lastPick: '', ask: null,
+// being asked under a line: { key, who: true } or { key, word }. show: '' = every line, 'who' = the
+// ones nobody could put a name to, 'words' = the ones with highlighted words.
+const CK = { out: '', whole: false, tracks: [], lines: [], sel: -1, now: -1, edit: -1, picked: new Set(), lastPick: '', ask: null, show: '',
              undo: [], saving: Promise.resolve(), seq: 0, loaded: false, find: '', offered: new Set() };
 const CK_ROLES = { mic: 'Mic', discord: 'Discord' };
 const CK_LOW = 0.5;   // Whisper less sure than this = doubtful
@@ -26,6 +27,11 @@ const ckKey = l => l.role + ':' + l.line;
 const ckAt = key => CK.lines.findIndex(l => ckKey(l) === key);
 const ckName = l => l.now && l.now.speaker && l.now.speaker !== 'unsure' ? l.now.speaker : '';
 const ckCanName = l => !CK.whole && l.role === 'discord' && !!l.now;
+// A Discord line without a name. Once you've said you can't tell either, it isn't asked about again.
+const ckSettled = l => !!l.correction && (l.correction.speaker === '' || l.correction.speaker === 'unsure');
+const ckUnsure = l => ckCanName(l) && !ckName(l) && !ckSettled(l);
+// Is this line in the list now? The one that's being worked on always is.
+const ckShown = (l, k) => !CK.show || k === CK.edit || !!CK.ask && CK.ask.key === ckKey(l) || (CK.show === 'who' ? ckUnsure(l) : ckDoubtful(l));
 function ckColor(name) {
   const i = ckFriends().indexOf(name);
   return CK_COLORS[(i >= 0 ? i : [...name].reduce((a, c) => a + c.charCodeAt(0), 0)) % CK_COLORS.length];
@@ -100,7 +106,7 @@ async function ckOpen(out, o = {}) {
   if (CK.edit >= 0) ckEditDone(true);
   const seq = ++CK.seq, same = out === CK.out && CK.loaded;
   if (!same) {
-    Object.assign(CK, { out, whole: false, loaded: false, tracks: [], lines: [], sel: -1, now: -1, edit: -1, ask: null, undo: [], lastPick: '' });
+    Object.assign(CK, { out, whole: false, loaded: false, tracks: [], lines: [], sel: -1, now: -1, edit: -1, ask: null, undo: [], lastPick: '', show: '' });
     CK.picked.clear(); if (CK.toast) CK.toast.close();   // its Undo was for the other one
     mpLoad('', false); mpNote('');
     $('#ckList').innerHTML = ''; $('#ckList').scrollTop = 0; renderChecker();
@@ -139,7 +145,8 @@ function ckGo(at, role) {
   let k = -1;
   CK.lines.forEach((l, i) => { if ((!role || l.role === role) && (k < 0 || Math.abs((l.now || l).start - at) < Math.abs((CK.lines[k].now || CK.lines[k]).start - at))) k = i; });
   if (k < 0) return;
-  CK.sel = k; renderChecker();
+  CK.sel = k; if (!ckShown(CK.lines[k], k)) CK.show = '';
+  renderChecker();
   const el = ckEl(k); if (el) el.scrollIntoView({ block: 'center' });
   mpSeek(at);
 }
@@ -196,7 +203,7 @@ function ckAskHTML(l) {
     const was = ckName(l), same = was ? CK.lines.filter(x => ckCanName(x) && ckName(x) === was).length : 0;
     const all = same > 1 ? `<div class="ckall"><span class="muted small">All ${same} lines by ${esc(was)} are</span>${ckFriends().filter(n => n !== was).map(n => btn('all', esc(n), false, ` data-name="${esc(n)}"`)).join('')}</div>` : '';
     return `<div class="ckask"><span class="muted small">Who said this?</span>${ckFriends().map(n => btn('name', `<span class="ckdot" style="background:${ckColor(n)}"></span>${esc(n)}`, n === was, ` data-name="${esc(n)}"`)).join('')}` +
-      `${btn('new', '+ New name')}${l.now.speaker ? btn('none', 'Nobody I know') : ''}${ckFriends().length > (was ? 1 : 0) ? all : ''}</div>`;
+      `${btn('new', '+ New name')}${btn('none', 'Can\'t tell', false, ' title="It stays unsure, and you aren\'t asked about it again"')}${ckFriends().length > (was ? 1 : 0) ? all : ''}</div>`;
   }
   const d = ckDoubt(l, a.word); if (!d) return '';
   const was = ckSaid(l, d), keep = was || ckText(l).split(/\s+/)[a.word];
@@ -231,8 +238,8 @@ function ckEmptyHTML() {
 // which lines a name goes to: the ticked ones, or else the selected one, or the one that's playing
 function ckTargets() {
   if (CK.picked.size) return CK.lines.filter(l => CK.picked.has(ckKey(l)) && ckCanName(l));
-  const l = CK.lines[CK.sel >= 0 ? CK.sel : CK.now];
-  return l && ckCanName(l) ? [l] : [];
+  const k = CK.sel >= 0 ? CK.sel : CK.now, l = CK.lines[k];
+  return l && ckCanName(l) && ckShown(l, k) ? [l] : [];
 }
 function renderNames() {
   const box = $('#ckNamesBar'), on = !CK.whole && CK.lines.some(ckCanName);
@@ -246,15 +253,33 @@ function renderNames() {
     `<button class="ghost" data-nm="new">+ New name</button>${ckFriends().length ? '<button class="ghost" data-nm="list" title="Change the order or the names in this list">Edit</button>' : ''}`;
   if (box.dataset.html !== h) { box.dataset.html = h; box.innerHTML = h; }
 }
+// All lines, or only the ones there's still something to do about.
+function renderShow() {
+  const who = CK.lines.filter(ckUnsure).length, words = CK.lines.filter(ckDoubtful).length;
+  const btn = (id, label, n, title) => `<button data-show="${id}" class="${CK.show === id ? 'on' : ''}" aria-pressed="${CK.show === id}" title="${title}">${label}<span class="cnt">${n}</span></button>`;
+  const h = !who && !words && !CK.show ? '' : btn('', 'All lines', CK.lines.length, 'Every line') +
+    (who || CK.show === 'who' ? btn('who', 'Unsure who', who, 'Only the lines without a name (U)') : '') +
+    (words || CK.show === 'words' ? btn('words', 'Doubtful words', words, 'Only the lines with highlighted words') : '');
+  svFill('#ckShow', h);
+  $('#ckQuick').classList.toggle('hidden', !who);
+}
+function ckShow(show) {
+  if (CK.edit >= 0) ckEditDone(true);
+  CK.show = show; CK.ask = null; CK.picked.clear(); CK.lastPick = '';
+  const l = CK.lines[CK.sel]; if (l && !ckShown(l, CK.sel)) CK.sel = -1;
+  $('#ckList').scrollTop = 0; renderChecker();
+}
+$('#ckShow').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { b.blur(); ckShow(b.dataset.show); } });
 function renderChecker() {
   renderCkVoices(); renderNames();
   const list = $('#ckList'), top = list.scrollTop, pattern = CK.find ? ckPattern(CK.find) : null;
   const bad = CK.tracks.filter(t => t.error).map(t => `<div class="ckempty qerr">${CK_ROLES[t.role]}: ${esc(t.error)}</div>`).join('');
   list.classList.toggle('whole', CK.whole);
-  list.innerHTML = bad + (CK.lines.length ? CK.lines.map((l, k) => ckLineHTML(l, k, pattern)).join('') : bad ? '' : `<div class="ckempty">${ckEmptyHTML()}</div>`);
+  list.innerHTML = bad + (CK.lines.length ? CK.lines.map((l, k) => ckShown(l, k) ? ckLineHTML(l, k, pattern) : '').join('') || '<div class="ckempty">None left in this one.<br><button data-show="">Show all lines</button></div>' : bad ? '' : `<div class="ckempty">${ckEmptyHTML()}</div>`);
   list.scrollTop = top;
   $('#ckUndo').disabled = !CK.undo.length;
   $('#ckTools').classList.toggle('hidden', CK.whole || !CK.lines.length);
+  renderShow();
   const n = ckCount();
   $('#ckNext').classList.toggle('hidden', !n);
   ckCounted(n);
@@ -371,31 +396,45 @@ $('#ckList').addEventListener('focusout', e => { if (e.target.id === 'ckEdit' &&
 // list: the lines that get the name ('' = no name)
 async function ckSay(name, list = ckTargets()) {
   if (!list.length) { flash('Click a line or tick a few first, then the name. The microphone is always you.'); return; }
-  const out = CK.out, change = list.filter(l => (l.now.speaker || '') !== name);
+  const out = CK.out, change = list.filter(l => name === 'unsure' ? ckName(l) || !ckSettled(l) : (l.now.speaker || '') !== name);
+  const last = ckKey(list[list.length - 1]);
   CK.ask = null; CK.picked.clear(); CK.lastPick = '';
   if (!change.length) { renderChecker(); return; }
   const steps = CK.undo.length;
   await ckSave(change.map(l => ({ ...ckCorrection(l), speaker: name })));
   if (CK.out !== out || CK.undo.length <= steps) return;
+  if (CK.show) ckNextShown(last);
   const n = change.length;
-  ckUndoToast(name ? `${n === 1 ? 'That line is' : `${n} lines are`} <b>${esc(name)}</b> now.` : `${n === 1 ? 'That line has' : `${n} lines have`} no name now.`, CK.undo[CK.undo.length - 1]);
+  ckUndoToast(name === 'unsure' ? `${n === 1 ? 'That line stays' : `${n} lines stay`} unsure, and won\'t be asked about again.` : name ? `${n === 1 ? 'That line is' : `${n} lines are`} <b>${esc(name)}</b> now.` : `${n === 1 ? 'That line has' : `${n} lines have`} no name now.`, CK.undo[CK.undo.length - 1]);
   // once for each name in a clip is enough
-  if (name && !CK.offered.has(out + name)) { CK.offered.add(out + name); voOffer(name, out, change.map(l => l.line)); }
+  if (name && name !== 'unsure' && !CK.offered.has(out + name)) { CK.offered.add(out + name); voOffer(name, out, change.map(l => l.line)); }
+}
+// The line just named has left the filtered list: on to the one after it.
+function ckNextShown(key) {
+  const at = ckAt(key), next = i => CK.lines.findIndex((l, k) => k > i && ckShown(l, k));
+  if (at < 0 || ckShown(CK.lines[at], at)) return;
+  const k = next(at) >= 0 ? next(at) : next(-1);
+  CK.sel = k;
+  if (k >= 0) { ckSelect(k); ckPlay(k); } else { mpStop(); renderNames(); }
 }
 async function ckSetFriends(friends) {
   const names = [...new Set(friends.map(n => n.trim().replace(/\s+/g, ' ')).filter(Boolean))];
   try { cfg.transcripts = await api('/api/tr/settings', { friends: names }); return true; }
   catch (e) { flash(e.message, 'err'); return false; }
 }
-async function ckAddFriend(list) {
-  const lines = (list || ckTargets()).map(ckKey);
+// Asks for a new name and puts it in the list. '' = canceled.
+async function ckNewName() {
   const yes = confirmBox('Add a name', '<input type="text" id="ckName" maxlength="40" autocomplete="off" spellcheck="false" placeholder="A friend\'s name" aria-label="Name">', 'Add');
   const box = $('#ckName');
   setTimeout(() => box.focus(), 20);
   box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#cfYes').click(); } });
-  if (!(await yes)) return;
+  if (!(await yes)) return '';
   const name = box.value.trim().replace(/\s+/g, ' ');
-  if (!name || !(await ckSetFriends([...ckFriends(), name]))) return;
+  return name && await ckSetFriends([...ckFriends(), name]) ? name : '';
+}
+async function ckAddFriend(list) {
+  const lines = (list || ckTargets()).map(ckKey), name = await ckNewName();
+  if (!name) return;
   const now = CK.lines.filter(l => lines.includes(ckKey(l)) && ckCanName(l));
   if (now.length) ckSay(name, now); else renderChecker();
 }
@@ -415,7 +454,7 @@ $('#ckNamesBar').addEventListener('click', e => {
 function ckTick(k, range) {
   const key = ckKey(CK.lines[k]), on = !CK.picked.has(key), from = range && CK.lastPick ? ckAt(CK.lastPick) : k;
   for (let i = Math.min(from < 0 ? k : from, k); i <= Math.max(from, k); i++) {
-    const l = CK.lines[i]; if (!ckCanName(l)) continue;
+    const l = CK.lines[i]; if (!ckCanName(l) || !ckShown(l, i)) continue;
     if (on) CK.picked.add(ckKey(l)); else CK.picked.delete(ckKey(l));
   }
   CK.lastPick = key; CK.ask = null;
@@ -425,12 +464,13 @@ function ckTick(k, range) {
 // ---------- mouse and keys ----------
 $('#ckList').addEventListener('click', e => {
   if (e.target.id === 'ckEdit') return;
+  if (e.target.closest('[data-show]')) { ckShow(''); return; }
   const el = e.target.closest('.ckline'); if (!el) return;
   const k = +el.dataset.k, l = CK.lines[k], key = ckKey(l), b = e.target.closest('[data-ck]'), a = e.target.closest('[data-ans]');
   if (a) {
     const ask = CK.ask, name = a.dataset.name;
     ({
-      name: () => ckSay(name, [l]), new: () => ckAddFriend([l]), none: () => ckSay('', [l]),
+      name: () => ckSay(name, [l]), new: () => ckAddFriend([l]), none: () => ckSay('unsure', [l]),
       all: () => ckSay(name, CK.lines.filter(x => ckCanName(x) && ckName(x) === ckName(l))),
       fix: () => ckFix(key, ask.word), keep: () => ckFix(key, ask.word, true), type: () => ckEdit(k),
     })[a.dataset.ans]();
@@ -458,7 +498,9 @@ $('#ckNext').onclick = () => { $('#ckNext').blur(); ckNextDoubt(); };
 function ckStep(dir) {
   if (!CK.lines.length) return;
   const at = CK.sel >= 0 ? CK.sel : dir > 0 ? CK.lines.findIndex(l => l.end > mpv.currentTime) - 1 : CK.lines.length;
-  const k = clamp(at + dir, 0, CK.lines.length - 1);
+  let k = clamp(at + dir, 0, CK.lines.length - 1);
+  while (CK.lines[k] && !ckShown(CK.lines[k], k)) k += dir;
+  if (!CK.lines[k]) return;
   if (k !== CK.sel) { if (CK.ask) { CK.ask = null; CK.sel = k; renderChecker(); } ckSelect(k); ckPlay(k); }
 }
 // the next highlighted word, with its question open
@@ -474,7 +516,7 @@ function ckNextDoubt() {
 }
 const CK_KEYS = [
   ['Click', 'Hear a line, or from a word in it on'], ['Space', 'Play or pause'], ['↑ ↓', 'Previous or next line'], ['D', 'Next highlighted word'], ['Enter', 'Correct the words, or use what\'s suggested'],
-  ['1 to 9', 'Who said it: the ticked lines, or else the selected one'], ['T', 'Tick or untick a line'], ['Shift+Click', 'Tick several lines'], ['Delete', 'Take the line out'], ['Ctrl+Enter', 'Mark as checked'], ['Ctrl+Z', 'Undo'],
+  ['1 to 9', 'Who said it: the ticked lines, or else the selected one'], ['U', 'Only the lines without a name, or all of them'], ['Q', 'Quick label: go through the lines without a name'], ['T', 'Tick or untick a line'], ['Shift+Click', 'Tick several lines'], ['Delete', 'Take the line out'], ['Ctrl+Enter', 'Mark as checked'], ['Ctrl+Z', 'Undo'],
 ];
 // Do the keys go to the lines now? In the check step's window always, in its side panel after a click in it.
 function ckHasKeys() {
@@ -486,7 +528,7 @@ function ckHasKeys() {
 document.addEventListener('keydown', e => {
   if (!ckHasKeys()) return;
   const mine = () => { e.preventDefault(); e.stopImmediatePropagation(); };
-  const combo = comboFromEvent(e), k = CK.sel, l = CK.lines[k];
+  const combo = comboFromEvent(e), k = CK.sel, l = CK.lines[k] && ckShown(CK.lines[k], k) ? CK.lines[k] : undefined;
   if (e.target.id === 'ckEdit') {
     if (e.isComposing) return;
     if (combo === 'Enter' || combo === 'NumpadEnter') { mine(); ckEditDone(true); }
@@ -494,7 +536,7 @@ document.addEventListener('keydown', e => {
     else if (combo === 'Ctrl+Space') { mine(); ckPlay(CK.edit); }
     else if (combo === 'Tab') {
       mine();
-      const next = CK.lines.findIndex((x, i) => i > CK.edit && x.now), key = next >= 0 ? ckKey(CK.lines[next]) : '';
+      const next = CK.lines.findIndex((x, i) => i > CK.edit && x.now && ckShown(x, i)), key = next >= 0 ? ckKey(CK.lines[next]) : '';
       ckEditDone(true);
       CK.saving.then(() => { const n = key ? ckAt(key) : -1; if (n >= 0) { ckEdit(n); ckPlay(n); } });
     }
@@ -515,6 +557,8 @@ document.addEventListener('keydown', e => {
   else if (!edit) return;
   else if (combo === 'Ctrl+Enter') { mine(); if (!e.repeat) { if (CS.open) csDone(); else svDone(); } }
   else if (combo === 'D') { mine(); if (!e.repeat) ckNextDoubt(); }
+  else if (combo === 'U') { mine(); if (!e.repeat && (CK.show === 'who' || CK.lines.some(ckUnsure))) ckShow(CK.show === 'who' ? '' : 'who'); }
+  else if (combo === 'Q') { mine(); if (!e.repeat) qfOpen(); }
   else if (combo === 'Ctrl+Z') { mine(); if (!e.repeat) ckUndo(); }
   else if (enter && CK.ask && !CK.ask.who) { mine(); const b = document.querySelector('#ckList .ckask .primary'); if (b) b.click(); }
   else if (l && enter) { mine(); ckEdit(k); }

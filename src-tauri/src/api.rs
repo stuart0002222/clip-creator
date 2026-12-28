@@ -1020,7 +1020,7 @@ fn voices(mut req: Request, what: &str) {
         "sort-sample" => done(v::sort_sample(&text("sample"), &text("kind"))),
         "lines" => v::lines_of(&text("id")),
         "hear" => done(v::hear_line(&text("out"), line(&b["line"]))),
-        "usable" => Ok(json!({ "count": v::usable(&text("out"), &lines()) })),
+        "usable" => Ok(json!({ "lines": v::usable(&text("out"), &lines()) })),
         "learn" => {
             let picks: Vec<(String, usize)> = if b["picks"].is_array() {
                 arr(&b["picks"]).iter().map(|p| (p["out"].as_str().unwrap_or("").to_string(), line(&p["line"]))).collect()

@@ -4,8 +4,9 @@
 'use strict';
 
 // heard: the samples that were started (nobody has to sit through to the end), so a voice isn't named without listening to it.
+// offers: the toasts that asked whether a line may be a sample.
 // open: whose samples are showing. playing: what's to be played, the first of it now.
-const VO = { view: null, sig: '', timer: 0, heard: new Set(), open: '', playing: [], seq: 0, again: 0, only: '', box: '' };
+const VO = { view: null, sig: '', timer: 0, heard: new Set(), open: '', playing: [], seq: 0, again: 0, only: '', box: '', offers: [] };
 const VO_KINDS = ['talking', 'laughing', 'shouting'];
 const voAll = () => VO.view ? toArr(VO.view.voices) : [];
 const voPeople = () => voAll().filter(v => v.name).sort((a, b) => a.name.localeCompare(b.name));
@@ -269,11 +270,11 @@ $('#voList').addEventListener('toggle', e => { if (e.target.classList.contains('
 async function voOffer(name, out, lines) {
   if (!VO.view || !VO.view.on || !lines.length) return;
   let r; try { r = await api('/api/voices/usable', { out, lines }); } catch (e) { return; }
-  if (!r.count) return;   // too short, or not listened to by the voice program
-  toast(`Also use ${lines.length > 1 ? 'these lines' : 'this line'} to recognise ${esc(name)} from now on?`, { action: 'Use as sample', ms: 12000, onAction: async () => {
+  if (!toArr(r.lines).length) return;   // too short, or not listened to by the voice program
+  VO.offers.push(toast(`Also use ${lines.length > 1 ? 'these lines' : 'this line'} to recognise ${esc(name)} from now on?`, { action: 'Use as sample', ms: 12000, onAction: async () => {
     const d = await voDo('learn', { name, out, lines });
     if (d) toast(`Added to ${esc(name)}'s samples. Check your other clips again?`, { kind: 'ok', action: 'Check again', ms: 12000, onAction: () => voDo('again') });
-  } });
+  } }));
 }
 
 // ---------- settings ----------
