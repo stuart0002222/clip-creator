@@ -87,7 +87,7 @@ fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-fn stamp(clip: &str) -> Option<(u64, i64)> {
+pub fn stamp(clip: &str) -> Option<(u64, i64)> {
     let m = std::fs::metadata(clip).ok()?;
     let at = m.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()?;
     Some((m.len(), at.as_millis() as i64))
@@ -289,7 +289,7 @@ fn ours(tail: &str, data: &[u8], all: &HashMap<String, Vec<u8>>) -> bool {
     right_model
         && ROLES.contains(&role)
         && v["track"] == role
-        && v["language"] == "en"
+        && v["language"].is_string()
         && v["clip"].as_str().is_some_and(|c| !c.is_empty())
         && v["duration"].is_number()
         && v["segments"].is_array()
@@ -375,7 +375,7 @@ pub fn clear_old() {
             continue;
         }
         for out in places_in(&dir) {
-            if stopping() || !lock(&st().cfg).tr_clear {
+            if stopping() || !crate::transcribe::on() || !lock(&st().cfg).tr_clear {
                 return;
             }
             let _files = lock(&crate::checker::FILES);

@@ -117,11 +117,11 @@ const APP_KEYS = [
 function keyCaps(s) { return s.split(' / ').map(k => `<kbd>${esc(k)}</kbd>`).join(' '); }
 function openHelp() {
   const row = (k, label) => `<div class="hrow"><span>${esc(label)}</span><span class="hk">${k}</span></div>`;
-  const ed = ACTIONS.map(([id, label]) => row((KEYS[id] || []).length ? keyCaps(keysFor(id)) : '<span class="muted small">none</span>', label)).join('');
+  const ed = shownActions().map(([id, label]) => row((KEYS[id] || []).length ? keyCaps(keysFor(id)) : '<span class="muted small">none</span>', label)).join('');
   $('#helpBody').innerHTML =
-    `<div class="hcol"><h4>Anywhere</h4>${APP_KEYS.map(([k, l]) => row(keyCaps(k), l)).join('')}` +
+    `<div class="hcol"><h4>Anywhere</h4>${APP_KEYS.filter(([k]) => trOn() || k !== 'Ctrl+3').map(([k, l]) => row(keyCaps(k), l)).join('')}` +
     `<h4>Library</h4>${LIB_KEYS.map(([k, l]) => row(keyCaps(k), l)).join('')}</div>` +
-    `<div class="hcol"><h4>Editor</h4>${ed}<h4>Transcripts</h4>${CK_KEYS.map(([k, l]) => row(`<kbd>${esc(k)}</kbd>`, l)).join('')}</div>`;
+    `<div class="hcol"><h4>Editor</h4>${ed}${trOn() ? `<h4>Transcripts</h4>${CK_KEYS.map(([k, l]) => row(`<kbd>${esc(k)}</kbd>`, l)).join('')}` : ''}</div>`;
   openModal('#helpModal');
 }
 $('#helpBtn').onclick = openHelp;
@@ -154,7 +154,7 @@ document.addEventListener('keydown', e => {
   if (ctrl && !e.shiftKey && !e.altKey) {
     if (k === '1') { e.preventDefault(); $('#tabLib').click(); return; }
     if (k === '2') { e.preventDefault(); if (S.file) showScreen('editor'); return; }
-    if (k === '3') { e.preventDefault(); showScreen('transcripts'); return; }
+    if (k === '3') { e.preventDefault(); if (trOn()) showScreen('transcripts'); return; }
     if (k === '4') { e.preventDefault(); showScreen('queue'); return; }
     if (k === 'f' && UI.screen === 'transcripts') { e.preventDefault(); $('#svQ').focus(); $('#svQ').select(); return; }
     if (k === ',') { e.preventDefault(); openSettings(); return; }

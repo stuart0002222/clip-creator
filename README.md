@@ -47,7 +47,7 @@ queue.
   when only an SDR version is made.
 - Markers are also saved beside the recording as `<name>.moments.json` (seconds from its start). An exported clip
   gets its own, with the times inside that clip. Immich-only clips: in the transcripts folder.
-- **Suggested moments:** faint flags where the microphone or Discord track suddenly peaks above its usual level,
+- **Suggested moments:** faint flags where the microphone or voice chat track suddenly peaks above its usual level,
   placed 8 seconds earlier (5 to 10, in Settings > Markers) to catch what led up to it.
   Keep one to make it a marker, or dismiss it, and choose how many you get. It only goes by loudness, so expect
   wrong ones and missed quiet laughs.
@@ -77,7 +77,14 @@ queue.
   checks the ones it can without uploading anything.
 
 **Transcripts**
-- After a clip is saved, your microphone and Discord tracks can be transcribed separately with
+- **On or off:** the switch at the top of Settings > Transcripts turns all of this off. Then nothing is transcribed, waiting
+  ones pause, and the tab, buttons and menu items go away. Transcripts, voices and settings are kept for when it's on again.
+- **Any recording:** the tracks with voices are found in each video by their names (Mic, Discord, Voice chat, Friends,
+  Desktop Audio and so on). A video with one track, or tracks without such names, is read from its first track, where
+  everybody is together. For separate tracks without names, choose **Always the same tracks** and say which they are.
+  Exported clips keep the names of their tracks. In the files the voice chat is always called `discord`, whatever it was.
+- **Language:** choose it, or let Whisper find it out for each track. `"language"` in the files says which it was.
+- After a clip is saved, your microphone and the voice chat can be transcribed separately with
   Whisper (large-v3-turbo, or large-v3), on your own PC. Nothing is uploaded. Each word gets a start, an end and a
   confidence, in `<clip>.mic.json` and `<clip>.discord.json`. Optional `.srt` files have one word per subtitle.
 - Transcripts go into the `Transcripts` folder next to the app (you can change it): clips into `Clips`, whole
@@ -110,7 +117,7 @@ queue.
 - It runs in its own lane, one clip at a time, next to exports and uploads. It waits while a game is
   running, unless you press **Transcribe now**, and frees the graphics memory when it's done.
 - Transcribe videos you already have with **Add videos** in the Transcripts tab, or right-click recordings in the Library.
-- Optional second opinion, off by default: NVIDIA's Parakeet (`parakeet-tdt-0.6b-v2`, CC BY 4.0, a 0.65 GB
+- Optional second opinion, off by default: NVIDIA's Parakeet (`parakeet-tdt-0.6b-v2`, English only, CC BY 4.0, a 0.65 GB
   download) also listens to each track, on the processor. Its text goes into `<clip>.mic.parakeet.json` and
   `<clip>.discord.parakeet.json`, in the same layout, so the two can be compared. It works on one video while
   Whisper does the next. A possibly invented word that Parakeet hears too gets `"heard_by_parakeet": true` instead
@@ -125,8 +132,8 @@ queue.
   words. **Quick label** (Q) plays the lines without a name one by one: a number names the line and goes on to the next,
   0 is "can't tell" (it stays unsure and isn't asked about again), the arrows skip and go back. After the last line it
   goes on to the next clip that has some. It never learns from those lines unless you tick a name at the end.
-- **Who's talking:** after a clip is transcribed, its Discord lines get a name (`"speaker"`, with
-  `"speaker_confidence"` and `"overlap"`), and both files list everybody in `"speakers"`. The microphone is always you.
+- **Who's talking:** after a clip is transcribed, the lines from the voice chat get a name (`"speaker"`, with
+  `"speaker_confidence"` and `"overlap"`), and both files list everybody in `"speakers"`. The microphone is always you. When everybody is on one track, name yourself like the others.
   New voices wait under **Voices** in the Transcripts tab, and beside the clip they're in: listen to a few samples and type
   a name, and the lines of earlier clips get it too. It says `unsure` when the match is weak, there's under 0.4
   seconds of a voice, or people talk over each other. A line with two people in it is cut at the word where the
@@ -257,6 +264,7 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `hdrfix.rs` | Fix washed-out HDR: converting to SDR, or correcting the colour labels |
 | `immich.rs` | Immich uploads and albums |
 | `transcribe.rs` | Transcripts: their queue, the Whisper and Parakeet lanes, reading one track |
+| `tracks.rs` | Which of a video's audio tracks have voices on them |
 | `store.rs` | A video's transcript files, in one zip or loose |
 | `shelf.rs` | The Transcripts folder: where each video's go, which videos are done, clearing out old ones |
 | `said.rs` | The list of every transcript, searching them, which clips still have to be checked |

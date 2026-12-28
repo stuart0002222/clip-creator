@@ -50,7 +50,7 @@ pub fn start(models: Vec<String>) -> Result<(), String> {
     }
     let clips = answers();
     if clips.len() < 2 {
-        return Err("Name the Discord lines of at least two clips in the transcript checker first: one can't be tested on itself".into());
+        return Err("Name the voice chat lines of at least two clips in the transcript checker first: one can't be tested on itself".into());
     }
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Err("The test is already running".into());

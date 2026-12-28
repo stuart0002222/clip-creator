@@ -16,6 +16,7 @@ const voSecs = s => `${s.toFixed(1)} s`;
 
 // ---------- keeping up to date ----------
 async function pollVoices() {
+  if (!trNeeded()) return;
   let v; try { v = await api('/api/voices/view'); } catch (e) { return; }
   VO.view = v;
   const sig = JSON.stringify(v), was = VO.again;
@@ -126,13 +127,13 @@ function voDownloadHTML(id) {
   if (!v.program) return '<div class="qerr">clip-voices.exe is missing. It belongs next to Clip Creator, with the two .dll files it came with.</div>';
   if (g.running) return `<div>${esc(g.what)} · ${Math.round(g.progress * 100)}%</div><div class="bar"><div style="width:${Math.round(g.progress * 100)}%"></div></div><button data-v="stop-download">Stop</button>`;
   if (m && m.there) return `<div><span class="qok">Ready.</span> <span class="muted small">Voices are kept in ${esc(v.folder)}</span></div>${err}`;
-  return `<div>Clip Creator can learn your friends' voices and write who said each Discord line. It needs one download of ${m ? m.mb : '?'} MB. After that it works without the internet, and no voice ever leaves this PC.</div>` +
+  return `<div>Clip Creator can learn your friends' voices and write who said each line. It needs one download of ${m ? m.mb : '?'} MB. After that it works without the internet, and no voice ever leaves this PC.</div>` +
     `<button class="primary" data-v="download" data-model="${esc(id)}">Download (${m ? m.mb : '?'} MB)</button>${err}`;
 }
 function voTestHTML() {
   const t = VO.view.test;
   return `<details class="vtest"${VO.testOpen || t.running ? ' open' : ''}><summary>Test it on your own clips</summary>` +
-    '<div class="muted small">First name the Discord lines of a few clips by hand, in their transcripts. The test then tries each clip with voices learned only from the other clips, and counts right, wrong and unsure for each person. It stays on this PC and changes nothing. The result has names, clip names and numbers in it, but no sound and nothing that was said.</div>' +
+    '<div class="muted small">First name the lines of a few clips by hand, in their transcripts. The test then tries each clip with voices learned only from the other clips, and counts right, wrong and unsure for each person. It stays on this PC and changes nothing. The result has names, clip names and numbers in it, but no sound and nothing that was said.</div>' +
     (t.running ? `<div>${esc(t.phase || 'Starting')}</div><button data-v="stop-test">Stop</button>`
       : `<div class="vbtns"><button class="icon" data-v="test">Test</button><button class="icon" data-v="test-all" title="Downloads the ones that are missing">Compare all three models</button></div>`) +
     (t.error ? `<div class="qerr">${esc(t.error)}</div>` : '') +
@@ -149,7 +150,7 @@ function renderVoices() {
   if (people.length) h += head('People', v.again ? '<span class="muted small">Updating the names in your transcripts…</span>'
     : '<button class="linkbtn" data-v="again" title="Works out the names in the clips so far again. Names you gave by hand and words you corrected stay as they are.">Check earlier clips again</button>') +
     `<div class="vgrid">${people.map(voPersonHTML).join('')}</div>`;
-  if (!fresh.length && !people.length && v.on && v.ready) h += '<div class="qempty">No voices yet.<br>They show up here after a clip with a Discord track is transcribed.<br>For a clip that already has a transcript, use Add videos at the top: only the voices are done then.</div>';
+  if (!fresh.length && !people.length && v.on && v.ready) h += '<div class="qempty">No voices yet.<br>They show up here after a clip with other people in it is transcribed.<br>For a clip that already has a transcript, use Add videos at the top: only the voices are done then.</div>';
   if (skipped.length) h += `<details class="vskipped"${VO.skipOpen ? ' open' : ''}><summary>Skipped (${skipped.length})</summary><div class="vgrid">${skipped.map(voNewHTML).join('')}</div></details>`;
   if (v.ready) h += voTestHTML();
   voFill(box, h);

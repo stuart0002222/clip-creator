@@ -386,6 +386,7 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
                 a.extend(sv(&["-tag:v", "hvc1"]));
             }
             a.extend(relabel.iter().cloned());
+            a.extend(crate::tracks::keep_names(&sinfo.audio));
             let joined = if to_sdr {
                 tmp.join("joined.mp4")
             } else {
@@ -575,6 +576,7 @@ pub fn whole_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
             "-map_metadata",
             "0",
         ]));
+        a.extend(crate::tracks::keep_names(&info.audio));
         if info
             .video
             .as_ref()

@@ -7,7 +7,7 @@
 // path: the video the lines belong to. out: where its transcript is ('' = it has none).
 // at: the line that's playing. hold: until when the list stays where you scrolled it to.
 const EW = { path: '', out: '', lines: [], state: '', error: '', at: -1, hold: 0, seq: 0, busy: '' };
-const ewOn = () => trSet().editor !== false;
+const ewOn = () => trOn() && trSet().editor !== false;
 const ewList = $('#ewList');
 
 function ewShow() {
@@ -18,6 +18,7 @@ function ewShow() {
   dirtyCanvas = dirtySegs = true;
 }
 async function ewToggle() {
+  if (!trOn()) return;
   const on = !ewOn();
   try { cfg.transcripts = await api('/api/tr/settings', { editor: on }); } catch (e) { flash(e.message, 'err'); return; }
   if (on && CS.open && CS.mode === 'side') flash('The transcript shows when Check this clip is closed.');

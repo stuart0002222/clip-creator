@@ -26,6 +26,7 @@ mod speakers;
 mod store;
 mod suggest;
 mod tools;
+mod tracks;
 mod transcribe;
 mod util;
 mod voices;

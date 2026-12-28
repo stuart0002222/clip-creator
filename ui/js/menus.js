@@ -125,7 +125,7 @@ $('#lib').addEventListener('contextmenu', e => {
   const items = many ? [
     { head: `${many.length} recordings selected` },
     { icon: '&#9635;', label: 'Export selected whole…', run: () => $('#selExport').click() },
-    { icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe(targets) },
+    ...transcribeItem(targets),
     { icon: '&#8635;', label: 'Remake previews', run: () => remakeThumbs(targets) },
     'sep',
     { icon: '&#9745;', label: 'Select all', key: 'Ctrl+A', run: selectAll },
@@ -137,7 +137,7 @@ $('#lib').addEventListener('contextmenu', e => {
     { icon: '&#9998;', label: 'Open in editor', disabled: !!f.queued, run: () => openFile(path) },
     { icon: '&#9654;', label: 'Play in default player', run: () => openExternal(path) },
     { icon: '&#9635;', label: 'Export whole…', disabled: !!f.queued, run: () => { L.sel = new Set([path]); applySel(); $('#selExport').click(); } },
-    { icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe([path]) },
+    ...transcribeItem([path]),
     ...transcriptItems(path, ''),
     { icon: '&#128193;', label: 'Show in folder', run: () => api('/api/reveal', { path }).catch(() => {}) },
     'sep',
@@ -154,9 +154,11 @@ async function remakeThumbs(paths) {
   try { await api('/api/rethumb', { paths }); } catch (e) { flash(e.message); return; }
   loadFiles();
 }
+const transcribeItem = paths => trOn() ? [{ icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe(paths) }] : [];
 // What you can do with a clip's transcript. out: where it is, if that's known.
 // Without a path the clip is only in Immich.
 function transcriptItems(path, out) {
+  if (!trOn()) return [];
   return [
     { icon: '&#8220;', label: 'View transcript', run: () => openChecker(path, out) },
     { icon: '&#8681;', label: 'Download as zip…', run: () => saveTranscriptZip(path, out) },
@@ -182,7 +184,7 @@ $('#qlist').addEventListener('contextmenu', e => {
   if (out) items.push(
     { icon: '&#9654;', label: j.assetId ? 'Play the file' : 'Play', run: () => openExternal(j.output) },
     { icon: '&#128193;', label: 'Show in folder', run: () => api('/api/reveal', { path: j.output }).catch(() => {}) },
-    ...(j.local !== false ? [{ icon: '&#8220;', label: 'Transcribe…', run: () => openTranscribe([j.output]) }] : []),
+    ...(j.local !== false ? transcribeItem([j.output]) : []),
     ...(j.local !== false || j.transcript ? transcriptItems(j.output, j.transcript) : []),
     { icon: '&#10697;', label: 'Copy file path', run: () => copyText(j.output, 'Path') });
   else items.push({ icon: '&#128193;', label: 'Show original in folder', run: () => api('/api/reveal', { path: j.source }).catch(() => {}) });

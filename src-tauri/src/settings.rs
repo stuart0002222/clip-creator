@@ -45,6 +45,8 @@ pub struct Cfg {
     /// IANA time zone, e.g. "Europe/London".
     pub time_zone: String,
     // transcripts (see transcribe.rs)
+    /// Off = no transcripts at all: nothing about them shows, and nothing runs. What's there stays.
+    pub tr_on: bool,
     /// Transcribe clips by themselves after they're saved.
     pub tr_auto: bool,
     /// What opens after a clip is exported, to check its transcript: "off", "window" or "side".
@@ -57,10 +59,14 @@ pub struct Cfg {
     pub tr_open: bool,
     /// Empty = the library folder.
     pub tr_open_folder: String,
-    /// Audio track numbers, counted from 1. 0 = not chosen.
+    /// Look for the tracks with voices in each video (see tracks.rs), instead of using these two.
+    pub tr_find: bool,
+    /// Audio track numbers, counted from 1. 0 = not chosen. "discord" is any voice chat.
     pub tr_mic: i64,
     pub tr_discord: i64,
     pub tr_model: String,
+    /// What's spoken, as Whisper calls it ("en"), or "auto".
+    pub tr_language: String,
     /// The word list, and whether it's used.
     pub tr_words: String,
     pub tr_words_on: bool,
@@ -80,7 +86,7 @@ pub struct Cfg {
     pub tr_not_games: Vec<String>,
     /// Names to choose from in the transcript checker.
     pub tr_friends: Vec<String>,
-    /// Say who's talking in the Discord transcripts (see voices.rs).
+    /// Say who's talking in the voice chat transcripts (see voices.rs).
     pub tr_voices: bool,
     /// The name for the microphone.
     pub tr_me: String,
@@ -134,6 +140,7 @@ impl Default for Cfg {
                 .collect(),
             name_template: crate::naming::DEFAULT_TEMPLATE.into(),
             time_zone: crate::naming::DEFAULT_TZ.into(),
+            tr_on: true,
             tr_auto: false,
             tr_whole: false,
             tr_check: "window".into(),
@@ -142,13 +149,15 @@ impl Default for Cfg {
             tr_open_folder: String::new(),
             tr_second: false,
             tr_voices: true,
-            tr_me: "Stuart".into(),
+            tr_me: "Me".into(),
             tr_sure: 0.9,
             tr_voice_model: crate::voices::MODELS[0].id.into(),
             voices_dir: String::new(),
+            tr_find: true,
             tr_mic: 0,
             tr_discord: 0,
             tr_model: crate::whisper::MODELS[0].into(),
+            tr_language: "auto".into(),
             tr_words: String::new(),
             tr_words_on: true,
             tr_srt: false,
@@ -267,6 +276,15 @@ impl Cfg {
             c.time_zone = x;
         }
         c.read_transcripts(&v["Transcripts"]);
+        // from before these two were settings: the tracks that were chosen, and English
+        if v["Transcripts"].is_object() {
+            if !v["Transcripts"]["find"].is_boolean() {
+                c.tr_find = c.tr_mic == 0 && c.tr_discord == 0;
+            }
+            if !v["Transcripts"]["language"].is_string() {
+                c.tr_language = "en".into();
+            }
+        }
         // the first version with transcripts had large-v3 as the default
         if vnum(&v["TranscriptDefaults"]).is_none() {
             c.tr_model = crate::whisper::MODELS[0].into();
@@ -282,6 +300,8 @@ impl Cfg {
     /// The transcript settings, from the settings file or the window. What's missing stays.
     pub fn read_transcripts(&mut self, v: &Value) {
         for (k, to) in [
+            ("on", &mut self.tr_on),
+            ("find", &mut self.tr_find),
             ("auto", &mut self.tr_auto),
             ("whole", &mut self.tr_whole),
             ("onOpen", &mut self.tr_open),
@@ -304,6 +324,9 @@ impl Cfg {
         }
         if let Some(x) = vstr(&v["model"]).filter(|x| crate::whisper::MODELS.contains(&x.as_str())) {
             self.tr_model = x;
+        }
+        if let Some(x) = vstr(&v["language"]).filter(|x| x == "auto" || (2..=3).contains(&x.len()) && x.bytes().all(|b| b.is_ascii_lowercase())) {
+            self.tr_language = x;
         }
         if let Some(x) = vstr(&v["gpu"]).filter(|x| TR_GPU.contains(&x.as_str())) {
             self.tr_gpu = x;
@@ -341,6 +364,7 @@ impl Cfg {
     }
     pub fn transcripts(&self) -> Value {
         json!({
+            "on": self.tr_on, "find": self.tr_find, "language": self.tr_language,
             "auto": self.tr_auto, "check": self.tr_check, "editor": self.tr_editor, "whole": self.tr_whole, "onOpen": self.tr_open, "openFolder": self.tr_open_folder, "second": self.tr_second, "mic": self.tr_mic, "discord": self.tr_discord,
             "model": self.tr_model, "words": self.tr_words, "wordsOn": self.tr_words_on, "srt": self.tr_srt,
             "gpu": self.tr_gpu, "folder": self.tr_folder, "zip": self.tr_zip, "clearOld": self.tr_clear,
@@ -425,4 +449,28 @@ pub fn get_state() -> Value {
         "dateOrder": c.date_order, "nameTemplate": c.name_template, "timeZone": c.time_zone,
         "transcripts": c.transcripts(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setup_from_before_stays_as_it_was() {
+        let c = Cfg::from_json(&json!({ "Transcripts": { "auto": true, "mic": 2, "discord": 3, "me": "Sam" } }));
+        assert_eq!((c.tr_on, c.tr_find, c.tr_mic, c.tr_discord), (true, false, 2, 3));
+        assert_eq!((c.tr_language.as_str(), c.tr_me.as_str()), ("en", "Sam"));
+        // nothing was chosen yet
+        assert!(Cfg::from_json(&json!({ "Transcripts": { "mic": 0, "discord": 0 } })).tr_find);
+        // new
+        let mut c = Cfg::from_json(&json!({}));
+        assert_eq!((c.tr_on, c.tr_find, c.tr_language.as_str(), c.tr_me.as_str()), (true, true, "auto", "Me"));
+        // and what's saved comes back
+        c.read_transcripts(&json!({ "on": false, "find": false, "language": "de" }));
+        let c = Cfg::from_json(&c.to_json());
+        assert_eq!((c.tr_on, c.tr_find, c.tr_language.as_str()), (false, false, "de"));
+        let mut c = c;
+        c.read_transcripts(&json!({ "language": "--help" }));
+        assert_eq!(c.tr_language, "de");
+    }
 }

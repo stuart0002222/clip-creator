@@ -19,7 +19,7 @@
     <nav class="navpill" aria-label="Screens">
       <button class="tab active" id="tabLib" title="Library (Ctrl + 1)">Library</button>
       <button class="tab" id="tabEd" disabled title="Editor (Ctrl + 2)">Editor</button>
-      <button class="tab" id="tabTr" title="Transcripts (Ctrl + 3)">Transcripts <span class="tcount hidden" id="trCount" title="Clips to check"></span></button>
+      <button class="tab tronly" id="tabTr" title="Transcripts (Ctrl + 3)">Transcripts <span class="tcount hidden" id="trCount" title="Clips to check"></span></button>
       <button class="tab" id="tabQueue" title="Queue (Ctrl + 4)">Queue <span class="tcount hidden" id="qcount"></span></button>
     </nav>
     <div class="hside right-side">
@@ -67,7 +67,7 @@
         <span class="chip" id="prepChip"></span>
         <select id="trackSel" class="hidden" title="Audio track to listen to"></select>
         <span class="vol glass"><button class="round" id="muteBtn" title="Mute" aria-label="Mute"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></button><input type="range" id="vol" min="0" max="1" step="0.02" title="Volume" aria-label="Volume"></span>
-        <button class="pillbtn glass" id="ewBtn" aria-pressed="true"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
+        <button class="pillbtn glass tronly" id="ewBtn" aria-pressed="true"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h10"/></svg>Transcript</button>
         <button class="round glass" id="fsBtn" title="Full screen" aria-label="Full screen"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
         <button class="round glass danger" id="delRec" title="Send this recording to the Recycle Bin" aria-label="Delete recording"><svg class="i" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M18 7l-.9 12.5a1.6 1.6 0 0 1-1.6 1.5H8.5a1.6 1.6 0 0 1-1.6-1.5L6 7M10 11v6M14 11v6"/></svg></button>
       </div>
@@ -138,7 +138,7 @@
 
   <!-- ================= TRANSCRIPTS ================= -->
   <section class="screen hidden" id="transcripts">
-    <div class="qbar svbar"><div class="segctl qtabs" id="svTabs"><button data-view="list" class="on">Transcripts</button><button data-view="voices" title="The people Clip Creator recognises on Discord, and new voices to name">Voices<span class="cnt" id="voCount"></span></button></div>
+    <div class="qbar svbar"><div class="segctl qtabs" id="svTabs"><button data-view="list" class="on">Transcripts</button><button data-view="voices" title="The people Clip Creator recognises in the voice chat, and new voices to name">Voices<span class="cnt" id="voCount"></span></button></div>
       <label class="searchbox svsearch"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" class="search" id="svQ" placeholder="Search everything anyone said" autocomplete="off" spellcheck="false" title="Put a phrase in quotes to find exactly that (Ctrl + F)"></label>
       <span style="flex:1"></span>
       <button class="pillbtn" id="svAdd" title="Transcribe videos you pick">Add videos&hellip;</button>
@@ -176,7 +176,7 @@
       <div id="markerlist"></div>
       <h2 style="margin-top:20px"><span title="Where the sound suddenly peaks above that track's usual level. Only a guess, and nothing is saved until you keep one.">Suggested</span><select id="sugLevel" title="How many moments to suggest"><option value="off">Off</option><option value="few">Few</option><option value="normal">Normal</option><option value="many">Many</option></select><button class="icon ghost" id="dismissAll" title="Dismiss every suggestion left for this recording">Dismiss all</button></h2>
       <div id="suglist"></div>
-      <div id="sugNote" class="muted small hidden">These also react to game sound. To use only voices, choose your microphone and Discord tracks in Settings &gt; Transcripts.</div>
+      <div id="sugNote" class="muted small hidden">These also react to game sound.<span class="tronly"> To use only voices, choose your microphone and voice chat tracks in Settings &gt; Transcripts.</span></div>
     </div>
     <div class="panel libhelp" id="libHelp">
       <b>Click a recording</b> to open it and cut clips.<br>
@@ -220,7 +220,7 @@
       <div class="field"><label class="chk"><input type="checkbox" id="replace"><span>Replace the original</span></label></div>
       <div class="field" id="remuxField"><label class="chk"><input type="checkbox" id="remux"><span>Convert .mkv to .mp4<br><span class="muted small">Lossless: video and audio are copied, not re-encoded</span></span></label></div>
       <div class="field"><label class="chk"><input type="checkbox" id="upload"><span>Upload to Immich<br><span class="muted small" id="immichNote"></span></span></label></div>
-      <div class="field" id="autoTrField"><label class="chk"><input type="checkbox" id="autoTr"><span>Transcribe clips automatically after they're saved<br><span class="muted small" id="autoTrNote"></span></span></label>
+      <div class="field tronly" id="autoTrField"><label class="chk"><input type="checkbox" id="autoTr"><span>Transcribe clips automatically after they're saved<br><span class="muted small" id="autoTrNote"></span></span></label>
         <div class="csfield"><div>Check each clip after its export <span class="muted small csnote"></span></div><div class="segctl csmode"></div></div></div>
       <button class="primary exportbtn" id="export" disabled>Export</button>
       <div class="replacewarn hidden" id="replaceWarn"></div>
@@ -278,15 +278,20 @@
     </div>
     <div data-pane="transcripts" class="hidden">
       <div class="status err hidden" id="trErr"></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trOn"><span>Transcripts<br><span class="muted small" id="trOnNote"></span></span></label></div>
+      <div id="trRest">
       <div class="trbox" id="trWhisper"></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trAuto"><span>Transcribe clips automatically after they're saved<br><span class="muted small">In the background, one at a time. You can keep making and uploading clips. While a game is running, it waits.</span></span></label></div>
       <div class="field csfield"><div>Check each clip after its export<br><span class="muted small csnote"></span></div><div class="segctl csmode"></div></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trWhole"><span>Whole recordings too<br><span class="muted small">Recordings exported whole from the Library, so you can search everything that was said. They can take a long time. You can always add one by hand instead.</span></span></label></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trOpen"><span>Transcribe every video in a folder when Clip Creator opens<br><span class="muted small">Videos that already have a transcript are skipped, and so is a video that's still being recorded. The newest go first. Clips you make yourself always go before these.</span></span></label>
         <div class="folderf hidden" id="trOpenRow"><div class="path" id="trOpenPath"></div><button class="linkbtn" id="trOpenBtn">Change</button><button class="linkbtn" id="trOpenReset">Reset</button></div></div>
-      <div class="trtwo">
+      <div class="field"><div class="lab muted small">Audio tracks with voices</div>
+        <div class="segctl" id="trFindSeg"><button data-find="1">Find them in each video</button><button data-find="">Always the same tracks</button></div>
+        <div class="muted small" id="trFindNote" style="margin-top:8px">Goes by the names of the tracks, like Mic, Discord or Voice chat. A video with a single track, or with tracks that have no such names, is read from its first track, where everybody is together. If your recordings have separate tracks without names, choose Always the same tracks.</div></div>
+      <div class="trtwo" id="trFixed">
         <div class="field"><div class="lab muted small">Your microphone</div><select id="trMic" class="sel"></select></div>
-        <div class="field"><div class="lab muted small">Discord</div><select id="trDiscord" class="sel"></select></div>
+        <div class="field"><div class="lab muted small">Voice chat (Discord or any other), or everybody</div><select id="trDiscord" class="sel"></select></div>
       </div>
       <details class="field" id="trListenWrap"><summary>Not sure which track is which? Listen to them</summary>
         <div id="trTracks"></div><button class="linkbtn" id="trOther">Use another clip&hellip;</button><audio id="trAudio"></audio></details>
@@ -294,9 +299,11 @@
         <div class="field"><div class="lab muted small">Whisper model</div><select id="trModel" class="sel"></select></div>
         <div class="field"><div class="lab muted small">Graphics card use</div><select id="trGpu" class="sel"><option value="full">Full: fastest</option><option value="balanced">Balanced: pauses between pieces</option><option value="light">Light: longer pauses</option></select></div>
       </div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trSecond"><span>Second opinion: also run Parakeet<br><span class="muted small">Another program listens to each track after Whisper and writes what it hears in files of its own (<code>.parakeet.json</code>). Lines where the two differ are worth checking. Whisper's words stay as they are. If Parakeet hears a word that Whisper may have made up, that mark goes away, and the word's time is put right if it was off. It uses the processor, not the graphics card, so it works on one video while Whisper does the next.</span></span></label>
+      <div class="field"><div class="lab muted small">Language</div><select id="trLang" class="sel"></select>
+        <div class="muted small" style="margin-top:6px">If you always speak the same one, choose it. Finding it out can go wrong, above all in short clips.</div></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="trSecond"><span>Second opinion: also run Parakeet (English only)<br><span class="muted small">Another program listens to each track after Whisper and writes what it hears in files of its own (<code>.parakeet.json</code>). Lines where the two differ are worth checking. Whisper's words stay as they are. If Parakeet hears a word that Whisper may have made up, that mark goes away, and the word's time is put right if it was off. It uses the processor, not the graphics card, so it works on one video while Whisper does the next.</span></span></label>
         <div class="small" id="trSecondBox" style="margin-top:8px"></div></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="voOn"><span>Say who's talking on Discord<br><span class="muted small">After a clip is transcribed, its Discord lines get the names of the people you've named under Transcripts &gt; Voices, or <code>unsure</code>. A readable .txt with both tracks is saved as well. It runs on the processor, after everything else, and saving and uploading never wait for it.</span></span></label></div>
+      <div class="field"><label class="chk"><input type="checkbox" id="voOn"><span>Say who's talking<br><span class="muted small">After a clip is transcribed, everybody's lines from the voice chat track get the names of the people you've named under Transcripts &gt; Voices, or <code>unsure</code>. A readable .txt with everything is saved as well. It runs on the processor, after everything else, and saving and uploading never wait for it.</span></span></label></div>
       <div id="voMore">
         <div class="trbox" id="trVoices"></div>
         <div class="trtwo">
@@ -310,7 +317,7 @@
       <div class="field"><label class="chk"><input type="checkbox" id="trWordsOn"><span>Use my word list</span></label>
         <textarea id="trWords" rows="3" spellcheck="false" placeholder="Friends' names, gamertags, game terms, slang. Separate them with commas or new lines."></textarea>
         <div class="small" id="trWordCount"></div>
-        <div class="muted small">Helps Whisper spell these words, on both tracks. Keep it short. If it starts inserting words nobody said, switch it off and redo the clip to compare.</div></div>
+        <div class="muted small">Helps Whisper spell these words, on every track. Keep it short. If it starts inserting words nobody said, switch it off and redo the clip to compare.</div></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trSrt"><span>Save subtitle files (.srt) too, with one word per subtitle</span></label></div>
       <div class="field"><div class="lab muted small">Where transcripts go</div>
         <div class="folderf"><div class="path" id="trFolderPath"></div><button class="linkbtn" id="trFolderBtn">Change</button><button class="linkbtn" id="trFolderReset">Reset</button></div>
@@ -323,6 +330,7 @@
         <div class="field"><div class="lab muted small">Don't wait for these</div><textarea id="trNotGames" rows="2" spellcheck="false" placeholder="notagame.exe"></textarea></div>
       </div>
       <div class="muted small">Games from Steam, Epic, Riot, GOG, Xbox, EA, Ubisoft and Rockstar are noticed by their folder, others if Windows knows them as games. Add any that are missed, one per line.</div>
+      </div>
     </div>
     <div data-pane="markers" class="hidden">
       <p class="muted" style="margin-top:4px">Press the marker key while watching to mark a moment. The key is <b>Add marker</b> under Shortcut keys. The times are also saved beside the recording as <code>&lt;name&gt;.moments.json</code>, in seconds from its start, and a clip you export gets its own file with the times inside that clip. Turning a marker into a section uses this much video around it (then snaps to keyframes, so it can be a little more):</p>
@@ -377,9 +385,10 @@
 <div class="modal hidden" id="trModal"><div class="dialog">
   <h3 id="trAddTitle"></h3>
   <div class="body">
-    <div class="trtwo">
+    <div class="field"><label class="chk"><input type="checkbox" id="trAddFind"><span>Find the tracks with voices in each video<br><span class="muted small" id="trAddFound"></span></span></label></div>
+    <div class="trtwo" id="trAddTracks">
       <div class="field"><div class="lab muted small">Your microphone</div><select id="trAddMic" class="sel"></select></div>
-      <div class="field"><div class="lab muted small">Discord</div><select id="trAddDiscord" class="sel"></select></div>
+      <div class="field"><div class="lab muted small">Voice chat, or everybody</div><select id="trAddDiscord" class="sel"></select></div>
     </div>
     <div class="muted small">Each track is transcribed on its own and gets its own file. They're never mixed.</div>
     <div class="field" id="trRedoField" style="margin-top:14px"><label class="chk"><input type="checkbox" id="trRedo"><span>Redo clips that already have transcripts</span></label></div>

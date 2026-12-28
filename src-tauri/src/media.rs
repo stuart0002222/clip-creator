@@ -92,7 +92,7 @@ pub fn probe(file: &str) -> Result<Probe, String> {
         s("-v"),
         s("error"),
         s("-show_entries"),
-        s("format=duration,start_time:stream=index,codec_type,codec_name,width,height,color_transfer,color_space,color_range:stream_tags=title"),
+        s("format=duration,start_time:stream=index,codec_type,codec_name,width,height,color_transfer,color_space,color_range:stream_tags=title,handler_name"),
         s("-of"),
         s("json"),
         s(file),
@@ -128,6 +128,7 @@ pub fn probe(file: &str) -> Result<Probe, String> {
                         st["tags"]["title"]
                             .as_str()
                             .or(st["tags"]["TITLE"].as_str())
+                            .or(st["tags"]["handler_name"].as_str().filter(|h| crate::tracks::real_name(h)))
                             .unwrap_or("")
                             .trim()
                             .to_string(),
