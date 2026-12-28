@@ -13,7 +13,7 @@ document.addEventListener('keydown', e => {
   if (e.target.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select')) {
     e.preventDefault(); e.target.blur(); return;
   }
-  if (UI.screen === 'queue') {
+  if (UI.screen === 'queue' || UI.screen === 'transcripts') {
     if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
     e.preventDefault(); $('#tabLib').click();
   } else if (UI.screen === 'editor') {

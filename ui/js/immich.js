@@ -9,17 +9,12 @@ const IM = { tab: 'jobs', scope: '', items: [], next: null, loading: false, load
 function showQueueTab(tab) {
   IM.tab = tab;
   document.querySelectorAll('#qtabs button').forEach(b => b.classList.toggle('on', b.dataset.qtab === tab));
-  const im = tab === 'immich', tr = tab === 'transcripts', vo = tab === 'voices';
-  $('#qlist').classList.toggle('hidden', im || tr || vo);
-  $('#trView').classList.toggle('hidden', !tr);
-  $('#voView').classList.toggle('hidden', !vo);
+  const im = tab === 'immich';
+  $('#qlist').classList.toggle('hidden', im);
   $('#imView').classList.toggle('hidden', !im);
-  document.querySelectorAll('.qjobsonly').forEach(x => x.classList.toggle('hidden', im || tr || vo));
-  document.querySelectorAll('.qtronly').forEach(x => x.classList.toggle('hidden', !tr));
+  document.querySelectorAll('.qjobsonly').forEach(x => x.classList.toggle('hidden', im));
   document.querySelectorAll('.qimonly').forEach(x => x.classList.toggle('hidden', !im));
-  if (tr) { $('#qnote').classList.add('hidden'); renderTranscripts(); pollTranscriptsSoon(0); }
-  else if (vo) { $('#qnote').classList.add('hidden'); renderVoices(); pollVoicesSoon(0); }
-  else if (im) {
+  if (im) {
     $('#qnote').classList.add('hidden');
     $('#imScope').classList.toggle('hidden', !cfg.immichAlbum);
     if (!IM.scope) IM.scope = cfg.immichAlbum ? 'album' : 'all';

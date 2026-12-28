@@ -263,6 +263,7 @@ pub fn clip_job(jr: &JobRef, fl: &Flags) -> Result<(), String> {
         {
             let mut j = lock(jr);
             j.clip_moments = crate::moments::onto_clip(&j.moments, &pieces);
+            j.pieces = pieces;
         }
 
         let out = PathBuf::from(&out_folder);

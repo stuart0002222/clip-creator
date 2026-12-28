@@ -13,6 +13,7 @@
 //! "speaker_confidence" and "overlap", and the file has "speakers" (see voices.rs). Those are put
 //! in the original too, so a name that's worked out again never touches a correction.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Mutex;
 
@@ -51,6 +52,9 @@ struct Word {
     /// Its start was worked out from the words around it, not heard.
     #[serde(skip_serializing_if = "off")]
     timing_estimated: bool,
+    /// It was doubtful, and somebody said it's right.
+    #[serde(skip_serializing_if = "off")]
+    fine: bool,
     /// Anything this version doesn't know stays in the file.
     #[serde(flatten)]
     extra: Map<String, Value>,
@@ -105,6 +109,9 @@ pub struct Correction {
     /// Only some words were swapped for Parakeet's, so the rest of the line can still be doubtful.
     #[serde(skip_serializing_if = "off")]
     partly: bool,
+    /// Words that are right after all, by when they start.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fine: Vec<f64>,
 }
 
 fn round3(x: f64) -> f64 {
@@ -362,6 +369,9 @@ fn corrected_line(lines: &[Segment], i: usize, duration: f64, c: &Correction) ->
             (s.start, s.end) = (a.start, b.end);
         }
     }
+    for w in &mut s.words {
+        w.fine |= c.fine.iter().any(|t| (t - w.start).abs() < 0.001);
+    }
     if let Some(name) = c.speaker.as_deref() {
         s.speaker = (!name.is_empty()).then(|| name.into());
         if labelled(&s) {
@@ -583,10 +593,14 @@ fn open(out: &str, role: &str) -> Result<Opened, String> {
 }
 
 fn version(b: &[u8]) -> String {
-    // "speakers" also changes when a line on the other track gets a name
-    let mut v: Value = serde_json::from_slice(b).unwrap_or(Value::Null);
-    let had = v.as_object_mut().is_some_and(|o| o.remove("speakers").is_some());
-    let own = if had { v.to_string().into_bytes() } else { b.to_vec() };
+    // "speakers" also changes (or appears) when a line on the other track gets a name
+    let own = match serde_json::from_slice::<Value>(b) {
+        Ok(mut v) => {
+            v.as_object_mut().and_then(|o| o.remove("speakers"));
+            v.to_string().into_bytes()
+        }
+        Err(_) => b.to_vec(),
+    };
     Sha1::digest(own).iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -774,6 +788,141 @@ pub fn label(out: &str, me: &str, was: &[Vec<(f64, f64)>], pieces: &Pieces, cut:
     Ok(did_cut)
 }
 
+/// Gives a clip the part of its recording's transcript that's in it. `pieces` are the parts of the
+/// recording the clip is made of (start, end), in order. What was corrected in the recording comes
+/// along, and from then on the two have nothing to do with each other.
+///
+/// The files then say who's talking if the recording's do, but only count as done (see
+/// `has_speakers`) with `named`. Returns whether there was a transcript to take it from.
+pub fn carry(from: &str, to: &str, clip: &str, role: &str, pieces: &[(f64, f64)], srt: bool, named: bool) -> Result<bool, String> {
+    let _files = lock(&FILES);
+    let mut changes: Changes = vec![];
+    for (tail_, main) in [(tail(role, "json"), true), (tail(role, "parakeet.json"), false)] {
+        let Some(mut t) = store::read(from, &tail_).and_then(|b| read(&b).ok()) else {
+            if main {
+                return Ok(false);
+            }
+            continue;
+        };
+        t.clip = clip.into();
+        t.duration = round3(pieces.iter().map(|p| p.1 - p.0).sum());
+        t.corrections.clear();
+        t.extra.remove("speakers");
+        t.segments = onto_clip(&t.segments, pieces);
+        changes.push((tail_, Some(serde_json::to_vec_pretty(&t).map_err(|e| e.to_string())?)));
+        if main && srt {
+            let words = t.segments.iter().flat_map(|s| &s.words).map(|w| (w.start, w.end, w.word.as_str()));
+            changes.push((tail(role, "srt"), Some(crate::transcribe::srt(words).into_bytes())));
+        }
+    }
+    if named {
+        commit(to, changes)?;
+    } else {
+        let changes: Vec<(&str, Option<&[u8]>)> = changes.iter().map(|(t, d)| (t.as_str(), d.as_deref())).collect();
+        store::change(to, &changes)?;
+    }
+    Ok(true)
+}
+
+fn onto_clip(lines: &[Segment], pieces: &[(f64, f64)]) -> Vec<Segment> {
+    let mut out = vec![];
+    let mut before = 0.0;
+    for (start, end) in pieces {
+        for line in lines.iter().filter(|l| l.end > *start && l.start < *end) {
+            // a word belongs to the piece its middle is in
+            let inside = |w: &Word| (w.start + w.end) / 2.0 >= *start && (w.start + w.end) / 2.0 < *end;
+            let Some(a) = line.words.iter().position(inside) else { continue };
+            let b = line.words.iter().rposition(inside).unwrap_or(a);
+            let mut s = part(line, a..b + 1);
+            let at = |t: f64| round3(before + t.clamp(*start, *end) - start);
+            for w in &mut s.words {
+                w.start_raw = w.start_raw.map(at);
+                (w.start, w.end) = (at(w.start), at(w.end));
+            }
+            (s.start, s.end) = (s.words[0].start, s.words[s.words.len() - 1].end);
+            out.push(s);
+        }
+        before += end - start;
+    }
+    out
+}
+
+/// What's needed to list and search a video's transcripts.
+#[derive(Default)]
+pub struct Gist {
+    pub clip: String,
+    pub duration: f64,
+    /// Words that are worth a look.
+    pub doubts: usize,
+    pub corrected: bool,
+    pub lines: Vec<Said>,
+}
+
+pub struct Said {
+    pub start: f64,
+    pub end: f64,
+    pub role: &'static str,
+    /// Empty when it isn't known.
+    pub speaker: String,
+    pub text: String,
+}
+
+/// Reads all of it from the files of one video. `count` = look for doubtful words as well.
+pub fn digest(files: &HashMap<String, Vec<u8>>, count: bool) -> Option<Gist> {
+    let mut d = Gist::default();
+    let mut any = false;
+    for role in ROLES {
+        let Some(t) = files.get(&tail(role, "json")).and_then(|b| read(b).ok()) else { continue };
+        any = true;
+        let second: Option<Vec<Word>> = files
+            .get(&tail(role, "parakeet.json"))
+            .filter(|_| count)
+            .and_then(|b| read(b).ok())
+            .map(|t| t.segments.into_iter().flat_map(|s| s.words).collect());
+        if count {
+            d.doubts += t.segments.iter().map(|s| doubts(s, second.as_deref())).sum::<usize>();
+        }
+        d.corrected |= !t.corrections.is_empty();
+        d.duration = d.duration.max(t.duration);
+        d.clip = t.clip;
+        d.lines.extend(t.segments.into_iter().map(|s| Said {
+            start: s.start,
+            end: s.end,
+            role,
+            speaker: s.speaker.filter(|n| n != UNSURE).unwrap_or_default(),
+            text: tidy(&s.text),
+        }));
+    }
+    d.lines.sort_by(|a, b| a.start.total_cmp(&b.start));
+    any.then_some(d)
+}
+
+/// Is this word the one that shows a stretch? Something extra shows on the word before it.
+fn marked(d: &Stretch, i: usize) -> bool {
+    if d.to > d.from { i >= d.from && i < d.to } else { i == d.from.max(1) - 1 }
+}
+
+/// Where the two still differ, without what somebody has looked at.
+fn unsettled(line: &Segment, other: &[Word]) -> Vec<Stretch> {
+    if line.checked {
+        return vec![];
+    }
+    let mut all = differences(line, other);
+    all.retain(|d| !line.words.iter().enumerate().any(|(i, w)| w.fine && marked(d, i)));
+    all
+}
+
+/// How many things there are to look at in a line. The window counts the same way (ckCount in checker.js).
+fn doubts(s: &Segment, second: Option<&[Word]>) -> usize {
+    if s.checked {
+        return 0;
+    }
+    let differ = second.map(|w| unsettled(s, w)).unwrap_or_default();
+    let odd = |w: &Word| !w.fine && (w.possibly_invented || w.timing_suspect || w.confidence < 0.5);
+    let own = s.words.iter().enumerate().filter(|(i, w)| odd(w) && !differ.iter().any(|d| marked(d, *i))).count();
+    differ.len() + own
+}
+
 type Changes = Vec<(String, Option<Vec<u8>>)>;
 
 /// The report: every line of both tracks, in order.
@@ -874,7 +1023,7 @@ fn track(out: &str, role: &str) -> Result<Value, String> {
                 None => Some(s.clone()),
             };
             let differs: Vec<Stretch> = match (&heard, &now) {
-                (Some(h), Some(now)) if !now.checked => differences(now, h),
+                (Some(h), Some(now)) => unsettled(now, h),
                 _ => vec![],
             };
             json!({ "line": i, "start": s.start, "end": s.end, "text": s.text, "now": now, "correction": c, "differs": differs })
@@ -910,7 +1059,7 @@ pub fn save(out: &str, role: &str, seen: &str, changes: Vec<Correction>) -> Resu
     }
     let _files = lock(&FILES);
     if crate::transcribe::being_replaced(out, role) {
-        return Err("This transcript is waiting to be redone. Cancel that in the queue first, or correct the new one".into());
+        return Err("This transcript is waiting to be redone. Cancel that under Transcripts first, or correct the new one".into());
     }
     let o = open(out, role)?;
     if version(&o.now) != seen {
@@ -1199,6 +1348,57 @@ mod tests {
         // "No name"
         save(&out, "discord", &ver(), vec![by_hand(0, "")]).unwrap();
         assert_eq!((&get("discord.json")["segments"][0]["speaker"], report().contains("[00:01.0] unsure: Where")), (&json!("unsure"), true));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_word_can_be_right_after_all() {
+        let (dir, out) = made("fine", &[("mic", &[(1.0, "behind the read wall now")]), ("mic.parakeet", &[(1.0, "behind the red ball now")])]);
+        let ver = || version(&std::fs::read(store::loose_for(&out, "mic.json")).unwrap());
+        let count = || digest(&store::gather(&out), true).unwrap().doubts;
+        assert_eq!(count(), 1);
+        // it stays right when another word in the line is changed, and can be undone
+        let c = Correction { line: 0, fine: vec![2.0, 2.5], ..Default::default() };
+        let v = save(&out, "mic", &ver(), vec![c.clone()]).unwrap();
+        assert_eq!((count(), &v["lines"][0]["differs"], &v["lines"][0]["now"]["words"][2]["fine"]), (0, &json!([]), &json!(true)));
+        save(&out, "mic", &ver(), vec![Correction { text: Some(s("behind that read wall now")), partly: true, ..c }]).unwrap();
+        assert_eq!(count(), 0);
+        save(&out, "mic", &ver(), vec![Correction { line: 0, ..Default::default() }]).unwrap();
+        assert_eq!((count(), corrected(&out, "mic")), (1, false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_clip_starts_with_its_recordings_words() {
+        let (dir, out) = made("carry", &[
+            ("discord", &[(1.0, "one two three four"), (10.0, "five six"), (20.0, "seven eight")]),
+            ("discord.parakeet", &[(1.0, "one too three four"), (20.0, "seven eight")]),
+        ]);
+        let was = lines(&out, "discord").unwrap();
+        let named: Pieces = vec![vec![(4, is("Josh", 0.9))], vec![(2, is("Ali", 0.9))], vec![(2, is("Josh", 0.9))]];
+        label(&out, "Me", &was, &named, true, None).unwrap();
+        let ver = version(&std::fs::read(store::loose_for(&out, "discord.json")).unwrap());
+        save(&out, "discord", &ver, vec![Correction { line: 2, text: Some(s("seven ate")), ..Default::default() }]).unwrap();
+        let before = store::gather(&out);
+
+        // words are half a second long: "two three" and everything from 19 seconds on
+        let pieces = [(1.5, 2.5), (19.0, 25.0)];
+        let to = dir.join("cut").display().to_string();
+        std::fs::write(store::loose_for(&to, "mic.srt"), "").unwrap(); // so it's loose
+        assert_eq!(carry(&out, &to, "cut.mp4", "discord", &pieces, true, true), Ok(true));
+        assert_eq!(carry(&out, &to, "cut.mp4", "mic", &pieces, true, true), Ok(false));
+        let v = read_json(&store::loose_for(&to, "discord.json")).unwrap();
+        assert_eq!(who(&v), [(s("Josh"), s("two three")), (s("Josh"), s("seven ate"))]);
+        assert_eq!((&v["clip"], &v["duration"], &v["segments"][0]["start"], &v["segments"][1]["start"]), (&json!("cut.mp4"), &json!(7.0), &json!(0.0), &json!(2.0)));
+        assert!(!corrected(&to, "discord") && has_speakers(&to, "discord") && v["segments"][1]["checked"] == true);
+        assert!(std::fs::read_to_string(store::loose_for(&to, store::REPORT)).unwrap().contains("Josh"));
+        assert_eq!(store::gather(&out), before);
+        let d = digest(&store::gather(&to), true).unwrap();
+        assert_eq!((d.doubts, d.lines.len(), d.lines[0].speaker.as_str(), d.duration), (1, 2, "Josh", 7.0));
+
+        // the names can come along without counting as worked out
+        carry(&out, &to, "cut.mp4", "discord", &pieces, false, false).unwrap();
+        assert!(!has_speakers(&to, "discord") && who(&read_json(&store::loose_for(&to, "discord.json")).unwrap())[0].0 == "Josh");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

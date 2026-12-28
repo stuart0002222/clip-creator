@@ -31,8 +31,13 @@ fn part(whole: bool) -> PathBuf {
     folder().join(if whole { "Recordings" } else { "Clips" })
 }
 
+/// Are the transcripts at this place a whole recording's, as far as the folder says?
+pub fn is_whole(out: &str) -> bool {
+    Path::new(out).parent() == Some(&part(true))
+}
+
 /// Everywhere in it that transcripts can be.
-fn all_parts() -> [PathBuf; 3] {
+pub fn all_parts() -> [PathBuf; 3] {
     [part(false), part(true), folder()]
 }
 
@@ -103,6 +108,11 @@ pub fn remember(clip: &str, out: &str) {
         .map(|d| json!({ "Clip": d.clip, "Size": d.size, "Modified": d.modified, "Out": d.out }))
         .collect();
     let _ = write_atomic(&list_file(), json!({ "videos": v }).to_string().as_bytes());
+}
+
+/// Every video in that list with its place, except the ones that weren't wanted.
+pub fn done() -> Vec<(String, String)> {
+    lock(&DONE).iter().filter(|d| !d.out.is_empty()).map(|d| (d.clip.clone(), d.out.clone())).collect()
 }
 
 /// What's known about this video, also when it was moved or renamed since.
@@ -322,6 +332,13 @@ fn old_files(out: &str, before: SystemTime) -> Option<Vec<PathBuf>> {
     (whispers && !corrected && all.iter().all(|(t, b)| ours(t, b, &all))).then_some(files)
 }
 
+/// The video's name in the name of something like a transcript.
+pub fn base_of(name: &str) -> Option<&str> {
+    name.strip_suffix(".zip")
+        .or_else(|| store::TAILS.iter().find_map(|t| name.strip_suffix(t)?.strip_suffix('.')))
+        .filter(|b| !b.is_empty())
+}
+
 /// Every place in a folder (not in the folders inside it) that has something like a transcript.
 fn places_in(dir: &Path) -> Vec<String> {
     let mut outs: Vec<String> = std::fs::read_dir(dir)
@@ -330,10 +347,7 @@ fn places_in(dir: &Path) -> Vec<String> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
-            let base = name
-                .strip_suffix(".zip")
-                .or_else(|| store::TAILS.iter().find_map(|t| name.strip_suffix(t)?.strip_suffix('.')))?;
-            (!base.is_empty()).then(|| dir.join(base).display().to_string())
+            Some(dir.join(base_of(&name)?).display().to_string())
         })
         .collect();
     outs.sort();
@@ -344,12 +358,17 @@ fn places_in(dir: &Path) -> Vec<String> {
 /// How many videos' transcripts went to the Recycle Bin since the app opened.
 pub static CLEARED: Mutex<usize> = Mutex::new(0);
 
-/// Moves transcripts that are over 30 days old to the Recycle Bin, if that's switched on. Only
-/// in the Transcripts folder.
+/// Moves clips' transcripts that are over 30 days old to the Recycle Bin, if that's switched on.
+/// Only in the Transcripts folder, and not the ones that were checked. Whole recordings' stay, so
+/// they can be searched.
 pub fn clear_old() {
     let Some(before) = SystemTime::now().checked_sub(KEEP) else { return };
-    let mut dirs = all_parts().to_vec();
-    dirs.dedup();
+    // the folder itself has both kinds, from older versions
+    let dirs = [part(false), folder()];
+    let whole = |out: &str| {
+        let clip = done().into_iter().find(|(_, o)| same(o, out)).map(|d| d.0).or_else(|| crate::said::video(out));
+        clip.is_none_or(|c| Kinds::now().whole(&c))
+    };
     for dir in dirs {
         // without a Recycle Bin (a network drive, a memory stick) files would be gone for good
         if !dir.is_dir() || !crate::platform::has_recycle_bin(&dir) {
@@ -360,10 +379,14 @@ pub fn clear_old() {
                 return;
             }
             let _files = lock(&crate::checker::FILES);
-            if crate::transcribe::in_use(&out) {
+            if crate::transcribe::in_use(&out) || crate::said::is_checked(&out) {
                 continue;
             }
             let Some(files) = old_files(&out, before) else { continue };
+            // not certain that it's a clip: it stays
+            if dir != part(false) && whole(&out) {
+                continue;
+            }
             if files.iter().all(|f| crate::platform::recycle(f).is_ok()) {
                 *lock(&CLEARED) += 1;
             }
@@ -375,6 +398,7 @@ pub fn clear_old() {
 pub fn keep_tidy() {
     loop {
         clear_old();
+        crate::said::drop_old_kept();
         let next = SystemTime::now() + Duration::from_secs(24 * 60 * 60);
         while SystemTime::now() < next {
             if stopping() {
