@@ -3,7 +3,7 @@
 
 'use strict';
 
-// heard: the samples that were played, so a voice isn't named without listening to it.
+// heard: the samples that were started (nobody has to sit through to the end), so a voice isn't named without listening to it.
 // open: whose samples are showing. playing: what's to be played, the first of it now.
 const VO = { view: null, sig: '', timer: 0, heard: new Set(), open: '', playing: [], seq: 0, again: 0, only: '', box: '' };
 const VO_KINDS = ['talking', 'laughing', 'shouting'];
@@ -58,6 +58,7 @@ function voPlay(items) {
 }
 async function voNext() {
   const now = VO.playing[0], seq = ++VO.seq;
+  if (now && !now.line && !VO.heard.has(now.key)) { VO.heard.add(now.key); renderVoices(); renderCkVoices(); }
   voMarks();
   if (!now) return;
   if (now.line) {
@@ -71,8 +72,7 @@ async function voNext() {
 }
 function voStop() { VO.seq++; VO.playing = []; voAudio.pause(); voMarks(); }
 voAudio.addEventListener('ended', () => {
-  const done = VO.playing.shift();
-  if (done && !done.line) { VO.heard.add(done.key); renderVoices(); renderCkVoices(); }
+  VO.playing.shift();
   voNext();
 });
 function voMarks() {
@@ -95,7 +95,7 @@ function voNewHTML(v) {
   return `<div class="vcard new" data-voice="${v.id}"><div class="vhead"><b>Who is this?</b><span class="muted small">${clips.length > 1 ? `Heard in ${clips.length} clips` : esc(clips[0] || '')}</span>` +
     `<button class="icon ghost" data-v="skip" title="Don't ask about this voice again. You can still name it later, under Skipped">Skip</button></div>` +
     `<div class="vsamples">${toArr(v.samples).map(voSampleHTML).join('')}${toArr(v.samples).length > 1 ? '<button class="linkbtn" data-v="all">Play all</button>' : ''}</div>` +
-    (ready ? '' : `<div class="muted small">Listen to ${voNeeded(v) > 1 ? 'at least two samples' : 'the sample'} first, to be sure they're all the same person.</div>`) +
+    (ready ? '' : `<div class="muted small">Play ${voNeeded(v) === 1 ? 'the sample' : voHeard(v) ? 'one more sample' : 'two of the samples'} to switch on Save. They should all be the same person.</div>`) +
     `<div class="vchips">${[...first, ...names.filter(n => !first.includes(n))].map(chip).join('')}</div>` +
     `<form class="vname"><input type="text" id="vn-${v.id}" class="vinput" maxlength="40" autocomplete="off" spellcheck="false" placeholder="${names.length ? 'Or type a new name' : 'Type a name'}" aria-label="Name"><button class="primary"${dis}>Save</button></form></div>`;
 }
