@@ -185,13 +185,16 @@ pub fn middle<'a>(prints: impl Iterator<Item = (&'a Print, f64)>) -> Option<Prin
 #[derive(Clone, Debug)]
 pub struct Known {
     pub id: String,
+    /// Waits for a name. Nobody is recognised as this one, but what sounds more like it isn't
+    /// somebody else either.
+    pub unnamed: bool,
     middle: Print,
     prints: Vec<Print>,
 }
 
 impl Known {
     pub fn new(id: &str, prints: Vec<Print>) -> Option<Known> {
-        Some(Known { id: id.into(), middle: middle(prints.iter().map(|p| (p, 1.0)))?, prints })
+        Some(Known { id: id.into(), unnamed: false, middle: middle(prints.iter().map(|p| (p, 1.0)))?, prints })
     }
     /// How alike: to all samples together, or to a single one that's much closer (a shout is
     /// nearer to the sample of a shout than to the middle).
@@ -221,11 +224,15 @@ pub fn chance(w: &Weights, best: f64, second: f64, secs: f64) -> f64 {
     1.0 / (1.0 + (-x).exp())
 }
 
-/// The person a voiceprint is most like.
+/// The person a voiceprint is most like. None if it's more like a voice without a name.
 pub fn best(p: &[f32], secs: f64, known: &[Known], w: &Weights) -> Option<Match> {
-    let mut all: Vec<(f64, &Known)> = known.iter().map(|k| (k.alike(p), k)).collect();
+    let (others, people): (Vec<&Known>, Vec<&Known>) = known.iter().partition(|k| k.unnamed);
+    let mut all: Vec<(f64, &Known)> = people.iter().map(|k| (k.alike(p), *k)).collect();
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     let (s, k) = all.first()?;
+    if others.iter().any(|o| o.alike(p) > *s) {
+        return None;
+    }
     let second = all.get(1).map_or(STRANGER, |x| x.0);
     Some(Match { id: k.id.clone(), sure: chance(w, *s, second, secs) })
 }
@@ -381,6 +388,13 @@ mod tests {
         assert!(at(&[0.2, 0.1, 0.97], 3.0).sure < 0.1);
         assert!(at(&[0.45, 0.42, 0.79], 3.0).sure < 0.6);
         assert!(best(&[1.0, 0.0, 0.0], 3.0, &[], &W).is_none());
+        // two people who sound alike, and only Josh has a name: the other one isn't called Josh
+        let james = [0.8, 0.0, 0.6];
+        assert!(at(&james, 3.0).sure > 0.95);
+        let mut both = known();
+        both.push(Known { unnamed: true, ..Known::new("v-1", vec![james.to_vec()]).unwrap() });
+        assert!(best(&james, 3.0, &both, &W).is_none());
+        assert_eq!(best(&[0.99, 0.0, 0.14], 3.0, &both, &W).unwrap().id, "josh");
 
         let is = |id: &str, sure| Match { id: id.into(), sure };
         let josh = is("josh", 0.9);

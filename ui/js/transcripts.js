@@ -31,6 +31,7 @@ function trItemHTML(j) {
   const fresh = j.file ? voIn(j.out).length : 0;
   if (fresh) b.push(btn('voices', `${fresh} new voice${fresh > 1 ? 's' : ''}`, 'newvoice'));
   if (j.file) b.push(btn('check', 'View transcript', j.state === 'done' ? 'primary' : ''));
+  if (j.noVoices) b.push(btn('voicesAgain', 'Find speakers again'));
   if (j.file) b.push(btn('reveal', 'Show in folder'));
   if (j.canRedo && !trActive(j)) b.push(btn('redo', 'Redo'));
   if (j.state !== 'working') b.push(btn('remove', 'Remove'));
@@ -48,6 +49,9 @@ function renderTranscripts() {
   $('#trNote').innerHTML = note;
   $('#trNote').classList.toggle('hidden', !note);
   $('#trNow').classList.toggle('hidden', !TR.jobs.some(j => j.state === 'waiting' && !j.now));
+  const bad = TR.jobs.filter(j => j.noVoices).length;
+  $('#trVoicesAll').classList.toggle('hidden', bad < 2);
+  $('#trVoicesAll').textContent = `Find speakers again (${bad})`;
   $('#trCancelAll').classList.toggle('hidden', !waiting);
   $('#trList').innerHTML = TR.jobs.length ? TR.jobs.map(trItemHTML).join('')
     : '<div class="qempty">No transcripts yet.<br>Add clips here, or switch on automatic transcripts in Settings.<br>They run in the background while you keep making and uploading clips.</div>';
@@ -90,6 +94,7 @@ $('#trList').addEventListener('click', async e => {
   const act = b.dataset.act;
   if (act === 'reveal') { api('/api/reveal', { path: j.file }).catch(() => {}); return; }
   if (act === 'voices') { openVoicesTab(j.out); return; }
+  if (act === 'voicesAgain') { b.disabled = true; trAction(j.id, 'voices'); return; }
   if (act === 'check') { openChecker(j.soundOnly ? '' : j.clip, j.out, j.name); return; }
   if (act === 'redo') { trRedo(j); return; }
   if (act === 'remove' && j.soundOnly && j.state !== 'done' && !(await confirmBox('Remove this item?', 'The clip is only in Immich, so its sound is deleted and it can\'t be transcribed here afterwards.', 'Remove'))) return;
@@ -119,6 +124,7 @@ $('#trNote').addEventListener('click', async e => {
 });
 $('#trNow').onclick = () => trAction('', 'nowAll');
 $('#trCancelAll').onclick = () => trAction('', 'cancelAll');
+$('#trVoicesAll').onclick = () => trAction('', 'voicesAll');
 $('#trClear').onclick = () => trAction('', 'clear');
 
 // ---------- the tickbox in the editor ----------

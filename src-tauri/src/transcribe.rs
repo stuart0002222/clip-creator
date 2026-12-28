@@ -531,6 +531,11 @@ pub fn add(clips: &[String], tracks: [i64; 2], redo: bool, replace_edits: bool) 
             skipped += 1;
             continue;
         }
+        // instead of its finished item, so a clip isn't listed twice
+        lock(&LANE).jobs.retain(|(old, _)| {
+            let old = lock(old);
+            old.sound_only || old.state == "waiting" || old.state == "working" || !old.clip.eq_ignore_ascii_case(c)
+        });
         push(j);
         added += 1;
     }
@@ -931,10 +936,28 @@ fn wants_voices(j: &Job) -> bool {
     ROLES.iter().any(|r| store::exists(&j.out, &format!("{r}.json")) && !crate::checker::has_speakers(&j.out, r))
 }
 
+/// How the note starts when that went wrong. It's always the last part of the note.
+const NO_VOICES: &str = "couldn't find out who's talking";
+
+/// Can the speakers be tried again, without the rest?
+fn no_voices(j: &Job) -> bool {
+    j.state == "done" && !j.sound_only && j.note.contains(NO_VOICES)
+}
+
+fn voices_again(j: &mut Job) {
+    if let Some(i) = j.note.find(NO_VOICES) {
+        let before = j.note[..i].trim_end_matches(". ").to_string();
+        j.note = before;
+    }
+    j.voices = true;
+    j.state = "waiting".into();
+}
+
 /// Finds out who said what, with a program of its own. It never holds up the other lanes, and
 /// trouble here only leaves a note: the transcripts are already there.
 pub fn voices_lane() {
-    LOW_PRIORITY.with(|l| l.set(true));
+    // not LOW_PRIORITY: ffmpeg would count as getting recordings ready then, and be stopped whenever
+    // a clip is opened (see bgprep.rs). The voice program itself does run at low priority.
     let mut program = None;
     let nap = |n: u32| {
         for _ in 0..n * 4 {
@@ -989,7 +1012,7 @@ pub fn voices_lane() {
                 lock(&jr).state = "waiting".into();
                 None
             }
-            Err(e) => Some(format!("couldn't find out who's talking: {e}")),
+            Err(e) => Some(format!("{NO_VOICES}: {e}")),
             Ok(()) => Some(String::new()),
         };
         if let Some(note) = trouble {
@@ -1364,7 +1387,7 @@ pub fn view() -> Value {
                 "phase": j.phase, "progress": round3(j.progress), "now": j.now, "second": j.second, "voices": j.voices, "soundOnly": j.sound_only,
                 "mic": j.parts[0].track, "discord": j.parts[1].track,
                 "micDone": j.parts[0].done, "discordDone": j.parts[1].done,
-                "file": made, "out": j.out, "canRedo": !j.sound_only,
+                "file": made, "out": j.out, "canRedo": !j.sound_only, "noVoices": no_voices(&j),
             })
         })
         .collect();
@@ -1401,6 +1424,16 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
             let mut j = lock(&j);
             if j.state == "waiting" {
                 j.now = true;
+            }
+        }
+        save();
+        return Ok(());
+    }
+    if what == "voicesAll" {
+        for (j, _) in snapshot() {
+            let mut j = lock(&j);
+            if no_voices(&j) {
+                voices_again(&mut j);
             }
         }
         save();
@@ -1443,6 +1476,7 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
             j.state = "waiting".into();
             j.error.clear();
         }
+        "voices" if no_voices(&j) => voices_again(&mut j),
         // from the clip again, with the tracks set in Settings now
         "redo" if j.state != "working" && !j.sound_only => {
             j.redo = true;
