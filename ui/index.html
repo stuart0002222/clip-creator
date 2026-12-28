@@ -151,7 +151,7 @@
           <!-- the lines and the small player: they move into the check step while that's open -->
           <div id="ckMain">
             <div id="ckNamesBar" class="hidden"></div>
-            <div id="ckTools" class="hidden"><button class="linkbtn" id="ckNext" title="Next highlighted word (D)">Next highlighted word</button><span style="flex:1"></span>
+            <div id="ckTools" class="hidden"><div class="segctl" id="ckShow"></div><button class="pillbtn" id="ckQuick" title="Go through the lines without a name, one by one (Q)">Quick label</button><button class="linkbtn" id="ckNext" title="Next highlighted word (D)">Next highlighted word</button><span style="flex:1"></span>
               <button class="round" id="ckUndo" title="Undo (Ctrl + Z)" aria-label="Undo"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/></svg></button></div>
             <div id="ckList"></div>
           </div></div>
@@ -352,6 +352,13 @@
     <span class="csleft" id="csLeft"></span><button class="pillbtn" id="csLater" title="It stays under To check in Transcripts (Esc)">Check later</button><button class="pillbtn primary" id="csDone" title="Mark as checked (Ctrl + Enter)">Mark as checked</button></div>
 </div></div>
 
+<!-- quick label: the lines without a name, one by one -->
+<div class="modal hidden" id="quickModal"><div class="dialog qfbox" role="dialog" aria-label="Quick label">
+  <div class="qfhead"><div class="svtitle"><h2>Who said this?</h2><div class="muted small" id="qfClip"></div></div><span class="muted" id="qfCount"></span><button class="round" id="qfClose" title="Close (Esc)" aria-label="Close"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+  <div class="bar qfbar"><div id="qfBar"></div></div>
+  <div class="qfbody"><div class="ckside" id="qfPlayer"></div><div id="qfMain"></div></div>
+</div></div>
+
 <!-- confirm -->
 <div class="modal hidden" id="confirmModal"><div class="dialog">
   <h3 id="cfTitle"></h3>
@@ -413,6 +420,7 @@
 <script src="js/said.js"></script>
 <script src="js/checkstep.js"></script>
 <script src="js/edwords.js"></script>
+<script src="js/quickfire.js"></script>
 <script src="js/voices.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/player.js"></script>

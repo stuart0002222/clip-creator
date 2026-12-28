@@ -593,6 +593,10 @@ mark,.ckw.hit{background:rgba(168,151,255,.34);color:inherit;border-radius:3px}
 #ckNamesBar kbd{margin-left:1px}
 #ckTools{display:flex;align-items:center;min-height:30px;padding:0 6px 0 4px}
 #ckTools .round{width:28px;height:28px}
+#ckTools{flex-wrap:wrap;gap:6px 10px;margin-bottom:6px}
+#ckShow:empty{display:none}
+#ckShow button{height:28px}
+#ckQuick{height:28px;padding:0 12px;border-radius:14px;font-size:12.5px}
 
 /* ---------- checking a clip after its export ---------- */
 .csfield{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;font-size:13.5px;line-height:1.4}
@@ -684,6 +688,34 @@ button.ckwho:hover{background:color-mix(in srgb,var(--c) 26%,transparent)}
 #ckList.whole .ckline{padding:5px 10px 7px}
 .ckdot{display:inline-block;width:9px;height:9px;border-radius:50%}
 .ckover{font-size:11px;color:var(--warn)}
+
+/* ---------- quick label ---------- */
+.qfbox{width:min(1040px,94vw);max-height:92vh;padding:20px 22px;gap:14px}
+.qfhead{display:flex;align-items:center;gap:14px}
+.qfhead h2{font-size:19px}
+.qfbar{width:100%;flex:none}
+.qfbody{display:flex;gap:24px;min-height:0;overflow:auto}
+.qfbody .ckside{flex-basis:clamp(240px,34%,360px)}
+#qfPlayer #ckVoices{display:none}
+#qfMain{flex:1;min-width:0;min-height:380px;display:flex;flex-direction:column;gap:18px}
+.qflines{flex:1;display:flex;flex-direction:column;justify-content:center;gap:10px}
+.qfnear{color:var(--muted);font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
+.qfnear b{font-weight:600;margin-right:6px}
+.qfline{padding:14px 16px;border-radius:14px;background:rgba(168,151,255,.13);border:1px solid rgba(168,151,255,.45);font-size:20px;line-height:1.4;overflow-wrap:anywhere}
+.qfline .small{margin-bottom:4px}
+.qfnames{display:flex;flex-wrap:wrap;gap:8px}
+.qfnames button{height:44px;padding:0 16px;border-radius:22px;font-size:15px}
+.qffoot{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding-top:12px}
+.qfend{margin:auto 0;display:flex;flex-direction:column;gap:16px}
+.qfend h2{margin:0;font-size:18px}
+.qfteach{display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--card2)}
+.qfrow{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.qfrow label{display:flex;align-items:center;gap:8px;min-width:120px;cursor:pointer}
+.qfrow input{accent-color:var(--accent)}
+.qfbtns{display:flex;flex-wrap:wrap;gap:8px}
+.qfbtns button{height:38px;padding:0 16px;border-radius:19px}
+.primary kbd{background:transparent;border-color:rgba(20,15,46,.4);color:inherit}
+@media (max-width:760px){.qfbody{flex-direction:column}.qfbody .ckside{flex:0 0 auto}}
 
 /* ---------- voices ---------- */
 #voList{flex:1;overflow:auto;padding:0 14px 30px}

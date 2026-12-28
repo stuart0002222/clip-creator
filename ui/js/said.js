@@ -47,6 +47,10 @@ function svRows(all = svAllRows()) {
 }
 const svRow = () => svAllRows().find(r => svSame(r.out, SV.sel));
 
+// lines without a name
+const svUnsure = r => svSame(r.out, CK.out) && CK.loaded ? CK.lines.filter(ckUnsure).length : r.item ? r.item.unsure : 0;
+// the clips that have some, the latest first
+const svUnsureClips = () => svAllRows().filter(r => r.ready && !r.whole && svUnsure(r)).sort((a, b) => b.when - a.when);
 function svStatus(r) {
   if (r.state === 'working' || r.state === 'waiting') return trWaits(r.job);
   if (r.state === 'failed') return 'Failed: ' + r.job.error;
@@ -54,7 +58,8 @@ function svStatus(r) {
   if (r.state === 'checked') return 'Checked';
   if (r.whole) return 'Searchable';
   const words = svSame(r.out, CK.out) && CK.loaded ? ckCount() : r.item.doubts, voices = voIn(r.out).length;
-  const left = [words ? ckWordsText(words) + ' to check' : '', voices ? `${voices} new ${voices === 1 ? 'voice' : 'voices'}` : ''].filter(Boolean).join(', ');
+  const unsure = trSet().voices === false ? 0 : svUnsure(r);
+  const left = [words ? ckWordsText(words) + ' to check' : '', unsure ? `${unsure} unsure ${unsure === 1 ? 'line' : 'lines'}` : '', voices ? `${voices} new ${voices === 1 ? 'voice' : 'voices'}` : ''].filter(Boolean).join(', ');
   return left || (r.state === 'check' ? 'Ready to mark as checked' : 'Nothing to look at');
 }
 
@@ -277,12 +282,14 @@ $('#svAdd').onclick = e => {
 };
 $('#svAll').onclick = e => {
   const q = e.currentTarget.getBoundingClientRect(), waiting = TR.jobs.filter(j => j.state === 'waiting'), bad = TR.jobs.filter(j => j.noVoices).length;
+  const unsure = svUnsureClips(), lines = unsure.reduce((n, r) => n + svUnsure(r), 0);
   const check = svAllRows().filter(r => !r.whole && r.state === 'check').map(r => r.out);
   openMenu(q.right - 260, q.bottom + 4, [
     { icon: '&#9654;', label: 'Transcribe everything now', disabled: !waiting.some(j => !j.now), run: () => trAction('', 'nowAll') },
     { icon: '&#10005;', label: 'Cancel everything waiting', disabled: !waiting.length, run: () => trAction('', 'cancelAll') },
     { icon: '&#8635;', label: `Find speakers again${bad ? ` (${bad})` : ''}`, disabled: !bad, run: () => trAction('', 'voicesAll') },
     'sep',
+    { icon: '?', label: `Quick label unsure lines${lines ? ` (${lines} in ${unsure.length} ${unsure.length === 1 ? 'clip' : 'clips'})` : ''}`, disabled: !lines, run: () => qfFrom(unsure[0].out) },
     { icon: '&#10003;', label: `Mark all as checked${check.length ? ` (${check.length})` : ''}`, disabled: !check.length, run: async () => { if (await svMark(check, true)) toast(`Marked ${check.length} as checked.`, { kind: 'ok', action: 'Undo', onAction: () => svMark(check, false) }); } },
     'sep',
     { icon: '', label: 'Transcript settings…', run: () => openSettings('transcripts') },

@@ -854,6 +854,8 @@ pub struct Gist {
     pub duration: f64,
     /// Words that are worth a look.
     pub doubts: usize,
+    /// Discord lines without a name, apart from those somebody has said they can't name.
+    pub unsure: usize,
     pub corrected: bool,
     pub lines: Vec<Said>,
 }
@@ -881,6 +883,11 @@ pub fn digest(files: &HashMap<String, Vec<u8>>, count: bool) -> Option<Gist> {
             .map(|t| t.segments.into_iter().flat_map(|s| s.words).collect());
         if count {
             d.doubts += t.segments.iter().map(|s| doubts(s, second.as_deref())).sum::<usize>();
+        }
+        if count && role == ROLES[1] {
+            d.unsure = t.segments.iter().filter(|s| s.speaker.as_deref().is_none_or(|n| n.is_empty() || n == UNSURE)).count();
+            // the window counts the same way (ckUnsure in checker.js)
+            d.unsure -= t.corrections.iter().filter(|c| !c.removed && c.speaker.as_deref().is_some_and(|n| n.is_empty() || n == UNSURE)).count().min(d.unsure);
         }
         d.corrected |= !t.corrections.is_empty();
         d.duration = d.duration.max(t.duration);
@@ -1345,6 +1352,16 @@ mod tests {
         save(&out, "discord", &ver(), vec![Correction { line: 1, ..Default::default() }, Correction { line: 2, ..Default::default() }]).unwrap();
         assert_eq!(who(&get("discord.json")).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["Sam", "Sam", "Sam"]);
         assert!(!store::loose_for(&out, "discord.original.json").exists());
+        // "Can't tell" stays that way when names are worked out again, and isn't asked about any more
+        let unsure = || digest(&store::gather(&out), true).unwrap().unsure;
+        let nobody: Pieces = vec![vec![(3, is("Sam", 0.9))], vec![(4, Label::plain(UNSURE))], vec![(1, Label::plain(UNSURE))]];
+        label(&out, "Stuart", &was, &nobody, false, None).unwrap();
+        assert_eq!(unsure(), 2);
+        save(&out, "discord", &ver(), vec![by_hand(1, UNSURE), by_hand(2, "Ali")]).unwrap();
+        assert_eq!(unsure(), 0);
+        label(&out, "Stuart", &was, &again, false, None).unwrap();
+        assert_eq!(who(&get("discord.json")).iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["Sam", "unsure", "Ali"]);
+        save(&out, "discord", &ver(), vec![Correction { line: 1, ..Default::default() }, Correction { line: 2, ..Default::default() }]).unwrap();
         // "No name"
         save(&out, "discord", &ver(), vec![by_hand(0, "")]).unwrap();
         assert_eq!((&get("discord.json")["segments"][0]["speaker"], report().contains("[00:01.0] unsure: Where")), (&json!("unsure"), true));

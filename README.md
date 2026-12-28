@@ -121,6 +121,10 @@ queue.
   can be read but not changed.
 - **Names:** select a line, or tick several (Shift+click for a range), then press a name above the lines or its key,
   1 to 9. Click the name on a line to change just that one, or all the lines of that person.
+- **Unsure lines:** the buttons above the lines show only the ones without a name (U), or only the ones with doubtful
+  words. **Quick label** (Q) plays the lines without a name one by one: a number names the line and goes on to the next,
+  0 is "can't tell" (it stays unsure and isn't asked about again), the arrows skip and go back. After the last line it
+  goes on to the next clip that has some. It never learns from those lines unless you tick a name at the end.
 - **Who's talking:** after a clip is transcribed, its Discord lines get a name (`"speaker"`, with
   `"speaker_confidence"` and `"overlap"`), and both files list everybody in `"speakers"`. The microphone is always you.
   New voices wait under **Voices** in the Transcripts tab, and beside the clip they're in: listen to a few samples and type
@@ -223,6 +227,7 @@ Thumbnails and keyframe lists are already shared (`%LOCALAPPDATA%\ClipCreator\th
 | `ui/js/said.js` | The Transcripts tab: the list, searching, the transcript that's showing |
 | `ui/js/edwords.js` | The transcript beside the video in the editor |
 | `ui/js/checker.js` | The lines of a transcript: correcting words, names |
+| `ui/js/quickfire.js` | Quick label: naming the unsure lines one by one |
 | `ui/js/miniplayer.js` | The small player beside the lines, with Voices only |
 | `ui/js/checkstep.js` | Check this clip, after an export |
 | `ui/js/transcripts.js` | What's being transcribed, adding videos, the settings |

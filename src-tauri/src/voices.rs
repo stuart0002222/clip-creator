@@ -1105,10 +1105,18 @@ pub fn learn(who: &str, picks: &[(String, usize)], instead: bool) -> Res<usize> 
     Ok(n)
 }
 
-/// Which of these lines could be used as a sample?
-pub fn usable(out: &str, lines: &[usize]) -> usize {
-    let Some(c) = clip_at(out).filter(|c| Path::new(&c.video).is_file()) else { return 0 };
-    c.parts.iter().filter(|p| lines.contains(&p.line) && p.sample()).count()
+/// Which of these lines could be used as a sample? The ones with the most sound come first.
+pub fn usable(out: &str, lines: &[usize]) -> Vec<usize> {
+    let Some(c) = clip_at(out).filter(|c| Path::new(&c.video).is_file()) else { return vec![] };
+    let mut good: Vec<&Part> = c.parts.iter().filter(|p| lines.contains(&p.line) && p.sample()).collect();
+    good.sort_by(|a, b| b.secs().total_cmp(&a.secs()));
+    let mut out: Vec<usize> = vec![];
+    for p in good {
+        if !out.contains(&p.line) {
+            out.push(p.line);
+        }
+    }
+    out
 }
 
 /// Lines somebody said in the clips so far, to record them again from: the longest first.
