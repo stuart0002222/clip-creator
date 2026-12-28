@@ -291,6 +291,7 @@ $('#svAll').onclick = e => {
 
 // ---------- coming and going ----------
 function svScreen(name, changed) {
+  if (name === 'editor') ewLoad();
   if (name === 'transcripts') {
     if (CS.open) { SV.sel = CS.out; csClose(); }
     if (!video.paused) video.pause();

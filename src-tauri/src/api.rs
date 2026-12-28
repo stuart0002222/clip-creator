@@ -1170,7 +1170,7 @@ fn said(mut req: Request, what: &str) {
     let r: Result<Value, String> = match what {
         "list" => Ok(said::list()),
         "search" => Ok(said::search(&text("q"), &text("kind"), &text("who"))),
-        "open" => Ok(said::open(&text("out"))),
+        "open" => Ok(said::open(&text("out"), b["lines"] == true)),
         "find" => Ok(json!({ "out": crate::shelf::existing(&text("clip")) })),
         "voices" => said::voices_only(&text("out")).map(|_| json!({ "ok": true })),
         "mark" => {

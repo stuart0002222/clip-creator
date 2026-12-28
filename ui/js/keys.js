@@ -76,6 +76,7 @@ const ACTIONS = [
   ['nextTrack', 'Next audio track (Mix, Mic, Game...)', ['T']],
   ['nextRecording', 'Skip to the next recording', ['N']],
   ['prevRecording', 'Go back to the previous recording', ['Shift+N']],
+  ['toggleTranscript', 'Transcript beside the video on / off', ['W']],
 ];
 const ACTION_LABEL = Object.fromEntries(ACTIONS.map(a => [a[0], a[1]]));
 const REPEATABLE = new Set(['back1', 'fwd1', 'back5', 'fwd5', 'prevKey', 'nextKey', 'zoomIn', 'zoomOut', 'undo', 'redo', 'prevMarker', 'nextMarker', 'volUp', 'volDown']);
@@ -297,6 +298,7 @@ function runAction(id) {
     case 'zoomIn': zoom(1 / 1.5); break;
     case 'zoomOut': zoom(1.5); break;
     case 'zoomFit': setView(0, S.duration); break;
+    case 'toggleTranscript': ewToggle(); break;
     case 'toggleMute': setMuted(!AU.muted); break;
     case 'fullscreen': setFullscreen(!isFs()); break;
     case 'volUp': setVolume(AU.vol + 0.05); break;

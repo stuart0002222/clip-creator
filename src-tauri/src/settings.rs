@@ -49,6 +49,8 @@ pub struct Cfg {
     pub tr_auto: bool,
     /// What opens after a clip is exported, to check its transcript: "off", "window" or "side".
     pub tr_check: String,
+    /// The transcript beside the video in the editor.
+    pub tr_editor: bool,
     /// ... and whole recordings exported from the Library.
     pub tr_whole: bool,
     /// When the app opens, transcribe every video in `tr_open_folder` that has no transcript yet.
@@ -135,6 +137,7 @@ impl Default for Cfg {
             tr_auto: false,
             tr_whole: false,
             tr_check: "window".into(),
+            tr_editor: true,
             tr_open: false,
             tr_open_folder: String::new(),
             tr_second: false,
@@ -283,6 +286,7 @@ impl Cfg {
             ("whole", &mut self.tr_whole),
             ("onOpen", &mut self.tr_open),
             ("wordsOn", &mut self.tr_words_on),
+            ("editor", &mut self.tr_editor),
             ("srt", &mut self.tr_srt),
             ("second", &mut self.tr_second),
             ("zip", &mut self.tr_zip),
@@ -337,7 +341,7 @@ impl Cfg {
     }
     pub fn transcripts(&self) -> Value {
         json!({
-            "auto": self.tr_auto, "check": self.tr_check, "whole": self.tr_whole, "onOpen": self.tr_open, "openFolder": self.tr_open_folder, "second": self.tr_second, "mic": self.tr_mic, "discord": self.tr_discord,
+            "auto": self.tr_auto, "check": self.tr_check, "editor": self.tr_editor, "whole": self.tr_whole, "onOpen": self.tr_open, "openFolder": self.tr_open_folder, "second": self.tr_second, "mic": self.tr_mic, "discord": self.tr_discord,
             "model": self.tr_model, "words": self.tr_words, "wordsOn": self.tr_words_on, "srt": self.tr_srt,
             "gpu": self.tr_gpu, "folder": self.tr_folder, "zip": self.tr_zip, "clearOld": self.tr_clear,
             "games": self.tr_games, "notGames": self.tr_not_games, "friends": self.tr_friends,

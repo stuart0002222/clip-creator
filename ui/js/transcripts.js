@@ -39,7 +39,7 @@ async function pollTranscripts() {
     renderTrNote();
     if (!$('#settingsModal').classList.contains('hidden')) renderWhisperBox();
     $('#trCount').textContent = v.toCheck; $('#trCount').classList.toggle('hidden', !v.toCheck);
-    updateQueueChips(); showAutoTranscribe(); ckJobs(); svRender();
+    updateQueueChips(); showAutoTranscribe(); ckJobs(); ewJobs(); svRender();
   }
 }
 function pollTranscriptsSoon(ms) {

@@ -51,6 +51,8 @@ queue.
   placed 8 seconds earlier (5 to 10, in Settings > Markers) to catch what led up to it.
   Keep one to make it a marker, or dismiss it, and choose how many you get. It only goes by loudness, so expect
   wrong ones and missed quiet laughs.
+- **The transcript** sits beside the video and follows it. Click a line to jump there. Switch it on or off with
+  **Transcript** above the video, or press W. Correcting is done in the Transcripts tab.
 - Markers, J/K/L speed, undo/redo, volume, separate audio tracks, full screen and auto-next.
 - Every shortcut key can be changed. Press F1 or ? to see them all.
 
@@ -219,6 +221,7 @@ Thumbnails and keyframe lists are already shared (`%LOCALAPPDATA%\ClipCreator\th
 | `ui/js/hdrfix.js` | Fix washed-out HDR: the options and the live preview |
 | `ui/js/queue.js` | The queue screen |
 | `ui/js/said.js` | The Transcripts tab: the list, searching, the transcript that's showing |
+| `ui/js/edwords.js` | The transcript beside the video in the editor |
 | `ui/js/checker.js` | The lines of a transcript: correcting words, names |
 | `ui/js/miniplayer.js` | The small player beside the lines, with Voices only |
 | `ui/js/checkstep.js` | Check this clip, after an export |
