@@ -290,25 +290,22 @@ pub fn extras_thread(token: u64, id: String, src: String, dur: f64, has_audio: b
     }
 }
 
-/// Suggested moments for the open recording, once the waveforms of its microphone and Discord
+/// Suggested moments for the open recording, once the waveforms of its microphone and voice chat
 /// tracks are done. Which tracks those are comes from the transcript settings, or else their names.
 /// If neither is known it's the first track, game sound and all.
 pub fn suggestions() -> Value {
     let (chosen, how_many) = {
         let c = lock(&st().cfg);
-        ([c.tr_mic, c.tr_discord], c.suggest.clone())
+        (if c.tr_find { [0, 0] } else { [c.tr_mic, c.tr_discord] }, c.suggest.clone())
     };
     let (id, known, voices) = {
         let x = lock(&st().extra);
         let mut voices: Vec<(&str, &str, Vec<u8>)> = vec![];
-        for (i, who, words) in [(0, "mic", &["mic"][..]), (1, "discord", &["discord", "chat", "voice", "friends"][..])] {
-            let named = |t: &&Track| {
-                let title = t.title.to_lowercase();
-                words.iter().any(|w| title.contains(w))
-            };
-            let own = x.tracks.iter().find(|t| t.index as i64 + 1 == chosen[i]);
-            // the names only help while neither has been chosen
-            let own = own.or_else(|| x.tracks.iter().find(named).filter(|_| chosen == [0, 0]));
+        // the names only help while neither has been chosen
+        let named = crate::tracks::named(&x.tracks.iter().map(|t| t.title.clone()).collect::<Vec<_>>());
+        let nth = |n: i64| x.tracks.iter().find(|t| t.index as i64 + 1 == n);
+        for (i, who) in crate::transcribe::ROLES.into_iter().enumerate() {
+            let own = if chosen == [0, 0] { x.tracks.get(named[i].wrapping_sub(1) as usize) } else { nth(chosen[i]) };
             let Some(t) = own else { continue };
             let (state, wave) = if t.index == 0 { (&x.wave_state, &x.wave) } else { (&t.wave_state, &t.wave) };
             voices.push((who, state.as_str(), wave.clone()));

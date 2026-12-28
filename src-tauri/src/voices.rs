@@ -370,7 +370,7 @@ pub struct Clip {
     /// Where its transcripts are. More than one if there's an HDR copy.
     pub outs: Vec<String>,
     pub name: String,
-    /// The video, and which of its audio tracks is Discord.
+    /// The video, and which of its audio tracks is the voice chat.
     pub video: String,
     pub track: i64,
     pub model: String,
@@ -709,7 +709,7 @@ fn me_and_sure() -> (String, f64) {
     (if c.tr_me.trim().is_empty() { "Me".into() } else { c.tr_me.trim().to_string() }, c.tr_sure)
 }
 
-/// What the lane has to do for a clip. `sound` is the Discord track, None if it isn't transcribed.
+/// What the lane has to do for a clip. `sound` is the voice chat track, None if it isn't transcribed.
 pub struct Work<'a> {
     pub outs: Vec<String>,
     pub name: String,
@@ -1040,7 +1040,7 @@ pub fn sort_sample(sample: &str, kind: &str) -> Res<()> {
     })
 }
 
-/// Reads part of a clip's Discord track.
+/// Reads part of a clip's voice chat track.
 fn sound_from(c: &Clip, spans: &[(f64, f64)]) -> Res<Vec<u8>> {
     if c.video.is_empty() || !Path::new(&c.video).is_file() {
         return Err("The video isn't there any more, so its sound can't be used".into());

@@ -11,7 +11,7 @@
 // ones nobody could put a name to, 'words' = the ones with highlighted words.
 const CK = { out: '', whole: false, tracks: [], lines: [], sel: -1, now: -1, edit: -1, picked: new Set(), lastPick: '', ask: null, show: '',
              undo: [], saving: Promise.resolve(), seq: 0, loaded: false, find: '', offered: new Set() };
-const CK_ROLES = { mic: 'Mic', discord: 'Discord' };
+const CK_ROLES = { mic: 'Mic', discord: 'Voice chat' };
 const CK_LOW = 0.5;   // Whisper less sure than this = doubtful
 const CK_COLORS = ['#7FD1FF', '#FFB07F', '#8FE3A5', '#FF9CCB', '#E8D26F', '#B7A8FF', '#6FE0D2', '#F39B9B', '#C5D97A'];
 const CK_SVG = {
@@ -27,7 +27,7 @@ const ckKey = l => l.role + ':' + l.line;
 const ckAt = key => CK.lines.findIndex(l => ckKey(l) === key);
 const ckName = l => l.now && l.now.speaker && l.now.speaker !== 'unsure' ? l.now.speaker : '';
 const ckCanName = l => !CK.whole && l.role === 'discord' && !!l.now;
-// A Discord line without a name. Once you've said you can't tell either, it isn't asked about again.
+// A voice chat line without a name. Once you've said you can't tell either, it isn't asked about again.
 const ckSettled = l => !!l.correction && (l.correction.speaker === '' || l.correction.speaker === 'unsure');
 const ckUnsure = l => ckCanName(l) && !ckName(l) && !ckSettled(l);
 // Is this line in the list now? The one that's being worked on always is.

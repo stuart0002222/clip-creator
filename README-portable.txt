@@ -24,18 +24,19 @@ Queue    - exports and Immich uploads run in the background while you keep worki
            Switch off "Save to a folder" to send exports straight to Immich; the
            Queue's "In Immich" tab shows and plays what's already there.
 
-Transcripts - turn your microphone and Discord tracks into text with a time for every word,
+Transcripts - turn your microphone and voice chat tracks into text with a time for every word,
            on this PC only. Install Whisper under Settings > Transcripts (needs an NVIDIA
-           graphics card, about 3 GB to download). Choose which audio track is your
-           microphone and which is Discord, then switch on automatic transcripts, or
+           graphics card, about 3 GB to download). It finds the tracks with voices by their
+           names, or you choose them there. Then switch on automatic transcripts, or
            right-click a recording and choose Transcribe. The transcripts go into the
            Transcripts folder here, one zip file per video. Switch zipping off in Settings
            if another program has to read the .json files. After 30 days they go to the
-           Recycle Bin, except ones you corrected. The Queue's Transcripts tab
-           shows how they're doing. They wait while a game is running.
+           Recycle Bin, except ones you corrected. The Transcripts tab
+           shows how they're doing. They wait while a game is running. Don't want any of
+           this? Switch Transcripts off in Settings and it's gone from the app.
 
-Voices   - says who's talking in the Discord transcripts, on this PC only. Press Download in
-           the Queue's Voices tab once (32 MB). After the next clip, new voices wait there:
+Voices   - says who's talking in the transcripts, on this PC only. Press Download in
+           Transcripts > Voices once (32 MB). After the next clip, new voices wait there:
            listen to a few samples and type a name. From then on their lines get that name,
            or "unsure" when it isn't clear. Wrong names can be changed in the transcript, and
            a readable .txt with both tracks is saved with it. The voices are in the "Voices"

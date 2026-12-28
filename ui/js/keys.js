@@ -78,6 +78,8 @@ const ACTIONS = [
   ['prevRecording', 'Go back to the previous recording', ['Shift+N']],
   ['toggleTranscript', 'Transcript beside the video on / off', ['W']],
 ];
+// without the ones for something that's switched off
+const shownActions = () => ACTIONS.filter(a => trOn() || a[0] !== 'toggleTranscript');
 const ACTION_LABEL = Object.fromEntries(ACTIONS.map(a => [a[0], a[1]]));
 const REPEATABLE = new Set(['back1', 'fwd1', 'back5', 'fwd5', 'prevKey', 'nextKey', 'zoomIn', 'zoomOut', 'undo', 'redo', 'prevMarker', 'nextMarker', 'volUp', 'volDown']);
 const CODE_KEYS = { Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']',

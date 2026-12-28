@@ -1089,10 +1089,10 @@ fn transcripts(mut req: Request, what: &str) {
         "correct" => serde_json::from_value(b["changes"].clone())
             .map_err(|e| e.to_string())
             .and_then(|c| crate::checker::save(&text("out"), &text("role"), &text("version"), c)),
-        "scan" => Ok(tr::scan(&list("clips"))),
+        "scan" => Ok(tr::scan(&list("clips"), b["find"] == true)),
         "add" => tr::add(
             &list("clips"),
-            [b["mic"].as_i64().unwrap_or(0), b["discord"].as_i64().unwrap_or(0)],
+            (b["find"] != true).then(|| [b["mic"].as_i64().unwrap_or(0), b["discord"].as_i64().unwrap_or(0)]),
             b["redo"].as_bool().unwrap_or(false),
             b["replaceEdits"] == true,
         )
@@ -1190,11 +1190,11 @@ fn said(mut req: Request, what: &str) {
 fn save_transcript_settings(b: &Value) -> Result<Value, String> {
     let mut c = lock(&st().cfg).clone();
     c.read_transcripts(b);
-    if c.tr_auto || c.tr_open {
+    if c.tr_on && !c.tr_find && (c.tr_auto || c.tr_open) {
         crate::transcribe::check_tracks([c.tr_mic, c.tr_discord])?;
     }
     // a list that's too long would be cut off without a word, so it isn't accepted
-    if b["words"].is_string() {
+    if c.tr_on && b["words"].is_string() {
         if let Some((n, limit)) =
             crate::whisper::count_words(&crate::transcribe::word_list(&c.tr_words))
         {
@@ -1206,9 +1206,16 @@ fn save_transcript_settings(b: &Value) -> Result<Value, String> {
         }
     }
     let mut now = lock(&st().cfg);
-    let was = (now.tr_open, now.tr_open_folder.clone());
+    let was = (now.tr_on && now.tr_open, now.tr_open_folder.clone());
+    let on = now.tr_on;
     now.read_transcripts(b);
-    if now.tr_open && was != (true, now.tr_open_folder.clone()) {
+    if on && !now.tr_on {
+        // the lanes stop by themselves
+        crate::whisper::cancel_install();
+        crate::voices::stop_download();
+        crate::voicetest::stop();
+    }
+    if now.tr_on && now.tr_open && was != (true, now.tr_open_folder.clone()) {
         // switched on, or for another folder: the window has asked first
         crate::app::spawn_named("folder to transcribe", crate::transcribe::on_open);
     }

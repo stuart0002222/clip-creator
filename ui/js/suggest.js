@@ -1,4 +1,4 @@
-// Clip Creator: Suggested moments: peaks in the sound of the microphone and Discord tracks, to keep or dismiss.
+// Clip Creator: Suggested moments: peaks in the sound of the microphone and voice chat tracks, to keep or dismiss.
 // (The files in this folder are loaded in order and share one scope; see index.html.)
 
 'use strict';
@@ -6,7 +6,7 @@
 // S.suggested: everything found, [{ start, end, who }], where start and end are of the loud part.
 // S.handled: the starts already kept or dismissed. S.kept: [marker, end of the loud part] for the
 // kept ones. Both are saved with the sections and markers. S.sugSel: the one being looked at.
-const WHO = { mic: 'Mic', discord: 'Discord', all: '' };
+const WHO = { mic: 'Mic', discord: 'Voice chat', all: '' };
 
 async function loadSuggestions(id) {
   let r; try { r = await api('/api/suggestions'); } catch (e) { return; }

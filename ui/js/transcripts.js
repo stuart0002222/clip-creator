@@ -6,6 +6,25 @@
 const TR = { jobs: [], view: null, timer: null, sig: '', add: null, listening: 0, countTimer: 0, countSeq: 0, over: false };
 const TR_MODELS = { 'large-v3-turbo': ['large-v3-turbo (default)', '1.6 GB'], 'large-v3': ['large-v3 (bigger and slower)', '3.1 GB'] };
 const trSet = () => cfg.transcripts || {};
+const trOn = () => trSet().on !== false;
+// While they're off nothing is asked about, except when Settings is open to switch them on.
+const trNeeded = () => trOn() || !$('#settingsModal').classList.contains('hidden');
+
+// ---------- on or off ----------
+// Off: everything about transcripts goes away, in every screen. What was made stays on the disk.
+function trApplyOn() {
+  const on = trOn(), changed = document.body.classList.contains('notr') === on;
+  document.body.classList.toggle('notr', !on);
+  if (!on) {
+    if (CS.open) csClose();
+    mpStop(); voStop();
+    if (UI.screen === 'transcripts') showScreen('library');
+  }
+  ewShow(); showAutoTranscribe();
+  if (!changed) return;
+  updateQueueChips();
+  if (on) { TR.sig = VO.sig = ''; pollTranscriptsSoon(0); pollVoicesSoon(0); ewLoad(); }
+}
 const trActive = j => j.state === 'waiting' || j.state === 'working';
 
 // ---------- what's being transcribed ----------
@@ -31,6 +50,7 @@ function renderTrNote() {
   $('#trNote').classList.toggle('hidden', !note);
 }
 async function pollTranscripts() {
+  if (!trNeeded()) return;
   let v; try { v = await api('/api/tr/view'); } catch (e) { return; }
   TR.view = v; TR.jobs = toArr(v.jobs);
   const sig = JSON.stringify(v);
@@ -52,6 +72,7 @@ function pollTranscriptsSoon(ms) {
 }
 // what the button at the top says about transcripts
 function trChip() {
+  if (!trOn()) return '';
   const w = TR.jobs.find(j => j.state === 'working');
   if (w) return 'Transcribing ' + Math.round(w.progress * 100) + '%';
   const n = TR.jobs.filter(j => j.state === 'waiting').length;
@@ -64,7 +85,7 @@ async function trAction(id, action, replaceEdits) {
 // Transcripts you've corrected are only replaced if you say so.
 async function trRedo(j) {
   let c; try { c = await api('/api/tr/corrected', { id: j.id }); } catch (e) { flash(e.message); return; }
-  const names = [c.mic && 'microphone', c.discord && 'Discord'].filter(Boolean);
+  const names = [c.mic && 'microphone', c.discord && 'voice chat'].filter(Boolean);
   const all = names.length && (!j.mic || c.mic) && (!j.discord || c.discord) && !trSet().second;
   if (all) {
     if (await confirmBox('Replace your corrections?', `You've corrected ${names.length > 1 ? 'both transcripts' : 'the transcript'} of this clip. Redoing it throws away your corrections and the names you gave.`, 'Throw away and redo')) trAction(j.id, 'redo', true);
@@ -124,8 +145,10 @@ function trackOptions(sel, tracks, chosen, none) {
 }
 async function openTranscribe(clips) {
   let r;
-  try { r = await api('/api/tr/scan', { clips }, 120000); } catch (e) { flash(e.message); return; }
-  TR.add = toArr(r.clips);
+  const find = trSet().find !== false;
+  try { r = await api('/api/tr/scan', { clips, find }, 120000); } catch (e) { flash(e.message); return; }
+  TR.add = toArr(r.clips); TR.tracks = toArr(r.tracks);
+  $('#trAddFind').checked = find;
   trackOptions('#trAddMic', toArr(r.tracks), trSet().mic, "Don't transcribe");
   trackOptions('#trAddDiscord', toArr(r.tracks), trSet().discord, "Don't transcribe");
   $('#trRedo').checked = $('#trReplace').checked = false;
@@ -134,25 +157,47 @@ async function openTranscribe(clips) {
   showTrAdd();
   openModal('#trModal');
 }
+// what was found in one video, in words
+function trFoundText(found, tracks) {
+  const [mic, dis] = toArr(found), name = n => { const t = tracks.find(x => x.track === n); return `track ${n}${t && t.title ? ` (${t.title})` : ''}`; };
+  if (!mic && !dis) return 'No sound was found.';
+  if (!mic) return `Everybody is read from ${name(dis)}.`;
+  return `Your microphone is ${name(mic)}` + (dis ? `, and everybody else is on ${name(dis)}.` : '. No track with other people was found.');
+}
+// Goes through the videos when that's switched on here: it wasn't done yet.
+async function trFindNow() {
+  if (!$('#trAddFind').checked || TR.add.every(c => c.found)) return;
+  const add = TR.add;
+  $('#trAddGo').disabled = true; $('#trAddFound').textContent = 'Looking…';
+  let r; try { r = await api('/api/tr/scan', { clips: add.map(c => c.path), find: true }, 120000); }
+  catch (e) { $('#trAddFind').checked = false; $('#trAddErr').textContent = e.message; return; }
+  if (TR.add === add) TR.add = toArr(r.clips);
+}
 function showTrAdd() {
-  const mic = +$('#trAddMic').value, dis = +$('#trAddDiscord').value, redo = $('#trRedo').checked;
-  const all = TR.add.filter(c => (!mic || c.mic) && (!dis || c.discord));
+  const find = $('#trAddFind').checked, mic = +$('#trAddMic').value, dis = +$('#trAddDiscord').value, redo = $('#trRedo').checked;
+  $('#trAddTracks').classList.toggle('hidden', find);
+  // the tracks of each one: [microphone, voice chat]
+  const want = c => find ? toArr(c.found) : [mic, dis], any = c => want(c).some(Boolean), some = TR.add.some(any);
+  const alone = find ? TR.add.filter(c => { const [m, d] = want(c); return !m && d; }).length : 0, silent = find ? TR.add.filter(c => !any(c)).length : 0;
+  $('#trAddFound').textContent = !find ? '' : TR.add.length === 1 ? trFoundText(TR.add[0].found, TR.tracks)
+    : [alone < TR.add.length - silent ? `${TR.add.length - silent - alone} with a microphone track of its own` : '', alone ? `${alone} where everybody is read from one track` : '', silent ? `${silent} without sound` : ''].filter(Boolean).join(', ') + '.';
+  const all = TR.add.filter(c => any(c) && (!want(c)[0] || c.mic) && (!want(c)[1] || c.discord));
   // the words are there, but not who said them: only that is done then
   const unnamed = all.filter(c => c.speakers === false).length, have = all.length - (redo ? 0 : unnamed);
   // corrected transcripts are left alone, unless they're to be replaced
-  const fixed = c => ['mic', 'discord'].filter(r => (r === 'mic' ? mic : dis) && toArr(c.corrected).includes(r)).length;
-  const withFixes = TR.add.filter(fixed).length, wanted = !!mic + !!dis, replace = $('#trReplace').checked;
-  const kept = redo && !replace && !trSet().second ? TR.add.filter(c => fixed(c) === wanted).length : 0;
-  const n = redo ? TR.add.length - kept : TR.add.length - have;
+  const fixed = c => ['mic', 'discord'].filter((r, i) => want(c)[i] && toArr(c.corrected).includes(r)).length;
+  const withFixes = TR.add.filter(fixed).length, wanted = c => want(c).filter(Boolean).length, replace = $('#trReplace').checked;
+  const kept = redo && !replace && !trSet().second ? TR.add.filter(c => any(c) && fixed(c) === wanted(c)).length : 0;
+  const n = TR.add.length - silent - (redo ? kept : have);
   $('#trReplaceField').classList.toggle('hidden', !redo || !withFixes);
   $('#trReplaceNote').textContent = `You've corrected ${withFixes === 1 && TR.add.length === 1 ? 'this clip' : withFixes + ' of these clips'}. ${replace ? 'Those corrections and the names you gave will be lost.' : 'Corrected transcripts stay as they are.'}`;
-  const names = unnamed && !redo && (mic || dis) ? ` ${unnamed} ${unnamed === 1 ? 'has its' : 'have their'} words already. Only who's talking is added.` : '';
-  $('#trAddInfo').textContent = (have && (mic || dis) ? `${have} already ${have === 1 ? 'has' : 'have'} ${mic && dis ? 'both transcripts' : 'that transcript'}${redo ? ' and will be done again' + (withFixes && !replace ? ', except what you\'ve corrected' : '') : ', so ' + (have === 1 ? "it's" : "they're") + ' skipped'}.` : '') + names;
+  const names = unnamed && !redo && some ? ` ${unnamed} ${unnamed === 1 ? 'has its' : 'have their'} words already. Only who's talking is added.` : '';
+  $('#trAddInfo').textContent = (have && some ? `${have} already ${have === 1 ? 'has' : 'have'} ${find ? 'a transcript' : mic && dis ? 'both transcripts' : 'that transcript'}${redo ? ' and will be done again' + (withFixes && !replace ? ', except what you\'ve corrected' : '') : ', so ' + (have === 1 ? "it's" : "they're") + ' skipped'}.` : '') + names;
   $('#trRedoField').classList.toggle('hidden', !TR.add.some(c => c.mic || c.discord));
-  $('#trAddGo').disabled = !(mic || dis) || !n;
+  $('#trAddGo').disabled = !some || !n;
   $('#trAddGo').textContent = n > 1 ? `Add ${n} to the queue` : 'Add to the queue';
 }
-for (const s of ['#trAddMic', '#trAddDiscord', '#trRedo', '#trReplace']) $(s).addEventListener('change', () => { $('#trAddErr').textContent = ''; showTrAdd(); });
+for (const s of ['#trAddFind', '#trAddMic', '#trAddDiscord', '#trRedo', '#trReplace']) $(s).addEventListener('change', async () => { $('#trAddErr').textContent = ''; await trFindNow(); showTrAdd(); });
 const closeTrAdd = () => closeModal('#trModal');
 $('#trAddCancel').onclick = closeTrAdd;
 $('#trModal').addEventListener('mousedown', e => { if (e.target === $('#trModal')) closeTrAdd(); });
@@ -161,7 +206,7 @@ document.addEventListener('keydown', e => {
 });
 $('#trAddGo').onclick = async () => {
   try {
-    const r = await api('/api/tr/add', { clips: TR.add.map(c => c.path), mic: +$('#trAddMic').value, discord: +$('#trAddDiscord').value, redo: $('#trRedo').checked, replaceEdits: $('#trReplace').checked }, 120000);
+    const r = await api('/api/tr/add', { clips: TR.add.map(c => c.path), find: $('#trAddFind').checked, mic: +$('#trAddMic').value, discord: +$('#trAddDiscord').value, redo: $('#trRedo').checked, replaceEdits: $('#trReplace').checked }, 120000);
     const first = TR.add[0];
     closeTrAdd();
     const bits = [`${r.added} added to the queue`];
@@ -175,6 +220,9 @@ $('#trAddGo').onclick = async () => {
 // ---------- settings ----------
 function openTranscriptsPane() {
   const t = trSet();
+  $('#trOn').checked = trOn(); TR.find = t.find !== false;
+  $('#trLang').innerHTML = trLanguages(t.language || 'auto');
+  showTrOn(); showTrFind();
   $('#trAuto').checked = !!t.auto; $('#trWhole').checked = !!t.whole; $('#trOpen').checked = !!t.onOpen;
   trackOptions('#trMic', [], t.mic, 'Not set');
   trackOptions('#trDiscord', [], t.discord, 'Not set');
@@ -193,10 +241,29 @@ function openTranscriptsPane() {
 function transcriptsPaneValues() {
   const lines = s => $(s).value.split('\n').map(x => x.trim()).filter(Boolean);
   return {
-    auto: $('#trAuto').checked, whole: $('#trWhole').checked, onOpen: $('#trOpen').checked, openFolder: TR.openFolder, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
+    on: $('#trOn').checked, find: TR.find, language: $('#trLang').value, auto: $('#trAuto').checked, whole: $('#trWhole').checked, onOpen: $('#trOpen').checked, openFolder: TR.openFolder, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
     model: $('#trModel').value, gpu: $('#trGpu').value, words: $('#trWords').value, wordsOn: $('#trWordsOn').checked,
     srt: $('#trSrt').checked, second: $('#trSecond').checked, folder: TR.folder, zip: $('#trZip').checked, clearOld: $('#trTidy').checked, games: lines('#trGames'), notGames: lines('#trNotGames'), ...voicesPaneValues(),
   };
+}
+function showTrOn() {
+  const on = $('#trOn').checked;
+  $('#trRest').classList.toggle('hidden', !on);
+  $('#trOnNote').textContent = on ? 'Turns what\'s said in your clips and recordings into text, on this PC.'
+    : 'Off: nothing is transcribed and nothing about transcripts shows in the app. The transcripts, voices and settings you have are kept, and come back when you switch this on again.';
+}
+$('#trOn').addEventListener('change', showTrOn);
+function showTrFind() {
+  document.querySelectorAll('#trFindSeg button').forEach(b => { const on = !!b.dataset.find === TR.find; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('#trFindNote').classList.toggle('hidden', !TR.find); $('#trFixed').classList.toggle('hidden', TR.find);
+}
+$('#trFindSeg').addEventListener('click', e => { const b = e.target.closest('[data-find]'); if (b) { TR.find = !!b.dataset.find; showTrFind(); } });
+// Whisper knows more of them. One that was chosen another way stays in the list.
+const TR_LANGUAGES = 'ar bg ca cs da de el en es et fi fr he hi hr hu id it ja ko lt lv ms nl no pl pt ro ru sk sl sr sv ta th tl tr uk ur vi zh'.split(' ');
+function trLanguages(chosen) {
+  const names = new Intl.DisplayNames(['en'], { type: 'language' }), list = TR_LANGUAGES.includes(chosen) || chosen === 'auto' ? TR_LANGUAGES : [...TR_LANGUAGES, chosen];
+  const option = (id, name) => `<option value="${id}"${id === chosen ? ' selected' : ''}>${esc(name)}</option>`;
+  return option('auto', 'Find it out for each track') + list.map(id => [id, names.of(id)]).sort((a, b) => a[1].localeCompare(b[1])).map(x => option(...x)).join('');
 }
 function showTrFolder() {
   $('#trFolderPath').textContent = TR.folder || (TR.view ? TR.view.defaultFolder : 'Transcripts, next to Clip Creator');
@@ -213,7 +280,7 @@ $('#trOpenReset').onclick = () => { TR.openFolder = ''; showTrFolder(); };
 // Switching that on can put a lot in the queue, so say how much first. False = don't save.
 async function trOpenAgreed() {
   const was = trSet();
-  if (!$('#trOpen').checked || (was.onOpen && (was.openFolder || '') === TR.openFolder)) return true;
+  if (!$('#trOn').checked || !$('#trOpen').checked || (trOn() && was.onOpen && (was.openFolder || '') === TR.openFolder)) return true;
   const { count, folder } = await api('/api/tr/open-count', { folder: TR.openFolder }, 120000);
   if (!count) return true; // nothing to warn about
   return confirmBox(`Transcribe ${count === 1 ? '1 video' : count + ' videos'}?`, `${count === 1 ? 'It goes' : 'They go'} into the queue now, the newest first:<br><b>${esc(folder)}</b><br><br>${count > 1 ? 'That can take a long time. ' : ''}It runs in the background, waits while a game is running, and your own clips go first. You can cancel it under Transcripts.`, count === 1 ? 'Transcribe it' : 'Transcribe them');
@@ -287,7 +354,7 @@ async function trLoadTracks(clip) {
   let r; try { r = await api('/api/tr/tracks', { clip }); } catch (e) { el.textContent = e.message; return; }
   const list = toArr(r.tracks);
   if (!list.length) { el.innerHTML = '<div class="muted small">No clip to check yet. Choose one.</div>'; return; }
-  el.innerHTML = `<div class="muted small">${esc(r.name)}</div>` + list.map(t =>
+  el.innerHTML = `<div class="muted small">${esc(r.name)}</div><div class="muted small">By their names: ${esc(trFoundText(r.found, list))}</div>` + list.map(t =>
     `<div class="trtrack"><b>Track ${t.track}</b><span class="muted">${esc(t.title)}</span><button class="icon" data-listen="${t.track}">&#9654; Listen</button><span class="small muted" data-peak="${t.track}"></span></div>`).join('');
 }
 $('#trListenWrap').addEventListener('toggle', () => { if ($('#trListenWrap').open) { if (!$('#trTracks').innerHTML) trLoadTracks(''); } else trStop(); });

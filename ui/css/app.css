@@ -46,7 +46,7 @@ label.chk input:focus-visible{outline:2px solid var(--accentH);outline-offset:2p
 label.chk input:disabled{opacity:.4}
 .muted{color:var(--muted)}
 .small{font-size:12px}
-.hidden{display:none!important}
+.hidden,.notr .tronly{display:none!important}
 kbd{font:11px var(--mono);background:var(--input);border:1px solid var(--border);border-radius:5px;padding:1px 5px;color:var(--muted)}
 .linkbtn{background:none;border:0;padding:0;color:var(--accent);font:inherit;font-size:12px;cursor:pointer;text-decoration:underline;display:inline}
 .linkbtn:hover{background:none;color:var(--accentH)}

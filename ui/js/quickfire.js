@@ -17,7 +17,7 @@ const qfVisible = sel => $(sel).matches('.modal:not(.hidden):not(.closing)');
 function qfOpen() {
   if (CK.edit >= 0) ckEditDone(true);
   const list = CK.whole ? [] : CK.lines.filter(ckUnsure).map(ckKey);
-  if (!list.length) { flash('Every Discord line here has a name already.', 'ok'); return; }
+  if (!list.length) { flash('Every line of the others here has a name already.', 'ok'); return; }
   if (!QF.open) QF.seen.clear();
   Object.assign(QF, { open: true, out: CK.out, list, answered: new Set(), named: new Map(), base: CK.undo.length, teach: [], ended: false, seq: QF.seq + 1 });
   QF.seen.add(CK.out.toLowerCase());

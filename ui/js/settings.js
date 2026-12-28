@@ -41,7 +41,7 @@ function openSettings(tab) {
   showTab(typeof tab === 'string' ? tab : 'immich');
 }
 function renderKeyTable() {
-  $('#keyTable').innerHTML = ACTIONS.map(([id, label]) => {
+  $('#keyTable').innerHTML = shownActions().map(([id, label]) => {
     const chips = (KEYS_EDIT[id] || []).map((c, j) =>
       `<span class="kchip"><kbd>${esc(pretty(c))}</kbd><button class="kx" data-id="${id}" data-j="${j}" title="Remove">&#x2715;</button></span>`).join('');
     return `<div class="krow${capturingAction === id ? ' capturing' : ''}"><span>${esc(label)}</span>` +
@@ -98,7 +98,7 @@ $('#setSave').onclick = async () => {
   trStop();
   try {
     if (!(await trOpenAgreed())) { showTab('transcripts'); return; }
-    cfg.transcripts = await api('/api/tr/settings', transcriptsPaneValues()); AUTO_TR.error = ''; showAutoTranscribe(); }
+    cfg.transcripts = await api('/api/tr/settings', transcriptsPaneValues()); AUTO_TR.error = ''; trApplyOn(); }
   catch (e) { showTab('transcripts'); const el = $('#trErr'); el.classList.remove('hidden'); el.textContent = e.message; el.scrollIntoView({ block: 'nearest' }); return; }
   try {
     const st = await api('/api/settings', { url: $('#setUrl').value.trim(), key: $('#setKey').value.trim(), album: $('#setAlbum').value.trim() });

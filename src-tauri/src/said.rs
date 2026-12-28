@@ -459,7 +459,7 @@ pub fn voices_made(out: &str) -> Option<String> {
     Some(voices_file(out)).filter(|f| f.is_file()).map(|f| f.display().to_string())
 }
 
-/// Makes one sound file of the microphone and Discord together, without the game.
+/// Makes one sound file of the microphone and the voice chat together, without the game.
 pub fn voices_only(out: &str) -> Result<(), String> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = lock(&ONE);
@@ -472,10 +472,7 @@ pub fn voices_only(out: &str) -> Result<(), String> {
     if info.duration > 1800.0 {
         return Err("Voices only works for clips, not for whole recordings".into());
     }
-    let mut tracks = {
-        let c = lock(&st().cfg);
-        vec![c.tr_mic, c.tr_discord]
-    };
+    let mut tracks = crate::tracks::voices_only(&clip).to_vec();
     tracks.retain(|t| *t > 0 && *t as usize <= info.audio_count);
     if tracks.is_empty() || info.audio_count < 2 {
         return Err("This clip has no separate tracks for the voices".into());

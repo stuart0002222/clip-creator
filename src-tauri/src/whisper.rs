@@ -654,13 +654,14 @@ impl Whisper {
         audio: &Path,
         model: &str,
         words: &str,
+        language: &str,
         gpu_use: &str,
         whispers: Option<&Value>,
         on_progress: &dyn Fn(f64, &str),
         keep_going: &mut dyn FnMut() -> Result<(), String>,
     ) -> Result<Value, String> {
         let id = format!("{}", TOKENS.fetch_add(1, Ordering::SeqCst));
-        let job = json!({ "id": id, "audio": audio.display().to_string(), "model": model, "words": words, "use": gpu_use, "whisper": whispers });
+        let job = json!({ "id": id, "audio": audio.display().to_string(), "model": model, "words": words, "language": language, "use": gpu_use, "whisper": whispers });
         let sent = self
             .stdin
             .as_mut()

@@ -130,6 +130,7 @@ function confirmBox(title, html, okText) {
 
 // ---------- screens ----------
 function showScreen(name) {
+  if (name === 'transcripts' && !trOn()) name = 'library';
   if (name !== 'editor' && document.querySelector('.stage.fs')) setFullscreen(false);
   const changed = UI.screen !== name;
   UI.screen = name;

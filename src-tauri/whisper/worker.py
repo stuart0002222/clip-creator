@@ -11,13 +11,13 @@ memory. It never sees the videos, only an audio file the app made from one track
     worker.py --root DIR --count MODEL   measure a word list (sent on standard input)
 
 A job:     {"id": "...", "audio": "track.pcm", "model": "large-v3", "words": "Ana, Valorant",
-            "use": "balanced"}
-           The audio is 16 kHz mono, 16-bit. "words" is the word list, "" for none. "use" is how
-           hard the graphics card works (see USE).
+            "language": "en", "use": "balanced"}
+           The audio is 16 kHz mono, 16-bit. "words" is the word list, "" for none. "language" is
+           "auto" to let Whisper find out. "use" is how hard the graphics card works (see USE).
            With "model" set to Parakeet's name it's the second opinion: "words" isn't used, and
            "whisper" has the segments Whisper found, to compare with.
 Answers:   {"id": "...", "event": "progress", "value": 0.4, "phase": "..."}
-           {"id": "...", "event": "result", "segments": [...]}
+           {"id": "...", "event": "result", "language": "en", "segments": [...]}
            A second opinion on "whisper" adds "whisper": those segments with the doubtful words
            that Parakeet heard as well put right.
            {"id": "...", "event": "error", "message": "..."}
@@ -437,9 +437,11 @@ class Worker:
 
         progress = lambda v, phase: say(id=job["id"], event="progress", value=round(v, 3), phase=phase)
         audio = np.fromfile(job["audio"], dtype="<i2").astype(np.float32) / 32768.0
-        # a track with nothing on it (Discord closed, mic muted) has no words to find
+        # "" = not known yet
+        spoken = job.get("language", "en").replace("auto", "")
+        # a track with nothing on it (voice chat closed, mic muted) has no words to find
         if audio.size < RATE // 10 or float(np.abs(audio).max()) < 0.001:
-            return {"segments": []}
+            return {"segments": [], "language": spoken}
         if job["model"] == PARAKEET:
             if self.parakeet is None:
                 progress(0.0, "Loading Parakeet")
@@ -464,7 +466,8 @@ class Worker:
         pace = Pace(USE.get(job.get("use"), USE["balanced"]))
         found, info = self.model.transcribe(
             audio,
-            language="en",
+            language=spoken or None,
+            language_detection_segments=4,  # up to two minutes of speech, only used without a language
             vad_filter=True,
             word_timestamps=True,
             condition_on_previous_text=False,
@@ -477,9 +480,9 @@ class Worker:
             pace.breathe()
         words = [w for part in out for w in part]
         if not words:
-            return {"segments": []}
+            return {"segments": [], "language": spoken}
         check_against_sound(words, audio)
-        return {"segments": make_segments(out)}
+        return {"segments": make_segments(out), "language": info.language}
 
 
 def plain_error(e):

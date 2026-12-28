@@ -29,6 +29,7 @@ document.addEventListener('click', async e => {
 // ---------- opening ----------
 // Called when the queue has changed: is one of the clips saved now?
 function csQueue() {
+  if (!trOn()) { CS.mine.clear(); CS.line = []; return; }
   for (const id of CS.mine) {
     const j = QS.jobs.find(x => x.id === id);
     if (!j) CS.mine.delete(id);

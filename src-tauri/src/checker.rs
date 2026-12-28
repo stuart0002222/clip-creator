@@ -749,7 +749,7 @@ pub fn label(out: &str, me: &str, was: &[Vec<(f64, f64)>], pieces: &Pieces, cut:
         } else {
             let own = times(&o.original);
             if own != was || pieces.len() != own.len() {
-                return Err("The Discord transcript was changed meanwhile".into());
+                return Err("The voice chat transcript was changed meanwhile".into());
             }
             let mut new = vec![];
             did_cut = cut && o.corrections.is_empty();
