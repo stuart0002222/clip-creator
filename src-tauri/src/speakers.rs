@@ -251,15 +251,16 @@ pub fn decide(own: Option<&Match>, voice: Option<&Match>, secs: f64, overlap: bo
     (found.sure >= sure).then_some(found)
 }
 
-/// Two signs that point at the same person. They aren't independent, so it's between the surest
-/// of the two and what it would be if they were.
+/// Two signs that point at the same person. They aren't independent: when a line was given to the
+/// wrong voice, that voice backs up the wrong name. So the second one only counts for a quarter,
+/// and it's never put down as certain.
 fn together(own: f64, voice: f64) -> f64 {
     if voice <= 0.5 {
         return own;
     }
     let odds = |p: f64| (p.clamp(1e-6, 1.0 - 1e-6) / (1.0 - p.clamp(1e-6, 1.0 - 1e-6))).ln();
-    let x = odds(own) + 0.5 * odds(voice);
-    1.0 / (1.0 + (-x).exp())
+    let x = odds(own) + 0.25 * odds(voice);
+    (1.0 / (1.0 + (-x).exp())).min(0.99)
 }
 
 /// Voices that are the same person by the sound of them get the same number.

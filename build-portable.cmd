@@ -46,9 +46,16 @@ if not defined CARGOHOME set "CARGOHOME=%USERPROFILE%\.cargo"
 set "PLAIN=build.rustflags=['--remap-path-prefix=%CD%=clip-creator','--remap-path-prefix=%USERPROFILE%=home','--remap-path-prefix=%CARGOHOME%=cargo']"
 "%CARGO%" tauri build --no-bundle -- --config "%PLAIN%"
 if errorlevel 1 goto :failed
+rem The voice program, for saying who's talking. The first time this downloads sherpa-onnx (9 MB).
+"%CARGO%" build --release --locked -p clip-voices --config "%PLAIN%"
+if errorlevel 1 goto :failed
+for %%F in (clip-voices.exe sherpa-onnx-c-api.dll onnxruntime.dll) do if not exist "target\release\%%F" (
+  echo target\release\%%F is missing.
+  goto :failed
+)
 
-rem Make sure: neither the Windows user folder nor this folder may be in the finished app.
-powershell -NoProfile -Command "$t = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes('target\release\clip-creator.exe')) -replace [char]0, ''; foreach ($p in $env:USERPROFILE, (Get-Location).Path) { if ($t.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -ge 0) { exit 1 } }"
+rem Make sure: neither the Windows user folder nor this folder may be in the finished programs.
+powershell -NoProfile -Command "foreach ($f in 'clip-creator', 'clip-voices') { $t = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes('target\release\' + $f + '.exe')) -replace [char]0, ''; foreach ($p in $env:USERPROFILE, (Get-Location).Path) { if ($t.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -ge 0) { exit 1 } } }"
 if errorlevel 1 (
   echo.
   echo The app still contains folder names from this PC, so nothing was copied to "dist".
@@ -56,14 +63,18 @@ if errorlevel 1 (
 )
 
 set "OUT=dist\Clip Creator"
-rem The app's folder is updated in place, never emptied: Whisper (several GB) and your
-rem transcripts are kept in it.
+rem The app's folder is updated in place, never emptied: Whisper (several GB), your
+rem transcripts and the voices are kept in it.
 if not exist "%OUT%" mkdir "%OUT%"
 copy /y "target\release\clip-creator.exe" "%OUT%\Clip Creator.exe" >nul
 if errorlevel 1 (
   echo.
   echo Couldn't replace "%OUT%\Clip Creator.exe". Close Clip Creator, then run this again.
   exit /b 1
+)
+for %%F in (clip-voices.exe sherpa-onnx-c-api.dll onnxruntime.dll) do (
+  copy /y "target\release\%%F" "%OUT%\" >nul
+  if errorlevel 1 goto :voicesbusy
 )
 copy /y "tools\ffmpeg.exe" "%OUT%\" >nul
 copy /y "tools\ffprobe.exe" "%OUT%\" >nul
@@ -73,6 +84,8 @@ rem --- licences: Clip Creator is MIT; the bundled ffmpeg/ffprobe builds are GPL
 if not exist "%OUT%\licenses" mkdir "%OUT%\licenses"
 copy /y "LICENSE" "%OUT%\licenses\Clip Creator LICENSE.txt" >nul
 copy /y "licenses\GPL-3.0.txt" "%OUT%\licenses\ffmpeg GPL-3.0.txt" >nul
+copy /y "licenses\voices NOTICE.txt" "%OUT%\licenses\" >nul
+copy /y "licenses\Apache-2.0.txt" "%OUT%\licenses\" >nul
 call :ffmpegnotice > "%OUT%\licenses\ffmpeg NOTICE.txt"
 if errorlevel 1 goto :failed
 "tools\ffmpeg.exe" -hide_banner -version | findstr /i /c:"gyan.dev" >nul
@@ -83,11 +96,12 @@ if errorlevel 1 (
 )
 if exist "dist\Clip Creator.zip" del /q "dist\Clip Creator.zip"
 if exist "dist\Clip Creator.zip" goto :oldzip
-rem Only the app's own files go in the zip, not Whisper or your transcripts.
+rem Only the app's own files go in the zip, not Whisper, your transcripts or
+rem anybody's voice.
 set "ZIP=dist\for-zip"
 if exist "%ZIP%" rmdir /s /q "%ZIP%"
 mkdir "%ZIP%\Clip Creator\licenses"
-for %%F in ("Clip Creator.exe" ffmpeg.exe ffprobe.exe README.txt) do copy /y "%OUT%\%%~F" "%ZIP%\Clip Creator\" >nul
+for %%F in ("Clip Creator.exe" clip-voices.exe sherpa-onnx-c-api.dll onnxruntime.dll ffmpeg.exe ffprobe.exe README.txt) do copy /y "%OUT%\%%~F" "%ZIP%\Clip Creator\" >nul
 copy /y "%OUT%\licenses\*" "%ZIP%\Clip Creator\licenses\" >nul
 powershell -NoProfile -Command "Compress-Archive -Path '%ZIP%\Clip Creator' -DestinationPath 'dist\Clip Creator.zip' -ErrorAction Stop"
 set "ZIPPED=%errorlevel%"
@@ -121,6 +135,11 @@ echo Version and build
 echo -----------------
 "tools\ffmpeg.exe" -hide_banner -version
 exit /b %errorlevel%
+
+:voicesbusy
+echo.
+echo Couldn't replace the voice program in "%OUT%". Close Clip Creator, then run this again.
+exit /b 1
 
 :failed
 echo.

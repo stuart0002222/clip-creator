@@ -607,7 +607,7 @@ button.ckwho:hover{background:color-mix(in srgb,var(--c) 26%,transparent)}
 .vresult{font:12px/1.5 var(--mono);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;overflow:auto;user-select:text}
 #ckVoices{margin-top:12px;max-height:45%;overflow:auto;flex:none;padding-right:4px}
 #ckVoices .vcard{padding:12px 14px;gap:8px}
-.vmorevoices{padding:6px 4px 0}
+.vmorevoices{display:flex;gap:12px;padding:6px 4px 0}
 .qbtns .newvoice{border-color:rgba(168,151,255,.55);color:var(--accent)}
 #voMe{width:100%}
 #voSureVal{width:38px;text-align:right;font-variant-numeric:tabular-nums}

@@ -1,0 +1,47 @@
+Speaker recognition: what it uses
+=================================
+
+clip-voices.exe is part of Clip Creator (MIT). It uses these two libraries, which are
+separate .dll files in this folder:
+
+sherpa-onnx (sherpa-onnx-c-api.dll), https://github.com/k2-fsa/sherpa-onnx
+  Copyright the sherpa-onnx authors (Xiaomi Corporation and others).
+  Licensed under the Apache License 2.0, in "Apache-2.0.txt" next to this file. Not changed.
+
+ONNX Runtime (onnxruntime.dll), https://github.com/microsoft/onnxruntime
+  Licensed under the MIT licence below. Not changed.
+  Copyright (c) Microsoft Corporation
+
+The voice models aren't in this folder. Clip Creator downloads them from Hugging Face when
+you press Download:
+
+pyannote segmentation 3.0, https://huggingface.co/pyannote/segmentation-3.0
+  Licensed under the MIT licence below.
+  Copyright (c) 2023 CNRS
+
+WeSpeaker ResNet34-LM and ResNet293-LM, https://github.com/wenet-e2e/wespeaker
+  by the WeSpeaker authors, trained on VoxCeleb.
+  Licensed under Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/
+
+TitaNet Large, https://huggingface.co/nvidia/speakerverification_en_titanet_large
+  by NVIDIA.
+  Licensed under Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/
+
+The models were converted to the ONNX format by the sherpa-onnx project.
+
+The MIT licence
+---------------
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+and associated documentation files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

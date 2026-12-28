@@ -170,9 +170,9 @@ function openVoicesTab(out) { VO.only = out || ''; showScreen('queue'); showQueu
 
 // ---------- above the lines in the transcript ----------
 function renderCkVoices() {
-  const box = $('#ckVoices'), list = CK.on && CK.lines.length ? voIn(CK.out) : [];
+  const box = $('#ckVoices'), list = CK.on && CK.lines.length && VO.later !== CK.out ? voIn(CK.out) : [];
   box.classList.toggle('hidden', !list.length);
-  voFill(box, list.length ? voNewHTML(list[0]) + (list.length > 1 ? `<div class="muted small vmorevoices">${list.length - 1} more new ${list.length === 2 ? 'voice' : 'voices'} in this clip</div>` : '') : '');
+  voFill(box, list.length ? voNewHTML(list[0]) + `<div class="muted small vmorevoices">${list.length > 1 ? `${list.length - 1} more new ${list.length === 2 ? 'voice' : 'voices'} in this clip` : ''}<button class="linkbtn" data-v="later" title="They stay in the Queue's Voices tab">Not now</button></div>` : '');
 }
 
 // ---------- what the buttons do ----------
@@ -245,6 +245,7 @@ async function voClick(e) {
   const card = b.closest('[data-voice]'), v = card && voAll().find(x => x.id === card.dataset.voice), act = b.dataset.v;
   if (v) { VO_ACTIONS[act](v, b); return; }
   if (act === 'on') { try { cfg.transcripts = await api('/api/tr/settings', { voices: true }); } catch (err) { flash(err.message, 'err'); } pollVoicesSoon(0); }
+  else if (act === 'later') { VO.later = CK.out; renderCkVoices(); }
   else if (act === 'download') voDo('download', { model: b.dataset.model });
   else if (act === 'copy-test') { try { await navigator.clipboard.writeText(VO.view.test.result); flash('Copied.', 'ok'); } catch (err) { flash('It couldn\'t be copied. The same text is in ' + VO.view.test.file); } }
   else if (act === 'test') voDo('test', { models: [VO.view.model] });
@@ -278,15 +279,16 @@ function openVoicesPane() {
   const t = trSet();
   VO.pickModel = t.voiceModel;
   $('#voOn').checked = t.voices !== false; $('#voMe').value = t.me || ''; $('#voSure').value = Math.round((t.sure || 0.9) * 100);
-  showSure(); VO.box = ''; renderVoiceBox(); pollVoicesSoon(0);
+  showSure(); VO.box = ''; renderVoiceBox(true); pollVoicesSoon(0);
 }
 const voicesPaneValues = () => ({ voices: $('#voOn').checked, me: $('#voMe').value, sure: +$('#voSure').value / 100, voiceModel: $('#voModel').value || trSet().voiceModel });
 function showSure() { $('#voSureVal').textContent = $('#voSure').value + '%'; }
 $('#voSure').addEventListener('input', showSure);
 $('#voOn').addEventListener('change', () => renderVoiceBox());
 $('#voModel').addEventListener('change', e => { VO.pickModel = e.target.value; renderVoiceBox(); });
-function renderVoiceBox() {
-  if (!VO.view || $('#settingsModal').classList.contains('hidden')) return;
+// opening: the window is about to open
+function renderVoiceBox(opening) {
+  if (!VO.view || !opening && $('#settingsModal').classList.contains('hidden')) return;
   const on = $('#voOn').checked, id = VO.pickModel || VO.view.model;
   $('#voMore').classList.toggle('hidden', !on);
   const options = toArr(VO.view.models).map(m => `<option value="${m.id}"${m.id === id ? ' selected' : ''}>${esc(m.label)}, ${m.mb} MB</option>`).join('');
