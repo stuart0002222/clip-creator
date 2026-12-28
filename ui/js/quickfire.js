@@ -144,7 +144,7 @@ function qfRender() {
   $('#qfMain').innerHTML = QF.ended ? qfEndHTML() : qfLineHTML();
 }
 function qfNear(l) {
-  const who = l.role === 'mic' ? 'You' : ckName(l) || 'Unsure';
+  const who = l.role === 'mic' ? 'You' : QF.named.get(ckKey(l)) || ckName(l) || 'Unsure';   // it may still be being saved
   return `<div class="qfnear"><b${l.role === 'mic' || who === 'Unsure' ? '' : ` style="color:${ckColor(who)}"`}>${esc(who)}</b> ${esc(ckText(l))}</div>`;
 }
 function qfLineHTML() {
