@@ -486,19 +486,14 @@ pub fn handle(mut req: Request) {
         "/api/downloads/clear" => {
             let busy_editor = { let e = lock(&st().ed); e.busy || e.source_path.is_some() };
             let busy_queue = queue::view()["jobs"].as_array().is_some_and(|a| a.iter().any(|j| matches!(j["state"].as_str(), Some("queued" | "working")) || matches!(j["uploadState"].as_str(), Some("queued" | "uploading"))));
+            let active_downloads = crate::immich::download_status()["downloads"].as_array().is_some_and(|a| !a.is_empty());
             if busy_editor || busy_queue || crate::transcribe::using_work_dir() || crate::transcribe::using_downloads() {
                 fail(req, String::from("Close the editor and wait for the queue and transcribing to finish before clearing downloads"), 409)
             } else {
-                let dir = paths().downloads.clone();
-                let mut cleared = 0u64;
-                if let Ok(rd) = std::fs::read_dir(&dir) {
-                    for e in rd.flatten() {
-                        let p = e.path();
-                        let ok = if p.is_dir() { std::fs::remove_dir_all(&p).is_ok() } else { std::fs::remove_file(&p).is_ok() };
-                        if ok { cleared += 1; }
-                    }
+                match clear_downloads(&paths().downloads, active_downloads, &|p| crate::platform::recycle(p)) {
+                    Ok(cleared) => send_json(req, json!({ "ok": true, "cleared": cleared }), 200),
+                    Err(e) => fail(req, e, 409),
                 }
-                send_json(req, json!({ "ok": true, "cleared": cleared }), 200)
             }
         }
         "/api/downloads/delete" => {
@@ -510,14 +505,14 @@ pub fn handle(mut req: Request) {
             if p.is_empty() || !target.starts_with(&root) || !target.is_file() {
                 fail(req, String::from("That file isn't in the Downloaded folder"), 400)
             } else {
-                let lower = target.display().to_string().to_lowercase();
+                let target_s = target.display().to_string();
                 let in_editor = {
                     let e = lock(&st().ed);
-                    e.source_path.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&lower))
-                        || e.preview_path.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&lower))
+                    e.source_path.as_deref().is_some_and(|s| same_path(s, &target_s))
+                        || e.preview_path.as_deref().is_some_and(|s| same_path(s, &target_s))
                 };
-                let in_queue = queue::queued_sources().contains(&lower);
-                let in_tr = crate::transcribe::using_path(&target.display().to_string());
+                let in_queue = queue::queued_sources().iter().any(|s| same_path(s, &target_s));
+                let in_tr = crate::transcribe::using_path(&target_s);
                 if in_editor || in_queue || in_tr {
                     fail(req, String::from("That video is open in the editor, or waiting in the queue or transcription. Close it first."), 409)
                 } else {
@@ -1386,6 +1381,21 @@ fn transcripts(mut req: Request, what: &str) {
     }
 }
 
+fn clear_downloads(dir: &Path, active_downloads: bool, recycle: &dyn Fn(&Path) -> Result<(), String>) -> Result<u64, String> {
+    if active_downloads {
+        return Err("Wait for Immich downloads to finish or cancel them before clearing downloads".into());
+    }
+    let mut cleared = 0u64;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            if recycle(&e.path()).is_ok() {
+                cleared += 1;
+            }
+        }
+    }
+    Ok(cleared)
+}
+
 fn downloads_list() -> Value {
     fn walk(dir: &Path, out: &mut Vec<Value>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -1590,4 +1600,50 @@ fn save_transcript_settings(b: &Value) -> Result<Value, String> {
     }
     now.save();
     Ok(now.transcripts())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_match_even_when_one_is_canonical() {
+        let dir = std::env::temp_dir().join(format!("api-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("download.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        let normal = file.display().to_string();
+        let canonical = file.canonicalize().unwrap().display().to_string();
+        #[cfg(windows)]
+        assert_ne!(canonical.to_lowercase(), normal.to_lowercase());
+        assert!(same_path(&normal, &canonical));
+        assert!(same_path(&canonical.to_lowercase(), &normal));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clearing_downloads_refuses_while_active_and_recycles_otherwise() {
+        let root = std::env::temp_dir().join(format!("api-clear-{}", std::process::id()));
+        let dir = root.join("downloads");
+        let bin = root.join("bin");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(dir.join("asset")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(dir.join("a.mp4"), b"a").unwrap();
+        std::fs::write(dir.join("asset").join("b.mp4"), b"b").unwrap();
+        let calls = std::cell::Cell::new(0);
+        let recycle = |p: &Path| -> Result<(), String> {
+            calls.set(calls.get() + 1);
+            std::fs::rename(p, bin.join(p.file_name().unwrap())).map_err(|e| e.to_string())
+        };
+        assert!(clear_downloads(&dir, true, &recycle).is_err());
+        assert_eq!(calls.get(), 0);
+        assert!(dir.join("a.mp4").is_file() && dir.join("asset").join("b.mp4").is_file());
+        assert_eq!(clear_downloads(&dir, false, &recycle), Ok(2));
+        assert_eq!(calls.get(), 2);
+        assert!(bin.join("a.mp4").is_file() && bin.join("asset").join("b.mp4").is_file());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
