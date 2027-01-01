@@ -60,7 +60,7 @@ function qItemHTML(j) {
 // Uploaded items show their picture from Immich; click it to play.
 function qIcon(j) {
   if (j.assetId && j.uploadState === 'done')
-    return `<div class="qicon qthumb" data-act="play" data-id="${j.id}" title="Play"><img src="/immich/thumb/${esc(j.assetId)}" alt="" loading="lazy" onerror="this.remove()"><span>&#9654;</span></div>`;
+    return `<div class="qicon qthumb" data-act="play" data-id="${j.id}" title="Play"><img src="${esc(authUrl('/immich/thumb/' + encodeURIComponent(j.assetId)))}" alt="" loading="lazy" data-remove-on-error><span>&#9654;</span></div>`;
   return `<div class="qicon">${j.kind === 'clip' ? '&#9986;' : '&#9635;'}</div>`;
 }
 // An Immich-only export that hasn't reached Immich exists only in its temporary file.

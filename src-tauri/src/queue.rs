@@ -173,11 +173,14 @@ pub fn save() {
             })
         })
         .collect();
-    lock(&st().q).dirty = false;
-    let _ = write_atomic(
+    match write_atomic(
         &paths().queue,
         json!({ "jobs": list }).to_string().as_bytes(),
-    );
+    ) {
+        Ok(()) => lock(&st().q).dirty = false,
+        // leave it dirty so the saver tries again shortly; the error goes in the log
+        Err(e) => crate::util::log_error(&format!("couldn't save the queue: {e}")),
+    }
 }
 
 pub fn load() {

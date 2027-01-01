@@ -4,17 +4,104 @@ use std::path::Path;
 
 use base64::Engine;
 
+/// A fresh, unguessable secret for this run (used to authenticate the window's requests to
+/// the local servers). 256 bits from the operating system's secure random generator.
+pub fn random_token() -> String {
+    let mut buf = [0u8; 32];
+    #[cfg(windows)]
+    let ok = unsafe {
+        use windows_sys::Win32::Foundation::NTSTATUS;
+        use windows_sys::Win32::Security::Cryptography::{
+            BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        };
+        let status: NTSTATUS = BCryptGenRandom(
+            std::ptr::null_mut(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        );
+        status >= 0
+    };
+    #[cfg(not(windows))]
+    let ok = {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut buf))
+            .is_ok()
+    };
+    if !ok {
+        // The OS generator is unavailable: still never use a fixed or empty secret.
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(std::process::id().to_le_bytes());
+        if let Ok(d) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            h.update(d.as_nanos().to_le_bytes());
+        }
+        h.update((&buf as *const _ as usize).to_le_bytes());
+        buf.copy_from_slice(&h.finalize());
+    }
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Puts this process (and so every child it starts from now on: ffmpeg, ffprobe, Whisper,
+/// helper PowerShell scripts) in a Windows Job Object that kills whatever is left in it when
+/// the job handle closes. The handle stays open for the life of the app, so if Clip Creator
+/// crashes or is ended from Task Manager, Windows still closes it and no ffmpeg is left
+/// running in the background.
+#[cfg(windows)]
+pub fn keep_children_in_job() {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    // The handle is kept open until the process ends (stored as an integer because a raw
+    // HANDLE isn't Send/Sync for a static).
+    static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    if JOB.get().is_some() {
+        return;
+    }
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let set = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        let assigned = set != 0 && AssignProcessToJobObject(job, GetCurrentProcess()) != 0;
+        if assigned {
+            let _ = JOB.set(job as usize);
+        } else {
+            // e.g. already in a job that doesn't allow another one: keep the old cleanup
+            // behaviour (kill_all_children on shutdown) instead.
+            CloseHandle(job);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn keep_children_in_job() {}
+
 // ---------------------------------------------------------------------------------------------
 // API key: encrypted for the current Windows user (DPAPI), same format as the PowerShell
 // version, so its saved key still works.
 // ---------------------------------------------------------------------------------------------
 
 #[cfg(windows)]
-pub fn protect(text: &str) -> String {
+pub fn protect(text: &str) -> Result<String, String> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
     if text.is_empty() {
-        return String::new();
+        return Ok(String::new());
     }
     let mut data = text.as_bytes().to_vec();
     let input = CRYPT_INTEGER_BLOB {
@@ -38,11 +125,14 @@ pub fn protect(text: &str) -> String {
         )
     };
     if ok == 0 || out.pbData.is_null() {
-        return String::new();
+        return Err(format!(
+            "Windows couldn't encrypt the API key ({})",
+            std::io::Error::last_os_error()
+        ));
     }
     let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
     unsafe { LocalFree(out.pbData as _) };
-    base64::engine::general_purpose::STANDARD.encode(bytes)
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 #[cfg(windows)]
@@ -75,6 +165,7 @@ pub fn unprotect(b64: &str) -> String {
         )
     };
     if ok == 0 || out.pbData.is_null() {
+        crate::util::log_error("could not decrypt the saved Immich API key (Windows refused; is it from another user account?)");
         return String::new();
     }
     let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
@@ -84,14 +175,14 @@ pub fn unprotect(b64: &str) -> String {
 
 // Other systems (only used for testing): no encryption available, plain base64.
 #[cfg(not(windows))]
-pub fn protect(text: &str) -> String {
+pub fn protect(text: &str) -> Result<String, String> {
     if text.is_empty() {
-        String::new()
+        Ok(String::new())
     } else {
-        format!(
+        Ok(format!(
             "plain:{}",
             base64::engine::general_purpose::STANDARD.encode(text)
-        )
+        ))
     }
 }
 #[cfg(not(windows))]

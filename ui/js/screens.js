@@ -47,7 +47,7 @@ async function loadExtras(id) {
     if (x.id !== id) { await sleep(500); continue; }
     if (!S.strip && x.strip.state === 'done' && x.strip.n) {
       const files = Math.ceil(x.strip.n / x.strip.per), imgs = [];
-      for (let k = 0; k < files; k++) { const im = new Image(); im.onload = bgDirty; im.src = `/strip/${id}/${k}.jpg`; imgs.push(im); }
+      for (let k = 0; k < files; k++) { const im = new Image(); im.onload = bgDirty; im.src = authUrl(`/strip/${id}/${k}.jpg`); imgs.push(im); }
       S.strip = { n: x.strip.n, per: x.strip.per, imgs };
     }
     const waves = toArr(x.waves);

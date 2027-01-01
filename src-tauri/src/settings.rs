@@ -387,7 +387,9 @@ impl Cfg {
     }
     pub fn save(&self) {
         if let Ok(t) = serde_json::to_string_pretty(&self.to_json()) {
-            let _ = write_atomic(&paths().settings, t.as_bytes());
+            if let Err(e) = write_atomic(&paths().settings, t.as_bytes()) {
+                log_error(&format!("couldn't save settings: {e}"));
+            }
         }
     }
     pub fn remember_game(&mut self, game: &str) {

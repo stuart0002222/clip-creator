@@ -114,7 +114,7 @@ function chooseTrack(i, quiet) {
   }
   AU.track = i;
   if (i > 0) {
-    aud.src = MEDIA + '/media/track?n=' + i + '&id=' + encodeURIComponent(S.file ? S.file.id : '') + '&t=' + Date.now();
+    aud.src = mediaSrc('/media/track?n=' + i + '&id=' + encodeURIComponent(S.file ? S.file.id : '') + '&t=' + Date.now());
     aud.playbackRate = video.playbackRate;
     syncAudio(true);
   } else { aud.pause(); aud.removeAttribute('src'); aud.load(); }

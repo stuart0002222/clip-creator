@@ -15,7 +15,7 @@ function mpLoad(out, clip, whole, length) {
   mpStop();
   Object.assign(MP, { out, length: length || 0, video: clip, voices: whole ? 'none' : '', seq: MP.seq + 1 });
   mpa.removeAttribute('src'); mpa.load();
-  if (clip) mpv.src = `${MEDIA}/media/said?out=${encodeURIComponent(out)}&t=${Date.now()}`;
+  if (clip) mpv.src = mediaSrc(`/media/said?out=${encodeURIComponent(out)}&t=${Date.now()}`);
   else { mpv.removeAttribute('src'); mpv.load(); }
   mpNote(clip || !out ? '' : 'The video isn\'t here any more, so it can\'t be played. The words can still be corrected.');
   $('#mpSoloRow').classList.toggle('hidden', !!whole || !clip);
@@ -33,7 +33,7 @@ async function mpVoices() {
   if (seq !== MP.seq) return;
   MP.voices = note ? 'none' : 'ready';
   $('#mpSoloNote').textContent = note || 'Mutes the game while you check';
-  if (!note) mpa.src = `${MEDIA}/media/said-voices?out=${encodeURIComponent(MP.out)}&t=${Date.now()}`;
+  if (!note) mpa.src = mediaSrc(`/media/said-voices?out=${encodeURIComponent(MP.out)}&t=${Date.now()}`);
   mpApply(); mpSync(true); mpShow();
 }
 function mpApply() {

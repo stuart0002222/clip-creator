@@ -15,6 +15,25 @@ pub fn handle(mut req: Request) {
     let url = req.url().to_string();
     let path = url.split('?').next().unwrap_or("").to_string();
 
+    // Local-server security:
+    // - only requests addressed to 127.0.0.1 on our own ports are answered (no DNS rebinding)
+    // - a browser Origin, if present, must be the app's own page
+    // - the page itself needs the per-launch token; its static files are public code; every
+    //   API, media, thumbnail and Immich request needs the token (header or ?token=)
+    if !host_ok(&req) || !origin_ok(&req) {
+        return denied(req, path.starts_with("/api/"));
+    }
+    if path == "/" {
+        if !token_ok(&req, &url) {
+            return denied(req, false);
+        }
+        return serve_index(req);
+    }
+    let public = ui_file(&path).is_some() || path == "/icon.png" || path == "/favicon.ico";
+    if !public && !token_ok(&req, &url) {
+        return denied(req, path.starts_with("/api/"));
+    }
+
     if let Some(rest) = path.strip_prefix("/thumb/") {
         let id = rest.trim_end_matches(".jpg");
         if is_hex_id(id) {
@@ -363,15 +382,25 @@ pub fn handle(mut req: Request) {
         }
         "/api/settings" => {
             let b = body(&mut req);
+            let new_key = b["key"].as_str().unwrap_or("").trim().to_string();
+            let encrypted = if b["clearKey"].as_bool() == Some(true) || new_key.is_empty() {
+                None
+            } else {
+                match crate::platform::protect(&new_key) {
+                    Ok(k) => Some(k),
+                    Err(e) => {
+                        return fail(req, format!("Couldn't save the API key: {e}"), 500);
+                    }
+                }
+            };
             {
                 let mut c = lock(&st().cfg);
                 c.immich_url = b["url"].as_str().unwrap_or("").trim().to_string();
                 c.immich_album = b["album"].as_str().unwrap_or("").trim().to_string();
-                let new_key = b["key"].as_str().unwrap_or("").trim().to_string();
                 if b["clearKey"].as_bool() == Some(true) {
                     c.immich_key.clear();
-                } else if !new_key.is_empty() {
-                    c.immich_key = crate::platform::protect(&new_key);
+                } else if let Some(k) = encrypted {
+                    c.immich_key = k;
                 }
                 c.save();
             }
@@ -400,12 +429,29 @@ pub fn handle(mut req: Request) {
         }
         "/api/immich-test" => {
             let b = body(&mut req);
+            let (saved_url, saved_album, saved_key) = {
+                let c = lock(&st().cfg);
+                (c.immich_url.clone(), c.immich_album.clone(), c.immich_key.clone())
+            };
             let mut key = b["key"].as_str().unwrap_or("").trim().to_string();
+            let mut url = b["url"].as_str().unwrap_or("").trim().to_string();
+            let mut album = b["album"].as_str().unwrap_or("").trim().to_string();
             if key.is_empty() {
-                key = crate::platform::unprotect(&lock(&st().cfg).immich_key);
+                if url.is_empty() {
+                    url = saved_url.clone();
+                }
+                if album.is_empty() {
+                    album = saved_album;
+                }
+                // The saved key only ever goes to its own saved server: a request must not be
+                // able to make the app send it somewhere else by changing the address.
+                let same_server = !saved_url.is_empty()
+                    && url.trim_end_matches('/').eq_ignore_ascii_case(saved_url.trim_end_matches('/'));
+                if !same_server {
+                    return fail(req, "Enter the API key to test a different server", 400);
+                }
+                key = crate::platform::unprotect(&saved_key);
             }
-            let url = b["url"].as_str().unwrap_or("").to_string();
-            let album = b["album"].as_str().unwrap_or("").to_string();
             send_json(req, crate::immich::test(&url, &key, &album), 200)
         }
         "/api/window" => {
@@ -544,6 +590,8 @@ fn immich_media(req: Request, id: &str, what: crate::immich::Media) {
             "max-age=86400"
         },
     ));
+    headers.push(header("X-Content-Type-Options", "nosniff"));
+    headers.push(header("Referrer-Policy", "no-referrer"));
     let len = r.content_length().map(|n| n as usize);
     let resp = Response::new(StatusCode(code), headers, r, len, None);
     let _ = req.respond(resp);

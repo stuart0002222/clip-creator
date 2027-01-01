@@ -71,8 +71,11 @@ pub fn thumb_worker() {
 }
 
 pub fn history_map() -> HashMap<String, (i64, bool, bool)> {
-    let p = &paths().history;
-    let stamp = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let files = history_read_paths();
+    let stamp = files
+        .iter()
+        .filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        .max();
     let mut c = lock(&st().caches);
     if stamp.is_none() {
         return HashMap::new();
@@ -81,27 +84,29 @@ pub fn history_map() -> HashMap<String, (i64, bool, bool)> {
         return c.hist.clone();
     }
     let mut map: HashMap<String, (i64, bool, bool)> = HashMap::new();
-    if let Ok(t) = std::fs::read_to_string(p) {
-        for line in t.lines() {
-            let line = line.trim().trim_start_matches('\u{feff}');
-            if line.is_empty() {
-                continue;
-            }
-            let Ok(e) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            let key = e["source"].as_str().unwrap_or("").to_lowercase();
-            if key.is_empty() {
-                continue;
-            }
-            let ent = map.entry(key).or_insert((0, false, false));
-            match e["action"].as_str() {
-                Some("clip") => ent.0 += 1,
-                Some("whole") => ent.1 = true,
-                _ => {}
-            }
-            if matches!(e["uploaded"].as_str(), Some("uploaded") | Some("duplicate")) {
-                ent.2 = true;
+    for p in &files {
+        if let Ok(t) = std::fs::read_to_string(p) {
+            for line in t.lines() {
+                let line = line.trim().trim_start_matches('\u{feff}');
+                if line.is_empty() {
+                    continue;
+                }
+                let Ok(e) = serde_json::from_str::<Value>(line) else {
+                    continue;
+                };
+                let key = e["source"].as_str().unwrap_or("").to_lowercase();
+                if key.is_empty() {
+                    continue;
+                }
+                let ent = map.entry(key).or_insert((0, false, false));
+                match e["action"].as_str() {
+                    Some("clip") => ent.0 += 1,
+                    Some("whole") => ent.1 = true,
+                    _ => {}
+                }
+                if matches!(e["uploaded"].as_str(), Some("uploaded") | Some("duplicate")) {
+                    ent.2 = true;
+                }
             }
         }
     }

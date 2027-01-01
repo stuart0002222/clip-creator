@@ -68,7 +68,7 @@ async function voNext() {
     catch (e) { if (seq === VO.seq) { flash(e.message, 'err'); voStop(); } return; }
     if (seq !== VO.seq) return;
   }
-  voAudio.src = `${MEDIA}/media/voice?${now.line ? '' : `id=${encodeURIComponent(now.key)}&`}t=${Date.now()}`;
+  voAudio.src = mediaSrc(`/media/voice?${now.line ? '' : `id=${encodeURIComponent(now.key)}&`}t=${Date.now()}`);
   voAudio.volume = AU.vol || 1;
   voAudio.play().catch(() => { if (seq === VO.seq) { flash("The sample couldn't be played.", 'err'); voStop(); } });
 }

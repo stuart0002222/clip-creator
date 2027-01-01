@@ -373,6 +373,6 @@ $('#trTracks').addEventListener('click', async e => {
   $(`[data-peak="${n}"]`).textContent = r.peak < -50 ? 'Silent in this part' : '';
   if (TR.listening !== n) return;
   b.innerHTML = '&#9632; Stop';
-  const a = $('#trAudio'); a.src = `${MEDIA}/media/listen?track=${n}&t=${Date.now()}`; a.volume = AU.vol || 1; a.play().catch(() => {});
+  const a = $('#trAudio'); a.src = mediaSrc(`/media/listen?track=${n}&t=${Date.now()}`); a.volume = AU.vol || 1; a.play().catch(() => {});
 });
 $('#trAudio').addEventListener('ended', trStop);
