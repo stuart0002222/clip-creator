@@ -146,6 +146,7 @@ function showScreen(name) {
   app.classList.toggle('edmode', name === 'editor');
   $('#tabQueue').classList.toggle('active', name === 'queue');
   $('#tabTr').classList.toggle('active', name === 'transcripts');
+  $('#tabVo').classList.toggle('active', false);   // svView marks the active one when it's the transcript screen
   if (name === 'queue') { renderQueue(); pollQueueSoon(0); }
   if (typeof QS !== 'undefined') updateQueueChips();
   $('#secPanel').classList.toggle('hidden', name !== 'editor');
@@ -162,7 +163,8 @@ function showScreen(name) {
 }
 $('#tabLib').onclick = () => { if (UI.screen === 'editor') leaveEditor(); else if (UI.screen !== 'library') { showScreen('library'); loadFiles(true); } };
 $('#tabQueue').onclick = () => showScreen('queue');
-$('#tabTr').onclick = () => showScreen('transcripts');
+$('#tabTr').onclick = () => { showScreen('transcripts'); svView('list'); };
+$('#tabVo').onclick = () => { showScreen('transcripts'); svView('voices'); };
 $('#queueChip').onclick = () => showScreen($('#queueChip').dataset.to);
 $('#tabEd').onclick = () => { if (S.file) showScreen('editor'); };
 $('#backLib').onclick = () => leaveEditor();

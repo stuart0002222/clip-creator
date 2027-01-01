@@ -6,7 +6,7 @@
 // heard: the samples that were started (nobody has to sit through to the end), so a voice isn't named without listening to it.
 // offers: the toasts that asked whether a line may be a sample.
 // open: whose samples are showing. playing: what's to be played, the first of it now.
-const VO = { view: null, sig: '', timer: 0, heard: new Set(), open: '', playing: [], seq: 0, again: 0, only: '', box: '', offers: [] };
+const VO = { view: null, sig: '', timer: 0, heard: new Set(), open: '', playing: [], seq: 0, again: 0, only: '', q: '', sel: '', box: '', offers: [] };
 const VO_KINDS = ['talking', 'laughing', 'shouting'];
 const voAll = () => VO.view ? toArr(VO.view.voices) : [];
 const voPeople = () => voAll().filter(v => v.name).sort((a, b) => a.name.localeCompare(b.name));
@@ -26,7 +26,7 @@ async function pollVoices() {
   if (sig === VO.sig) return;
   VO.sig = sig;
   const n = voNew().length;
-  $('#voCount').textContent = n || '';
+  const vc = $('#voCount'); if (vc) { vc.textContent = n || ''; vc.classList.toggle('hidden', !n); }
   renderVoices(); renderCkVoices(); renderVoiceBox();
   svRender();
 }
@@ -103,15 +103,72 @@ function voNewHTML(v) {
 }
 
 // ---------- the Voices view ----------
+function voNewCardHTML(v) {
+  const clips = toArr(v.clips), samples = toArr(v.samples), heard = voHeard(v), need = voNeeded(v), ready = heard >= need, dis = ready ? '' : ' disabled';
+  const names = [...new Set([...voPeople().map(p => p.name), ...ckFriends()])], first = v.like && names.includes(v.like) ? [v.like] : [];
+  const chip = n => `<button data-v="is" data-name="${esc(n)}"${dis}><span class="ckdot" style="background:${ckColor(n)}"></span>${n === v.like ? `Maybe ${esc(n)}` : esc(n)}</button>`;
+  return `<div class="vocard vonew" data-voice="${esc(v.id)}">` +
+    `<div class="vohead"><span class="voavatar big" style="--c:var(--accent)">?</span><div><h2>Who is this?</h2><div class="muted small">${clips.length > 1 ? `Heard in ${clips.length} clips` : esc(clips[0] || 'Their voice')}${v.like ? ` · sounds like ${esc(v.like)}` : ''}</div></div><span class="voprogress${ready ? ' ok' : ''}">Heard ${heard} of ${need}</span></div>` +
+    `<div class="vosamplesbig">${samples.map((s, i) => `<button class="vosamplebtn${VO.heard.has(s.id) ? ' heard' : ''}" data-vplay="${esc(s.id)}" title="From ${esc(s.clip || '')}">&#9654; Sample ${i + 1} <span class="muted">${voSecs(s.secs)}</span>${VO.heard.has(s.id) ? ' &#10003;' : ''}</button>`).join('')}${samples.length > 1 ? '<button class="pillbtn" data-v="all">Play all</button>' : ''}</div>` +
+    (ready ? '' : `<div class="muted small">Play ${need === 1 ? 'the sample' : heard ? 'one more sample' : 'two of the samples'} to switch on Save. They should all be the same person.</div>`) +
+    (names.length ? `<div class="vchips">${[...first, ...names.filter(n => !first.includes(n))].map(chip).join('')}</div>` : '') +
+    `<form class="vname"><input type="text" id="vn-${esc(v.id)}" class="vinput" maxlength="40" autocomplete="off" spellcheck="false" placeholder="${names.length ? 'Or type a new name' : 'Type a name'}" aria-label="Name"><button class="primary"${dis}>Save</button></form>` +
+    `<div class="vonewfoot"><button class="linkbtn" data-v="skip">${v.skipped ? 'Unskip this voice' : 'Skip: don\'t ask again'}</button><span class="muted small">${v.skipped ? 'Skipped voices stay here until you name them or unskip them.' : 'You can still name it later, under Skipped.'}</span></div></div>`;
+}
 function voPersonHTML(v) {
-  const open = VO.open === v.id, samples = toArr(v.samples), n = samples.length;
-  const btn = (act, label, title, cls) => `<button class="icon ${cls || ''}" data-v="${act}"${title ? ` title="${title}"` : ''}>${label}</button>`;
-  const rows = !open ? '' : `<div class="vrows">${samples.map(s => `<div class="vrow"><button class="icon" data-vplay="${s.id}">&#9654; ${voSecs(s.secs)}</button>` +
-    `<select data-v="kind" data-s="${s.id}" title="What kind of sample is this?">${VO_KINDS.map(k => `<option${k === s.kind ? ' selected' : ''}>${k}</option>`).join('')}</select>` +
-    `<span class="muted small" title="${esc(s.model)}">${esc(s.clip)}</span><button class="icon ghost" data-v="sample" data-s="${s.id}">Move or delete</button></div>`).join('')}` +
-    `<div class="muted small">Samples are compared with ${esc(v.model || '')}. A few different ones work best: normal talking, laughing, shouting.</div></div>`;
-  return `<div class="vcard" data-voice="${v.id}"><div class="vhead"><span class="ckdot" style="background:${ckColor(v.name)}"></span><b>${esc(v.name)}</b><button class="linkbtn" data-v="open">${n} sample${n === 1 ? '' : 's'} ${open ? '&#9652;' : '&#9662;'}</button></div>` +
-    `<div class="vbtns">${n ? btn('all', '&#9654; Play') : ''}${btn('find', 'Find their lines', 'Everything they said, in every clip and recording')}${btn('rename', 'Rename')}${voPeople().length > 1 ? btn('merge', 'Merge&hellip;', 'The same person as somebody else in this list') : ''}${btn('record', 'Re-record&hellip;', 'Pick new samples from your clips')}${btn('delete', 'Delete', '', 'danger')}</div>${rows}</div>`;
+  const samples = toArr(v.samples), n = samples.length, clips = new Set(samples.map(s => s.clip).filter(Boolean));
+  const rows = samples.map((s, i) => `<div class="vosamplerow"><button class="vosamplebtn small" data-vplay="${esc(s.id)}" title="Play this sample">&#9654; ${voSecs(s.secs)}</button>` +
+    `<select data-v="kind" data-s="${esc(s.id)}" title="What kind of sample is this?" aria-label="What kind of sample is this?">${VO_KINDS.map(k => `<option${k === s.kind ? ' selected' : ''}>${k}</option>`).join('')}</select>` +
+    `<span class="voclip muted small" title="${esc(s.clip || '')}">${esc(s.clip || 'From a clip')}</span>` +
+    `<button class="icon ghost" data-v="sample" data-s="${esc(s.id)}" title="Move or delete this sample" aria-label="Move or delete sample ${i + 1}">&#8943;</button></div>`).join('');
+  return `<div class="vocard voperson" data-voice="${esc(v.id)}">` +
+    `<div class="vohead"><span class="voavatar big" style="--c:${ckColor(v.name)}">${esc(((v.name || '?').trim().charAt(0) || '?').toUpperCase())}</span><div><h2>${esc(v.name)}</h2><div class="muted small">${n} sample${n === 1 ? '' : 's'}${clips.size ? ` from ${clips.size} clip${clips.size === 1 ? '' : 's'}` : ''} · compared with ${esc(v.model || '')}</div></div>` +
+    `<div class="voheadactions"><button class="pillbtn" data-v="all"${n ? '' : ' disabled'}>&#9654; Play all</button><button class="pillbtn" data-v="find" title="Everything they said, in every clip and recording">Find their lines</button><button class="round" data-v="menu" title="More" aria-label="More">&#8943;</button></div></div>` +
+    `<div class="vopanel">${n ? `<div class="vosamplerows">${rows}</div>` : `<div class="ckempty">No samples yet. Re-record samples from lines ${esc(v.name)} said in your clips.</div>`}<div class="muted small">A few different samples work best: normal talking, laughing, shouting. Samples are compared with ${esc(v.model || '')}.</div></div></div>`;
+}
+function voRowHTML(v) {
+  const named = !!v.name, n = toArr(v.samples).length, clips = toArr(v.clips);
+  const label = named ? v.name : (v.skipped ? 'Skipped voice' : 'New voice');
+  const sub = named ? `${n} sample${n === 1 ? '' : 's'}${clips.length ? ` · ${clips.length} clip${clips.length === 1 ? '' : 's'}` : ''}` : (v.skipped ? 'Name it if you recognise the voice' : `${n} sample${n === 1 ? '' : 's'} · needs a name`);
+  return `<button class="vorow${named ? '' : ' new'}${v.skipped ? ' skipped' : ''}${VO.sel === v.id ? ' on' : ''}" data-vsel="${esc(v.id)}"><span class="voavatar" style="--c:${named ? ckColor(v.name) : 'var(--accent)'}">${named ? esc(((v.name.trim().charAt(0)) || '?').toUpperCase()) : '?'}</span><span class="voname"><b>${esc(label)}</b><span>${esc(sub)}</span></span>${named ? `<span class="vobadge" title="Samples">${n}</span>` : (v.like ? `<span class="volike" title="Sounds like ${esc(v.like)}">~${esc(v.like)}</span>` : '')}</button>`;
+}
+function voLeftHTML(fresh, people, skipped) {
+  const q = (VO.q || '').trim().toLowerCase();
+  const match = s => !q || s.toLowerCase().includes(q);
+  const f = fresh.filter(v => match('new voice ' + (v.like || '')));
+  const p = people.filter(v => match(v.name || ''));
+  const k = skipped.filter(v => match('skipped voice ' + (v.like || '')));
+  let h = `<label class="searchbox vsearch"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" id="voQ" placeholder="Search people" value="${esc(VO.q || '')}" autocomplete="off" spellcheck="false" aria-label="Search people"></label>`;
+  if (f.length) h += `<div class="vosection"><div class="votitle2">Needs a name<span class="cnt">${f.length}</span></div><div class="vorows">${f.map(voRowHTML).join('')}</div></div>`;
+  if (p.length) h += `<div class="vosection"><div class="votitle2">People<span class="cnt">${p.length}</span></div><div class="vorows">${p.map(voRowHTML).join('')}</div></div>`;
+  if (k.length) h += `<details class="vskipped"${VO.skipOpen ? ' open' : ''}><summary>Skipped (${k.length})</summary><div class="vorows">${k.map(voRowHTML).join('')}</div></details>`;
+  if (q && !f.length && !p.length && !k.length) h += `<div class="ckempty svempty"><div class="svemptyart">?</div><b>No matches</b><span>No voices or people match “${esc(VO.q.trim())}”.</span></div>`;
+  return h;
+}
+function voStageHTML(sel) {
+  const setup = voSetupHTML();
+  let h = '';
+  if (setup) h += `<div class="vopanel">${setup}</div>`;
+  if (sel) h += sel.name ? voPersonHTML(sel) : voNewCardHTML(sel);
+  else if (!setup) h += `<div class="ckempty svempty"><div class="svemptyart">&#9835;</div><b>No voices yet</b><span>They show up here after a clip with other people in it is transcribed. For a clip that already has a transcript, use Add videos: only the voices are done then.</span><button class="pillbtn" data-v="add-videos">Add videos</button></div>`;
+  return h;
+}
+function voInspectHTML(sel) {
+  const v = VO.view;
+  let h = '';
+  if (sel) {
+    if (sel.name) {
+      const n = toArr(sel.samples).length;
+      h += `<div class="vopanel votips"><div class="svtiplabel">About ${esc(sel.name)}</div><ul><li>${n} sample${n === 1 ? '' : 's'} saved for recognising ${esc(sel.name)}.</li><li>New clips get the name automatically once they are transcribed.</li><li>Rename, merge or re-record from the &#8943; menu.</li></ul></div>`;
+    } else {
+      h += `<div class="vopanel votips"><div class="svtiplabel">Naming a voice</div><ul><li>Listen to at least ${voNeeded(sel)} sample${voNeeded(sel) === 1 ? '' : 's'} before saving.</li><li>All the samples should be the same person.</li><li>Pick a suggested name or type a new one.</li></ul></div>`;
+    }
+  }
+  if (v.on && v.ready) {
+    h += `<div class="vopanel"><div class="svtiplabel">Earlier clips</div>${v.again ? '<span class="muted small">Updating the names in your transcripts…</span>' : '<span class="muted small">Re-runs speaker matching on earlier clips using the samples you have now. Names you gave by hand and words you corrected stay as they are.</span><button class="pillbtn" data-v="again">Check earlier clips again</button>'}</div>`;
+    h += `<div class="vopanel">${voTestHTML()}</div>`;
+  }
+  return h;
 }
 function voSetupHTML() {
   const v = VO.view;
@@ -142,30 +199,29 @@ function voTestHTML() {
 function renderVoices() {
   const box = $('#voList');
   if (!VO.view || UI.screen !== 'transcripts' || SV.view !== 'voices') return;
-  const fresh = voNew(), people = voPeople(), skipped = voAll().filter(v => !v.name && v.skipped), v = VO.view;
-  const head = (t, more) => `<div class="vtitle">${t}${more || ''}</div>`;
-  let h = voSetupHTML();
-  if (VO.only) fresh.sort((a, b) => toArr(b.seen).includes(VO.only) - toArr(a.seen).includes(VO.only));
-  if (fresh.length) h += head('Who is this?') + `<div class="vgrid">${fresh.map(voNewHTML).join('')}</div>`;
-  if (people.length) h += head('People', v.again ? '<span class="muted small">Updating the names in your transcripts…</span>'
-    : '<button class="linkbtn" data-v="again" title="Works out the names in the clips so far again. Names you gave by hand and words you corrected stay as they are.">Check earlier clips again</button>') +
-    `<div class="vgrid">${people.map(voPersonHTML).join('')}</div>`;
-  if (!fresh.length && !people.length && v.on && v.ready) h += '<div class="qempty">No voices yet.<br>They show up here after a clip with other people in it is transcribed.<br>For a clip that already has a transcript, use Add videos at the top: only the voices are done then.</div>';
-  if (skipped.length) h += `<details class="vskipped"${VO.skipOpen ? ' open' : ''}><summary>Skipped (${skipped.length})</summary><div class="vgrid">${skipped.map(voNewHTML).join('')}</div></details>`;
-  if (v.ready) h += voTestHTML();
+  const fresh = voNew(), people = voPeople(), skipped = voAll().filter(v => !v.name && v.skipped), all = voAll();
+  if (!VO.sel || !all.some(v => v.id === VO.sel)) VO.sel = (fresh[0] || people[0] || skipped[0] || {}).id || '';
+  const sel = all.find(v => v.id === VO.sel) || null;
+  const h = `<div class="vomain"><aside class="voleft" data-vscroll="left">${voLeftHTML(fresh, people, skipped)}</aside><section class="vostage" data-vscroll="stage">${voStageHTML(sel)}</section><aside class="voinspect" data-vscroll="inspect">${voInspectHTML(sel)}</aside></div>`;
   voFill(box, h);
 }
-// Replaces the HTML without losing a name that's being typed.
+// Replaces the HTML without losing a name that's being typed, the search text, or where the lists were scrolled.
 function voFill(box, h) {
   if (box.dataset.html === h) { voMarks(); return; }
-  const typed = [...box.querySelectorAll('.vinput')].filter(i => i.value).map(i => [i.id, i.value]);
-  const at = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null, sel = at && at.classList.contains('vinput') ? [at.selectionStart, at.selectionEnd] : null;
-  const top = box.scrollTop, find = id => box.querySelector(`[id="${CSS.escape(id)}"]`);
+  const typed = [...box.querySelectorAll('.vinput, #voQ')].filter(i => i.value).map(i => [i.id, i.value]);
+  const at = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null;
+  const sel = at && at.tagName === 'INPUT' && at.selectionStart !== null ? [at.selectionStart, at.selectionEnd] : null;
+  const find = id => box.querySelector(`[id="${CSS.escape(id)}"]`);
   // an open list would close under the mouse
   if (at && at.tagName === 'SELECT' && CSS.supports('selector(:open)') && at.matches(':open')) return;
+  const scrolls = {};
+  box.querySelectorAll('[data-vscroll]').forEach(el => { scrolls[el.dataset.vscroll] = el.scrollTop; });
+  const top = box.scrollTop;
   box.dataset.html = h; box.innerHTML = h; box.scrollTop = top;
+  box.querySelectorAll('[data-vscroll]').forEach(el => { if (scrolls[el.dataset.vscroll] != null) el.scrollTop = scrolls[el.dataset.vscroll]; });
   for (const [id, value] of typed) { const i = find(id); if (i) i.value = value; }
-  if (sel) { const i = find(at.id); if (i) { i.focus(); i.setSelectionRange(...sel); } }
+  if (at && at.id) { const i = find(at.id); if (i) { i.focus(); if (sel && i.setSelectionRange) { try { i.setSelectionRange(...sel); } catch (err) {} } } }
+  else if (at && at.dataset && at.dataset.vsel) { const row = box.querySelector(`[data-vsel="${CSS.escape(at.dataset.vsel)}"]`); if (row) row.focus(); }
   voMarks();
 }
 
@@ -180,7 +236,11 @@ function renderCkVoices() {
 // ---------- what the buttons do ----------
 async function voName(id, name) {
   const r = await voDo('name', { id, name });
-  if (r) { voStop(); await voTrSettings(); toast(`Saved as ${esc(r.name)}. Their lines get the name, in earlier clips as well.`, { kind: 'ok' }); }
+  if (r) {
+    const next = voNew().find(v => v.id !== id);
+    if (next) { VO.sel = next.id; renderVoices(); }
+    voStop(); await voTrSettings(); toast(`Saved as ${esc(r.name)}. Their lines get the name, in earlier clips as well.`, { kind: 'ok' });
+  }
 }
 // names are in the transcript checker's list as well
 async function voTrSettings() { try { cfg.transcripts = await api('/api/tr/settings', {}); } catch (e) { } if (CK.edit < 0) renderChecker(); svSearch(0); }
@@ -225,7 +285,13 @@ async function voRecord(v) {
 }
 const VO_ACTIONS = {
   all: v => { if (VO.playing.length > 1) voStop(); else voPlay(voSamples(v)); },
-  skip: async v => { if (v.skipped) { await voDo('skip', { id: v.id, skipped: false }); return; } if (await voDo('skip', { id: v.id })) toast('Skipped. You won\'t be asked about this voice again.', { action: 'Undo', onAction: () => voDo('skip', { id: v.id, skipped: false }) }); },
+  skip: async v => {
+    if (v.skipped) { await voDo('skip', { id: v.id, skipped: false }); return; }
+    if (await voDo('skip', { id: v.id })) {
+      if (VO.sel === v.id) { const next = voNew().find(x => x.id !== v.id); VO.sel = next ? next.id : ''; renderVoices(); }
+      toast('Skipped. You won\'t be asked about this voice again.', { action: 'Undo', onAction: () => voDo('skip', { id: v.id, skipped: false }) });
+    }
+  },
   is: (v, b) => voName(v.id, b.dataset.name),
   sample: (v, b) => voSampleMenu(b, v, b.dataset.s),
   open: v => { VO.open = VO.open === v.id ? '' : v.id; renderVoices(); },
@@ -240,13 +306,28 @@ const VO_ACTIONS = {
   },
   record: voRecord,
   delete: async v => { if (await confirmBox(`Delete ${v.name}?`, `${esc(v.name)}'s samples are deleted and later clips won't recognise them. Lines that already have the name keep it. This can't be undone.`, 'Delete') && await voDo('delete', { id: v.id })) voTrSettings(); },
+  menu: (v, b) => {
+    const r = b.getBoundingClientRect();
+    openMenu(r.right - 220, r.bottom + 4, [
+      { head: v.name },
+      { icon: '&#9998;', label: 'Rename…', run: () => VO_ACTIONS.rename(v) },
+      ...(voPeople().length > 1 ? [{ icon: '&#8644;', label: 'Merge with someone…', run: () => VO_ACTIONS.merge(v, b) }] : []),
+      { icon: '&#8635;', label: 'Re-record samples…', run: () => VO_ACTIONS.record(v) },
+      'sep',
+      { icon: '&#128465;', label: 'Delete person…', danger: true, run: () => VO_ACTIONS.delete(v) },
+    ]);
+  },
 };
+
 async function voClick(e) {
   const p = e.target.closest('[data-vplay]');
   if (p) { voPlay([{ key: p.dataset.vplay }]); return; }
+  const row = e.target.closest('[data-vsel]');
+  if (row) { VO.sel = row.dataset.vsel; VO.open = ''; renderVoices(); return; }
   const b = e.target.closest('button[data-v]'); if (!b) return;
   const card = b.closest('[data-voice]'), v = card && voAll().find(x => x.id === card.dataset.voice), act = b.dataset.v;
   if (v) { VO_ACTIONS[act](v, b); return; }
+  if (act === 'add-videos') { b.blur(); $('#svAdd').click(); return; }
   if (act === 'on') { try { cfg.transcripts = await api('/api/tr/settings', { voices: true }); } catch (err) { flash(err.message, 'err'); } pollVoicesSoon(0); }
   else if (act === 'later') { VO.asking = ''; voStop(); renderCkVoices(); }
   else if (act === 'who') { VO.asking = CK.out; renderCkVoices(); }
@@ -264,6 +345,7 @@ for (const s of ['#voList', '#ckVoices']) $(s).addEventListener('submit', e => {
   if (name) voName(card.dataset.voice, name);
 });
 $('#voList').addEventListener('change', e => { if (e.target.dataset.v === 'kind') voDo('sort-sample', { sample: e.target.dataset.s, kind: e.target.value }); });
+$('#voList').addEventListener('input', e => { if (e.target.id === 'voQ') { VO.q = e.target.value; renderVoices(); } });
 $('#voList').addEventListener('toggle', e => { if (e.target.classList.contains('vtest')) VO.testOpen = e.target.open; else if (e.target.classList.contains('vskipped')) VO.skipOpen = e.target.open; }, true);
 
 // ---------- learning from a corrected name ----------

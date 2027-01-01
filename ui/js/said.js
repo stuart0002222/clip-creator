@@ -76,11 +76,29 @@ function svRender() {
   svFill('#svRows', searching ? svHitsHTML() : svRowsHTML(svRows(all)));
   svPane(all);
 }
+function svBadgeHTML(r) {
+  const b = { check: ['To check', 'check'], checked: ['Checked', 'checked'], working: ['Working', 'working'], waiting: ['Waiting', 'waiting'], failed: ['Failed', 'failed'], canceled: ['Canceled', 'canceled'], there: ['', ''] }[r.state];
+  if (b && b[0]) return `<span class="svchip ${b[1]}">${b[0]}</span>`;
+  return r.whole ? '<span class="svchip whole">Recording</span>' : '';
+}
+function svThumbHTML(r) {
+  const id = r.item && r.item.id, icon = r.whole ? '&#9635;' : '&#9986;';
+  const img = id ? `<span class="svthumbimg" style="background-image:url('${esc(authUrl('/thumb/' + id + '.jpg'))}')"></span>` : '';
+  const len = r.item && r.item.length ? `<span class="svlen">${fmt(r.item.length, 0)}</span>` : '';
+  return `<span class="svthumb"><span class="svthumbico">${icon}</span>${img}${svBadgeHTML(r)}${len}</span>`;
+}
+function svEmptyHTML(art, title, text, act, btn) {
+  return `<div class="ckempty svempty"><div class="svemptyart">${art}</div><b>${title}</b><span>${text}</span>${act ? `<button class="pillbtn" data-svempty="${act}">${btn}</button>` : ''}</div>`;
+}
 function svRowsHTML(rows) {
   if (!SV.loaded) return '<div class="ckempty">Reading your transcripts…</div>';
-  const none = { check: 'Nothing left to check.<br>New clips show up here after you export them.', clips: 'No clips with a transcript yet.<br>Switch on automatic transcripts beside the export button, or press Add videos.', recordings: 'No whole recordings yet.<br>Add them with Add videos, and you can search everything that was said in them.' };
-  const h = rows.map(r => `<button class="svrow ${r.state}${svSame(r.out, SV.sel) ? ' on' : ''}" data-out="${esc(r.out)}"><span class="svdot"></span><span class="svname"><b>${esc(svStem(r.name))}</b><span>${esc(svStatus(r))}</span></span>` +
-    `${r.item && r.item.length ? `<span class="svlen">${fmt(r.item.length, 0)}</span>` : ''}</button>`).join('') || `<div class="ckempty">${none[SV.filter]}</div>`;
+  const none = {
+    check: ['&#10003;', 'Nothing left to check', 'New clips show up here after you export them.', 'clips', 'See all clips'],
+    clips: ['&#9986;', 'No clips with a transcript yet', 'Switch on automatic transcripts beside the export button, or add videos to transcribe.', 'add', 'Add videos'],
+    recordings: ['&#9635;', 'No whole recordings yet', 'Add whole recordings and you can search everything that was said in them.', 'add', 'Add videos'],
+  }[SV.filter];
+  const empty = svEmptyHTML(...none);
+  const h = rows.map(r => `<button class="svrow ${r.state}${svSame(r.out, SV.sel) ? ' on' : ''}" data-out="${esc(r.out)}">${svThumbHTML(r)}<span class="svname"><b>${esc(svStem(r.name))}</b><span>${esc(svStatus(r))}</span></span></button>`).join('') || empty;
   return h + (SV.unread ? `<div class="muted small svmore">Still reading ${SV.unread} more…</div>` : '');
 }
 function svHitsHTML() {
@@ -89,17 +107,19 @@ function svHitsHTML() {
   const h = SV.hits.map((x, i) => {
     const who = x.role === 'mic' ? 'You' : x.speaker && x.speaker !== 'unsure' ? x.speaker : 'Unsure';
     return `<button class="svhit${SV.at && svSame(x.out, SV.sel) && SV.at.at === x.start && SV.at.role === x.role ? ' on' : ''}" data-hit="${i}"><span class="svfrom"><b${x.role === 'mic' || who === 'Unsure' ? '' : ` style="color:${ckColor(who)}"`}>${esc(who)}</b><span>${x.whole ? 'Recording ' : ''}${esc(svStem(x.name))}</span><span class="svlen">${fmt(x.start, 0)}</span></span><span class="svsaid">${ckMark(x.text, pattern)}</span></button>`;
-  }).join('') || '<div class="ckempty">Nobody said that, as far as the transcripts know.</div>';
+  }).join('') || svEmptyHTML('?', 'No matches', 'Nobody said that, as far as the transcripts know.', 'clear', 'Clear search');
   const n = { '': SV.found.clips + SV.found.recordings, clips: SV.found.clips, recordings: SV.found.recordings }[SV.kind];
   return h + (n > SV.hits.length ? `<div class="muted small svmore">These are the newest ${SV.hits.length} of ${n}. Add another word to find the rest.</div>` : '') + (SV.unread ? `<div class="muted small svmore">Still reading ${SV.unread} transcripts, so there may be more.</div>` : '');
 }
 
 // ---------- the one that's showing ----------
 function svPane(all = svAllRows()) {
-  let r = all.find(x => svSame(x.out, SV.sel));
-  if (!r && !svSearching()) { r = svRows(all)[0]; SV.sel = r ? r.out : ''; if (r) { svRender(); return; } }
+  const rows = svSearching() ? all : svRows(all);
+  let r = rows.find(x => svSame(x.out, SV.sel));
+  if (!r && !svSearching()) { r = rows[0]; SV.sel = r ? r.out : ''; if (r) { svRender(); return; } }
   const ready = !!r && r.ready;
   $('#svHead').classList.toggle('hidden', !r); $('#svBody').classList.toggle('hidden', !ready); $('#svWait').classList.toggle('hidden', ready);
+  for (const id of ['#svInspectEmpty', '#svTips']) { const el = $(id); if (el) el.classList.toggle('hidden', !!r); }
   if (!CS.open) {
     ckHost('#svLines', '#svPlayer');
     if (ready) { if (!svSame(CK.out, r.out)) ckOpen(r.out, SV.at || {}); } else if (CK.out) ckOpen('');
@@ -128,7 +148,7 @@ function svHead(r = svRow()) {
   const warn = [j && j.state === 'done' && j.note ? `<span class="qwarn">Check it: ${esc(j.note)}.</span>` : '', j && j.noVoices ? '<span class="qwarn">Who\'s talking couldn\'t be worked out.</span> <button class="linkbtn" data-sv="voicesAgain">Find speakers again</button>' : ''].filter(Boolean).join(' ');
   const main = !r.ready ? '' : r.whole ? `<button class="primary pillbtn" data-sv="cut" title="Opens the recording in the editor, at the place the player is at"${CK.video && svSame(CK.out, r.out) ? '' : ' disabled'}>${svSvg('cut')}Cut a clip from here</button>`
     : r.state === 'checked' || r.state === 'working' || r.state === 'waiting' ? '' : `<button class="primary pillbtn" data-sv="done" title="Mark as checked (Ctrl + Enter)">${svSvg('tick')}Mark as checked</button>`;
-  svFill('#svHead', `<div class="svtitle"><h2>${esc(svStem(r.name))}</h2><div class="muted small">${esc(svSubtitle(r))}</div>${warn ? `<div class="small">${warn}</div>` : ''}</div>${main}<button class="round" data-sv="more" title="More" aria-label="More">${svSvg('more', 18)}</button>`);
+  svFill('#svHead', `<div class="svheadtop"><div class="svtitle"><h2>${esc(svStem(r.name))}</h2><div class="muted small">${esc(svSubtitle(r))}</div></div><button class="round" data-sv="more" title="More" aria-label="More">${svSvg('more', 18)}</button></div>${warn ? `<div class="svwarn small">${warn}</div>` : ''}${main ? `<div class="svactions">${main}</div>` : ''}`);
 }
 // a word was corrected: the counts beside it change
 function svCounted() { if (UI.screen === 'transcripts' && !CS.open) svRender(); }
@@ -193,15 +213,75 @@ $('#svQ').addEventListener('keydown', e => {
 // "Find their lines", from Voices
 function svFind(name) { $('#svQ').value = SV.q = CK.find = ''; SV.who = name; SV.kind = ''; SV.hits = null; svView('list'); svSearch(0); }
 
+// ---------- the transcribe queue, kept inside the Transcripts section ----------
+function renderTrQueue() {
+  const box = $('#trQueue');
+  if (!box) return;
+  const v = TR.view || {}, wh = v.whisper || {};
+  const active = toArr(TR.jobs).filter(trActive);
+  const installing = !!wh.installing;
+  box.classList.toggle('hidden', !active.length && !installing);
+  if (!active.length && !installing) return;
+  const working = active.filter(j => j.state === 'working').length;
+  $('#trqSum').textContent = [installing ? 'setting up Whisper' : '', working ? `${working} transcribing` : '', active.length - working ? `${active.length - working} waiting` : ''].filter(Boolean).join(' · ');
+  const pct = p => Math.max(0, Math.min(100, Math.round((p || 0) * 100)));
+  const install = installing ? `<div class="trqitem working"><div class="trqtop"><b>Installing Whisper</b><span>${esc(wh.phase || 'Getting ready')}${wh.progress >= 0 ? ` · ${pct(wh.progress)}%` : ''}</span></div><div class="bar"><div style="width:${pct(wh.progress)}%"></div></div></div>` : '';
+  const items = active.map(j => {
+    const isWork = j.state === 'working', n = pct(j.progress);
+    const sub = isWork ? `${j.phase || 'Transcribing'} · ${n}%` : trWaits(j);
+    const canNow = !isWork && !j.now && v.ready;
+    return `<div class="trqitem${isWork ? ' working' : ''}"${j.out ? ` data-qout="${esc(j.out)}" tabindex="0" role="button"` : ''} data-qid="${esc(j.id)}" title="${esc(j.name || '')}">` +
+      `<div class="trqtop"><b>${esc(svStem(j.name || 'Transcript'))}</b><span>${esc(sub)}</span></div>` +
+      (isWork ? `<div class="bar"><div style="width:${n}%"></div></div>` : '') +
+      `<div class="trqacts">${canNow ? `<button data-qact="now" data-qid="${esc(j.id)}" title="Start this one now">Transcribe now</button>` : ''}<button data-qact="cancel" data-qid="${esc(j.id)}" title="Cancel this one">Cancel</button></div></div>`;
+  }).join('');
+  svFill('#trqItems', install + items);
+}
+function trQueueOpen(item) {
+  const out = item.dataset.qout; if (!out) return;
+  if (SV.view !== 'list') svView('list');
+  const row = svAllRows().find(r => svSame(r.out, out));
+  const visible = !svSearching() && svRows().some(r => svSame(r.out, out));
+  if (!visible) {
+    SV.kind = ''; SV.q = ''; SV.who = ''; $('#svQ').value = '';
+    SV.filter = row && row.whole ? 'recordings' : 'check';
+    svRender();
+  }
+  svSelect(out);
+}
+$('#trQueue').addEventListener('click', e => {
+  const b = e.target.closest('[data-qact]');
+  if (b) {
+    e.stopPropagation();
+    const act = b.dataset.qact, id = b.dataset.qid;
+    if (act === 'now') trAction(id, 'now');
+    else if (act === 'cancel') trAction(id, 'cancel');
+    b.blur();
+    return;
+  }
+  const it = e.target.closest('.trqitem[data-qout]'); if (it) trQueueOpen(it);
+});
+$('#trQueue').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const it = e.target.closest('.trqitem[data-qout]'); if (!it || e.target.closest('button')) return;
+  e.preventDefault(); trQueueOpen(it);
+});
+
 // ---------- buttons ----------
 function svView(view) {
   SV.view = view;
   if (view === 'voices') mpStop(); else voStop();
-  document.querySelectorAll('#svTabs button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+  const voices = view === 'voices';
+  $('#transcripts').classList.toggle('voview', voices);
+  $('#trTitle').textContent = voices ? 'Voices' : 'Transcripts';
+  $('#trSub').textContent = voices ? 'Name new speakers and look after the people in your transcripts' : 'Read, check and search what was said';
+  if (UI.screen === 'transcripts') {
+    $('#tabTr').classList.toggle('active', view === 'list');
+    $('#tabVo').classList.toggle('active', view === 'voices');
+  }
   $('#svMain').classList.toggle('hidden', view !== 'list'); $('#voList').classList.toggle('hidden', view !== 'voices');
-  if (view === 'voices') { renderVoices(); pollVoicesSoon(0); } else svRender();
+  if (view === 'voices') { VO.only = ''; renderVoices(); pollVoicesSoon(0); } else svRender();
 }
-$('#svTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { VO.only = ''; svView(b.dataset.view); } });
 $('#svFilter').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.kind !== undefined) { SV.kind = b.dataset.kind; svSearch(0); }
@@ -210,6 +290,14 @@ $('#svFilter').addEventListener('click', e => {
 });
 $('#svWho').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { SV.who = b.dataset.who; svSearch(0); svRender(); } });
 $('#svRows').addEventListener('click', e => {
+  const ea = e.target.closest('[data-svempty]');
+  if (ea) {
+    const a = ea.dataset.svempty;
+    if (a === 'clips') { SV.filter = 'clips'; svRender(); }
+    else if (a === 'add') { ea.blur(); $('#svAdd').click(); }
+    else if (a === 'clear') { $('#svQ').value = ''; SV.q = ''; SV.who = ''; SV.kind = ''; CK.find = ''; svQuery(); }
+    return;
+  }
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.out) { svSelect(b.dataset.out); return; }
   const h = SV.hits[+b.dataset.hit]; if (h) svSelect(h.out, { at: h.start, role: h.role });
@@ -291,10 +379,9 @@ $('#svAll').onclick = e => {
     'sep',
     { icon: '?', label: `Quick label unsure lines${lines ? ` (${lines} in ${unsure.length} ${unsure.length === 1 ? 'clip' : 'clips'})` : ''}`, disabled: !lines, run: () => qfFrom(unsure[0].out) },
     { icon: '&#10003;', label: `Mark all as checked${check.length ? ` (${check.length})` : ''}`, disabled: !check.length, run: async () => { if (await svMark(check, true)) toast(`Marked ${check.length} as checked.`, { kind: 'ok', action: 'Undo', onAction: () => svMark(check, false) }); } },
-    'sep',
-    { icon: '', label: 'Transcript settings…', run: () => openSettings('transcripts') },
   ]);
 };
+$('#svSettings').onclick = () => openSettings('transcripts');
 
 // ---------- coming and going ----------
 function svScreen(name, changed) {
@@ -302,6 +389,6 @@ function svScreen(name, changed) {
   if (name === 'transcripts') {
     if (CS.open) { SV.sel = CS.out; csClose(); }
     if (!video.paused) video.pause();
-    svView(SV.view); pollSaidSoon(0); pollTranscriptsSoon(0);
+    svView(SV.view); renderTrQueue(); pollSaidSoon(0); pollTranscriptsSoon(0);
   } else if (changed && !CS.open) { if (CK.edit >= 0) ckEditDone(true); mpStop(); voStop(); }
 }
