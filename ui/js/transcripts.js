@@ -237,6 +237,14 @@ function openTranscriptsPane() {
   $('#trZip').checked = t.zip !== false; $('#trCaption').checked = t.caption !== false; $('#trDropSource').checked = !!t.dropSource; $('#trTidy').checked = t.clearOld !== false;
   TR.folder = t.folder || ''; TR.openFolder = t.openFolder || '';
   $('#trGames').value = toArr(t.games).join('\n'); $('#trNotGames').value = toArr(t.notGames).join('\n');
+  $('#trDbHost').value = t.dbHost || '';
+  $('#trDbPort').value = t.dbPort || 5433;
+  $('#trDbName').value = t.dbName || 'clipcreator';
+  $('#trDbUser').value = t.dbUser || 'clipcreator';
+  $('#trDbPass').value = '';
+  $('#trDbPass').placeholder = t.dbHasPass ? 'Saved password. Leave empty to keep.' : 'Database password';
+  $('#trDbPassNote').textContent = t.dbHasPass ? 'A password is saved for these server details. Leave empty to keep it. It is encrypted for your Windows user.' : 'Encrypted for your Windows user.';
+  const dbr = $('#trDbResult'); dbr.classList.add('hidden'); dbr.textContent = '';
   $('#trErr').classList.add('hidden');
   $('#trTracks').innerHTML = '';
   $('#trListenWrap').open = false;
@@ -248,6 +256,7 @@ function transcriptsPaneValues() {
     on: $('#trOn').checked, find: TR.find, language: $('#trLang').value, auto: $('#trAuto').checked, whole: $('#trWhole').checked, onOpen: $('#trOpen').checked, openFolder: TR.openFolder, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
     model: $('#trModel').value, gpu: $('#trGpu').value, words: $('#trWords').value, wordsOn: $('#trWordsOn').checked,
     srt: $('#trSrt').checked, caption: $('#trCaption').checked, dropSource: $('#trDropSource').checked, second: $('#trSecond').checked, folder: TR.folder, zip: $('#trZip').checked, clearOld: $('#trTidy').checked, games: lines('#trGames'), notGames: lines('#trNotGames'), ...voicesPaneValues(),
+    dbHost: $('#trDbHost').value.trim(), dbPort: +$('#trDbPort').value, dbName: $('#trDbName').value.trim(), dbUser: $('#trDbUser').value.trim(), dbPass: $('#trDbPass').value,
   };
 }
 function showTrOn() {
@@ -319,6 +328,23 @@ function renderWhisperBox() {
     : 'Parakeet isn\'t downloaded yet. <button data-w="parakeet">Download it (0.65 GB)</button>';
   showTrFolder();
 }
+$('#trDbTest').onclick = async () => {
+  const el = $('#trDbResult'), b = $('#trDbTest');
+  el.classList.remove('hidden'); el.className = 'status'; el.textContent = 'Testing...';
+  b.disabled = true;
+  try {
+    const r = await api('/api/tr/db-test', {
+      host: $('#trDbHost').value.trim(), port: +$('#trDbPort').value,
+      database: $('#trDbName').value.trim(), user: $('#trDbUser').value.trim(), password: $('#trDbPass').value,
+    });
+    el.className = 'status ' + (r.ok ? (r.immichOk === false ? 'warn' : 'ok') : 'err');
+    el.textContent = r.msg || (r.ok ? 'Connected.' : 'Could not connect.');
+  } catch (e) {
+    el.className = 'status err'; el.textContent = e.message;
+  } finally {
+    b.disabled = false;
+  }
+};
 $('#trModel').addEventListener('change', renderWhisperBox);
 $('#trSecond').addEventListener('change', renderWhisperBox);
 $('#trSecondBox').addEventListener('click', whisperButton);

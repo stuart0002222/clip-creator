@@ -28,6 +28,7 @@ mod suggest;
 mod tools;
 mod tracks;
 mod transcribe;
+mod transcriptdb;
 mod util;
 mod voices;
 mod voicetest;

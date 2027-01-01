@@ -97,6 +97,13 @@ pub struct Cfg {
     /// How sure it must be of a name, 0.5 to 0.99. Below that it's "unsure".
     pub tr_sure: f64,
     pub tr_voice_model: String,
+    /// Optional transcript server on the home server (see transcriptdb.rs).
+    pub tr_db_host: String,
+    pub tr_db_port: i64,
+    pub tr_db_name: String,
+    pub tr_db_user: String,
+    /// Encrypted password; never sent to the window or written to logs.
+    pub tr_db_pass: String,
     /// Where the voices were last kept (see voices::root).
     pub voices_dir: String,
     /// Where Whisper was last installed (see whisper::root).
@@ -174,6 +181,11 @@ impl Default for Cfg {
             tr_games: vec![],
             tr_not_games: vec![],
             tr_friends: vec![],
+            tr_db_host: String::new(),
+            tr_db_port: 5433,
+            tr_db_name: "clipcreator".into(),
+            tr_db_user: "clipcreator".into(),
+            tr_db_pass: String::new(),
             whisper_dir: String::new(),
         }
     }
@@ -301,6 +313,9 @@ impl Cfg {
         if let Some(x) = vstr(&v["VoicesDir"]) {
             c.voices_dir = x;
         }
+        if let Some(x) = vstr(&v["TranscriptsDbPass"]) {
+            c.tr_db_pass = x;
+        }
         c
     }
     /// The transcript settings, from the settings file or the window. What's missing stays.
@@ -360,6 +375,18 @@ impl Cfg {
         if let Some(x) = vstr(&v["openFolder"]) {
             self.tr_open_folder = x;
         }
+        if let Some(x) = vstr(&v["dbHost"]) {
+            self.tr_db_host = x.trim().to_string();
+        }
+        if let Some(x) = vnum(&v["dbPort"]) {
+            self.tr_db_port = (x as i64).clamp(1, 65535);
+        }
+        if let Some(x) = vstr(&v["dbName"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) {
+            self.tr_db_name = x;
+        }
+        if let Some(x) = vstr(&v["dbUser"]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()) {
+            self.tr_db_user = x;
+        }
         if v["games"].is_array() {
             self.tr_games = strings(&v["games"]);
         }
@@ -378,6 +405,8 @@ impl Cfg {
             "gpu": self.tr_gpu, "folder": self.tr_folder, "zip": self.tr_zip, "caption": self.tr_caption, "dropSource": self.tr_drop_source, "clearOld": self.tr_clear,
             "games": self.tr_games, "notGames": self.tr_not_games, "friends": self.tr_friends,
             "voices": self.tr_voices, "me": self.tr_me, "sure": self.tr_sure, "voiceModel": self.tr_voice_model,
+            "dbHost": self.tr_db_host, "dbPort": self.tr_db_port, "dbName": self.tr_db_name, "dbUser": self.tr_db_user,
+            "dbHasPass": !self.tr_db_pass.is_empty(),
         })
     }
     fn to_json(&self) -> Value {
@@ -390,7 +419,8 @@ impl Cfg {
             "Volume": self.volume, "Muted": self.muted, "AutoNext": self.auto_next, "Suggest": self.suggest, "SuggestBefore": self.suggest_before,
             "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg,
             "DateOrder": self.date_order, "NameTemplate": self.name_template, "TimeZone": self.time_zone,
-            "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "WhisperDir": self.whisper_dir, "VoicesDir": self.voices_dir,
+            "Transcripts": self.transcripts(), "TranscriptsDbPass": self.tr_db_pass,
+            "TranscriptDefaults": 2, "WhisperDir": self.whisper_dir, "VoicesDir": self.voices_dir,
         })
     }
     pub fn save(&self) {
@@ -482,5 +512,26 @@ mod tests {
         let mut c = c;
         c.read_transcripts(&json!({ "language": "--help" }));
         assert_eq!(c.tr_language, "de");
+    }
+
+    #[test]
+    fn transcript_server_settings_are_kept_without_exposing_the_password() {
+        let mut c = Cfg::from_json(&json!({}));
+        c.read_transcripts(&json!({ "dbHost": " 192.168.1.50 ", "dbPort": 5434, "dbName": "cc", "dbUser": "me" }));
+        c.tr_db_pass = "cipher-text".into();
+        let j = c.to_json();
+        assert_eq!(j["Transcripts"]["dbHost"], "192.168.1.50");
+        assert_eq!(j["Transcripts"]["dbPort"], 5434);
+        assert_eq!(j["Transcripts"]["dbName"], "cc");
+        assert_eq!(j["Transcripts"]["dbUser"], "me");
+        assert_eq!(j["Transcripts"]["dbHasPass"], true);
+        assert!(j["Transcripts"].get("dbPass").is_none());
+        assert_eq!(j["TranscriptsDbPass"], "cipher-text");
+        let back = Cfg::from_json(&j);
+        assert_eq!((back.tr_db_host.as_str(), back.tr_db_port, back.tr_db_name.as_str(), back.tr_db_user.as_str()), ("192.168.1.50", 5434, "cc", "me"));
+        assert_eq!(back.tr_db_pass, "cipher-text");
+        // a missing port stays usable, and values outside the valid range are corrected
+        assert_eq!(Cfg::from_json(&json!({})).tr_db_port, 5433);
+        assert_eq!(Cfg::from_json(&json!({ "Transcripts": { "dbPort": 70000 } })).tr_db_port, 65535);
     }
 }

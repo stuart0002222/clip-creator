@@ -72,6 +72,7 @@ queue.
   in the app. Uploaded queue items show their Immich thumbnail, with Play and Open in Immich.
 - **Immich permissions:** Settings > Immich lists every permission the API key needs and what
   each is for (`asset.upload`; `asset.read` and `asset.view` for the In Immich tab;
+  `user.read` to identify the Immich account for the optional transcript server;
   `album.read`, `album.create` and `albumAsset.create` if an album is set; `stack.create` to keep both versions of a fixed
   clip together). Test connection
   checks the ones it can without uploading anything.

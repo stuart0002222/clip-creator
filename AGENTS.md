@@ -87,6 +87,11 @@ Do not bring these back without new evidence or a request.
 - ES modules or a bundler: judged high churn for little gain. Still listed as an idea, so ask first.
 - Clipper, the status avatar and local AI assistant: tried and parked on draft PR #36. It is not in `main` or the portable build. Do not bring it back without a request and a fresh design.
 
+## Parked ideas for later
+Not current work. Do not start these without a request.
+- **DaVinci Resolve handoff:** eventually a Resolve plugin or script could pull a clip from Immich and build captions from the transcript server. Keep the data tool-agnostic: stable clip ids, transcript revisions, output variants with Immich asset ids, exact frame rate as a ratio, audio track roles, cut ranges, markers, caption SRT and the unchanged transcript JSON. A future caption package should come from a versioned owner-scoped read-only API or view, not the shared database login. No plugin in this project for now.
+- **Local AI clip summaries:** small clips could be summarised locally on the PC (for example a local vision model plus the transcript) and the descriptions stored in Postgres for search later. No AI code, tables, embeddings or model choices now. If added, summaries must be a separate derived layer: clip id, transcript revision, start/end, model and prompt version, status, stale on change. They must never overwrite hand corrections, and nothing is sent to a remote service.
+
 ## Technical rules
 - `src-tauri/src` is the app, `voices/` is the speaker program, `src-tauri/whisper/` is the Python worker, and `ui/` is plain HTML, CSS and JavaScript with no build step.
 - The interface is built into the exe, so changes to `ui/` only appear after a rebuild.

@@ -1374,6 +1374,7 @@ fn transcripts(mut req: Request, what: &str) {
             Ok(c.transcripts())
         }
         "settings" => save_transcript_settings(&b),
+        "db-test" => Ok(db_test(&b)),
         _ => return fail(req, "not found", 404),
     };
     match r {
@@ -1605,9 +1606,94 @@ fn said(mut req: Request, what: &str) {
     }
 }
 
+fn db_identity(c: &settings::Cfg) -> (String, i64, String, String) {
+    (
+        c.tr_db_host.trim().to_lowercase(),
+        c.tr_db_port,
+        c.tr_db_name.trim().to_lowercase(),
+        c.tr_db_user.trim().to_lowercase(),
+    )
+}
+
+/// A saved database password is only reused for the saved server details.
+fn db_password(given: &str, host: &str, port: u16, database: &str, user: &str, saved: &settings::Cfg) -> Result<String, String> {
+    if !given.is_empty() {
+        return Ok(given.to_string());
+    }
+    if saved.tr_db_pass.is_empty() {
+        return Ok(String::new());
+    }
+    let same = host.eq_ignore_ascii_case(saved.tr_db_host.trim())
+        && i64::from(port) == saved.tr_db_port
+        && database.eq_ignore_ascii_case(saved.tr_db_name.trim())
+        && user.eq_ignore_ascii_case(saved.tr_db_user.trim());
+    if same {
+        Ok(crate::platform::unprotect(&saved.tr_db_pass))
+    } else {
+        Err("Enter the database password for this server. A saved password is only used for the saved server details.".into())
+    }
+}
+
+fn db_test(b: &Value) -> Value {
+    let saved = lock(&st().cfg).clone();
+    let host = b["host"].as_str().unwrap_or("").trim().to_string();
+    if host.is_empty() {
+        return json!({ "ok": false, "msg": "Enter the database server address first." });
+    }
+    let port = match b["port"].as_f64().or_else(|| b["port"].as_str().and_then(|s| s.parse().ok())) {
+        Some(n) if n.fract() == 0.0 && (1.0..=65535.0).contains(&n) => n as u16,
+        _ => return json!({ "ok": false, "msg": "Enter a port number between 1 and 65535." }),
+    };
+    let database = b["database"].as_str().unwrap_or("").trim().to_string();
+    if database.is_empty() {
+        return json!({ "ok": false, "msg": "Enter the database name." });
+    }
+    let user = b["user"].as_str().unwrap_or("").trim().to_string();
+    if user.is_empty() {
+        return json!({ "ok": false, "msg": "Enter the database user." });
+    }
+    let given = b["password"].as_str().unwrap_or("");
+    let password = match db_password(given, &host, port, &database, &user, &saved) {
+        Ok(p) => p,
+        Err(msg) => return json!({ "ok": false, "msg": msg }),
+    };
+    let db = crate::transcriptdb::DbConfig { host, port, database, user, password };
+    let mut out = crate::transcriptdb::test_and_prepare(&db);
+    if out["ok"].as_bool() == Some(true) {
+        let creds = lock(&st().creds).clone();
+        let extra = match crate::immich::me(&creds.url, &creds.key) {
+            Ok((id, name)) => {
+                out["immichOk"] = json!(true);
+                out["ownerId"] = json!(id);
+                out["ownerName"] = json!(name);
+                let shown = if name.is_empty() { id } else { format!("{name} ({id})") };
+                format!("Immich account: {shown}.")
+            }
+            Err(e) => {
+                out["immichOk"] = json!(false);
+                out["immichMsg"] = json!(e);
+                format!("Immich account couldn't be checked: {}", out["immichMsg"].as_str().unwrap_or(""))
+            }
+        };
+        let msg = format!("{}\n{extra}", out["msg"].as_str().unwrap_or(""));
+        out["msg"] = json!(msg);
+    }
+    out
+}
+
 fn save_transcript_settings(b: &Value) -> Result<Value, String> {
     let mut c = lock(&st().cfg).clone();
+    let old_db = db_identity(&c);
+    let old_pass = c.tr_db_pass.clone();
     c.read_transcripts(b);
+    let given = b["dbPass"].as_str().unwrap_or("");
+    if b["clearDbPass"].as_bool() == Some(true) {
+        c.tr_db_pass.clear();
+    } else if !given.is_empty() {
+        c.tr_db_pass = crate::platform::protect(given).map_err(|e| format!("Couldn't save the database password: {e}"))?;
+    } else if db_identity(&c) != old_db && !old_pass.is_empty() {
+        return Err("Enter the database password for the changed server details.".into());
+    }
     if c.tr_on && !c.tr_find && (c.tr_auto || c.tr_open) {
         crate::transcribe::check_tracks([c.tr_mic, c.tr_discord])?;
     }
@@ -1627,6 +1713,7 @@ fn save_transcript_settings(b: &Value) -> Result<Value, String> {
     let was = (now.tr_on && now.tr_open, now.tr_open_folder.clone());
     let on = now.tr_on;
     now.read_transcripts(b);
+    now.tr_db_pass = c.tr_db_pass.clone();
     if on && !now.tr_on {
         // the lanes stop by themselves
         crate::whisper::cancel_install();
@@ -1644,6 +1731,28 @@ fn save_transcript_settings(b: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_database_password_is_only_used_for_the_saved_server() {
+        let mut saved = settings::Cfg::default();
+        saved.tr_db_host = "192.168.1.50".into();
+        saved.tr_db_port = 5433;
+        saved.tr_db_name = "clipcreator".into();
+        saved.tr_db_user = "clipcreator".into();
+        saved.tr_db_pass = crate::platform::protect("secret").unwrap();
+        // the saved details can use the saved password
+        assert_eq!(db_password("", "192.168.1.50", 5433, "clipcreator", "clipcreator", &saved).unwrap(), "secret");
+        // typing a new password always wins
+        assert_eq!(db_password("new", "192.168.1.50", 5433, "clipcreator", "clipcreator", &saved).unwrap(), "new");
+        // a different server, port, database or user never receives the saved password
+        assert!(db_password("", "192.168.1.51", 5433, "clipcreator", "clipcreator", &saved).is_err());
+        assert!(db_password("", "192.168.1.50", 5434, "clipcreator", "clipcreator", &saved).is_err());
+        assert!(db_password("", "192.168.1.50", 5433, "other", "clipcreator", &saved).is_err());
+        assert!(db_password("", "192.168.1.50", 5433, "clipcreator", "other", &saved).is_err());
+        // nothing saved and nothing typed: the connection check asks for a password
+        let empty = settings::Cfg::default();
+        assert_eq!(db_password("", "192.168.1.50", 5433, "clipcreator", "clipcreator", &empty).unwrap(), "");
+    }
 
     #[test]
     fn paths_match_even_when_one_is_canonical() {

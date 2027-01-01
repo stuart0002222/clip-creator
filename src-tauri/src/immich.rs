@@ -795,6 +795,33 @@ pub fn web_url(creds: &Creds, id: &str) -> Option<String> {
     Some(format!("{site}/photos/{id}"))
 }
 
+/// Which Immich account this API key belongs to (needs `user.read`). Returns (id, name).
+pub fn me(url: &str, key: &str) -> Result<(String, String), String> {
+    if url.trim().is_empty() {
+        return Err("Immich is not set up.".into());
+    }
+    if key.is_empty() {
+        return Err("No Immich API key is saved.".into());
+    }
+    let c = client(Duration::from_secs(10))?;
+    let creds = Creds { url: url.to_string(), key: key.to_string(), album: String::new() };
+    let r = call(&c, &creds, "GET", "/users/me", None, true)
+        .map_err(|e| format!("Couldn't reach Immich: {e}"))?;
+    match r.code {
+        200 => {
+            let id = r.json["id"].as_str().unwrap_or("").trim().to_string();
+            let name = r.json["name"].as_str().unwrap_or("").trim().to_string();
+            if id.is_empty() {
+                return Err("Immich didn't say which user the API key belongs to.".into());
+            }
+            Ok((id, name))
+        }
+        401 => Err("Immich rejected the API key.".into()),
+        403 => Err("The Immich API key lacks the user.read permission.".into()),
+        _ => Err(format!("Immich answered HTTP {}.", r.code)),
+    }
+}
+
 pub fn test(url: &str, key: &str, album: &str) -> Value {
     if url.trim().is_empty() {
         return json!({ "ok": false, "msg": "Enter the server address first." });
@@ -897,6 +924,15 @@ pub fn test(url: &str, key: &str, album: &str) -> Value {
         "{}  stack.create (only for keeping SDR and HDR versions together)",
         mark(stack_ok)
     ));
+    let me_ok = match call(&c, &creds, "GET", "/users/me", None, true) {
+        Ok(r) if r.code == 200 => Some(true),
+        Ok(r) if r.code == 403 => Some(false),
+        _ => None,
+    };
+    lines.push(format!(
+        "{}  user.read (identifying which Immich account owns your clips)",
+        mark(me_ok)
+    ));
     let unchecked = if has_album {
         "asset.upload, album.create and albumAsset.create"
     } else {
@@ -908,6 +944,7 @@ pub fn test(url: &str, key: &str, album: &str) -> Value {
     let missing = read_ok == Some(false)
         || view_ok == Some(false)
         || download_ok == Some(false)
+        || me_ok == Some(false)
         || (has_album && album_ok == Some(false));
     if missing {
         lines[0] = "Connected, but the key is missing a permission.".into();

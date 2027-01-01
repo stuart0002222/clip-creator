@@ -301,6 +301,7 @@
         <li><code>asset.upload</code> to upload clips</li>
         <li><code>asset.read</code> and <code>asset.view</code> for the Library's <b>Immich</b> view and streaming missing videos in Transcripts</li>
         <li><code>asset.download</code> to download originals for <b>Download to edit</b> and <b>Transcribe with Whisper</b></li>
+        <li><code>user.read</code> to tell which Immich account your clips belong to on the transcript server</li>
         <li><code>album.read</code>, <code>album.create</code> and <code>albumAsset.create</code> if you set an album</li>
         <li><code>stack.create</code> to keep the SDR and HDR versions of a fixed clip together as one video</li>
       </ul>
@@ -402,6 +403,20 @@
           <div class="field"><label class="chk"><input type="checkbox" id="trSrt"><span>Also save word-by-word .srt files<br><span class="muted small">One word per subtitle, saved with the transcript files. Mostly useful for timing tools; the caption SRT above is the one for editors.</span></span></label></div>
           <div class="field"><label class="chk"><input type="checkbox" id="trTidy"><span>Move clips' transcripts over 30 days old to the Recycle Bin<br><span class="muted small">Only in the folder above. Ones you've corrected or marked as checked stay, and so do whole recordings, so you can keep searching them. Videos are never touched. A clip whose transcript was cleared isn't transcribed again by itself.</span></span></label>
             <div class="muted small" id="trCleared"></div></div>
+        </div>
+        <div class="setsec" id="trDbBox">
+          <h4>Transcript server</h4>
+          <div class="muted small">Optional Postgres on your own server. Connection check only for now: clip transcripts are not uploaded yet.</div>
+          <div class="trtwo">
+            <div class="field"><div class="lab muted small">Server address</div><input type="text" id="trDbHost" placeholder="192.168.1.50" spellcheck="false" autocomplete="off"></div>
+            <div class="field"><div class="lab muted small">Port</div><input type="number" id="trDbPort" min="1" max="65535" step="1"></div>
+          </div>
+          <div class="trtwo">
+            <div class="field"><div class="lab muted small">Database</div><input type="text" id="trDbName" placeholder="clipcreator" spellcheck="false" autocomplete="off"></div>
+            <div class="field"><div class="lab muted small">User</div><input type="text" id="trDbUser" placeholder="clipcreator" spellcheck="false" autocomplete="off"></div>
+          </div>
+          <div class="field"><div class="lab muted small">Password</div><input type="password" id="trDbPass" placeholder="Database password" autocomplete="new-password"><div class="muted small" id="trDbPassNote" style="margin-top:5px"></div></div>
+          <div class="field"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="pillbtn" type="button" id="trDbTest">Test connection</button><span class="muted small">Uses the saved Immich server and key to identify your account.</span></div><div class="status hidden" id="trDbResult" style="white-space:pre-line"></div></div>
         </div>
         <details class="setsec setmore">
           <summary>Advanced: second opinion, word list and game detection</summary>
