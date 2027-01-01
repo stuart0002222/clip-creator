@@ -161,6 +161,7 @@ function showScreen(name) {
   if (typeof updateSelBar === 'function') updateSelBar();
   updateExportUI();
   svScreen(name, changed);
+  if (typeof clipperScreen === 'function') clipperScreen(name);
 }
 $('#tabLib').onclick = () => { if (UI.screen === 'editor') leaveEditor(); else if (UI.screen !== 'library') { showScreen('library'); loadFiles(true); } };
 $('#tabQueue').onclick = () => showScreen('queue');

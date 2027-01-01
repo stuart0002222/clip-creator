@@ -283,6 +283,7 @@ function svView(view) {
   }
   $('#svMain').classList.toggle('hidden', view !== 'list'); $('#voList').classList.toggle('hidden', view !== 'voices');
   if (view === 'voices') { VO.only = ''; renderVoices(); pollVoicesSoon(0); } else svRender();
+  if (typeof clipPlacePanel === 'function') clipPlacePanel();
 }
 $('#svFilter').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;

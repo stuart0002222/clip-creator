@@ -181,6 +181,12 @@ pub fn handle(mut req: Request) {
             send_json(req, library::file_list(&folder), 200)
         }
         "/api/exports" => send_json(req, library::exports(), 200),
+        "/api/library/watch" => {
+            let folder = query(&url, "folder")
+                .filter(|f| !f.is_empty())
+                .unwrap_or_else(|| lock(&st().cfg).source_folder.clone());
+            send_json(req, library::watch(&folder), 200)
+        }
         "/api/extras" => {
             let x = lock(&st().extra);
             // one per audio track, in order
@@ -362,6 +368,9 @@ pub fn handle(mut req: Request) {
                     crate::bgprep::interrupt();
                 }
             }
+            if let Some(x) = b["clipperOn"].as_bool() {
+                c.clipper_on = x;
+            }
             if let Some(x) = b["libSort"]
                 .as_str()
                 .filter(|v| ["new", "old", "big", "small", "long", "short", "name"].contains(v))
@@ -411,6 +420,10 @@ pub fn handle(mut req: Request) {
             }
             c.save();
             drop(c);
+            // Switching Clipper off also stops a running helper or install. Installed files stay.
+            if b["clipperOn"].as_bool() == Some(false) {
+                crate::assistant::pause();
+            }
             ok(req)
         }
         "/api/forget-game" => {
@@ -576,6 +589,7 @@ pub fn handle(mut req: Request) {
             std::thread::spawn(move || crate::platform::notify(&title, &text));
             ok(req)
         }
+        p if p.starts_with("/api/assistant/") => assistant_api(req, &p["/api/assistant/".len()..].to_string()),
         p if p.starts_with("/api/voices/") => voices(req, &p["/api/voices/".len()..].to_string()),
         p if p.starts_with("/api/said/") => said(req, &p["/api/said/".len()..].to_string()),
         p if p.starts_with("/api/tr/") => transcripts(req, &p["/api/tr/".len()..].to_string()),
@@ -1154,6 +1168,28 @@ pub fn names(mut req: Request) {
 
 /// Transcripts and Whisper (see transcribe.rs and whisper.rs).
 /// The Voices view and the names in the transcript checker (see voices.rs).
+fn assistant_api(mut req: Request, what: &str) {
+    let r: Result<Value, String> = match what {
+        "status" => Ok(crate::assistant::status()),
+        "install" => crate::assistant::start_install().map(|_| json!({ "ok": true })),
+        "cancel-install" => {
+            crate::assistant::cancel_install();
+            Ok(json!({ "ok": true }))
+        }
+        "uninstall" => crate::assistant::uninstall().map(|_| json!({ "ok": true })),
+        "ask" => {
+            let b = body(&mut req);
+            let q = b["q"].as_str().unwrap_or("");
+            crate::assistant::ask(q)
+        }
+        _ => Err("Unknown assistant request".into()),
+    };
+    match r {
+        Ok(v) => send_json(req, v, 200),
+        Err(e) => fail(req, e, 400),
+    }
+}
+
 fn voices(mut req: Request, what: &str) {
     use crate::{voices as v, voicetest};
     let b = body(&mut req);
