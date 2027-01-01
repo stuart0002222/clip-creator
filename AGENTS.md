@@ -33,6 +33,7 @@ Ask before removing any feature. Adapting one to fit a redesign is fine.
 **Library and Editor**
 - Local, Immich and Downloaded sources, hover previews, drag-select with a visible box, Ctrl+A, right-click menus, Delete with Undo, and background preparation.
 - Immich downloads are resumable, show progress per video, and stay until the user removes them.
+- `Ctrl+K` opens a read-only search everywhere: recordings, exported clips, downloaded and Immich videos, named people, and transcript lines. It is an overlay, not a sixth tab.
 - Markers, suggested moments (8 seconds before the peak by default, adjustable from 5 to 10), undo and redo, Auto-next, and configurable shortcuts with the F1 or ? list. Esc steps back one level at a time.
 - The transcript beside the video (W) has an on/off toggle. "Check this clip" can be off, a window or a side panel, and must never cover the export button.
 
@@ -84,12 +85,14 @@ Do not bring these back without new evidence or a request.
 - A built-in GitHub updater: on hold. PC-specific update scripts stay out of the repo.
 - A Resolve plugin in this project: a draft was closed while the owner tries something else. Scripted SRT placement was reported to crash Resolve 21. **[May be dated]**
 - ES modules or a bundler: judged high churn for little gain. Still listed as an idea, so ask first.
+- Clipper, the status avatar and local AI assistant: tried and parked on draft PR #36. It is not in `main` or the portable build. Do not bring it back without a request and a fresh design.
 
 ## Technical rules
 - `src-tauri/src` is the app, `voices/` is the speaker program, `src-tauri/whisper/` is the Python worker, and `ui/` is plain HTML, CSS and JavaScript with no build step.
 - The interface is built into the exe, so changes to `ui/` only appear after a rebuild.
 - UI scripts share one global scope and load in order from `ui/index.html`. A new file also needs an entry in `UI_FILES` in `src-tauri/src/server.rs`. Keep existing element IDs and hooks.
 - Put user, file, transcript and Immich text through `esc()` or `textContent`. Never weaken the token, Host, Origin or CSP checks.
+- Save on window close with `beacon()` in `ui/js/core.js`. It puts the launch token in the URL because `navigator.sendBeacon` cannot send the `X-CC-Token` header. Any new close-time request must do the same.
 - The Immich key is encrypted with Windows DPAPI and never sent to the window. Never log it or send it to an unsaved server address, and never clear it silently.
 - Write settings and queue files atomically, and keep old settings loading. Start child processes so they close with the app.
 - If an Immich feature needs a new API permission, update the list in Settings and the README.
@@ -108,6 +111,12 @@ Run from the repo root in PowerShell on Windows. Needs stable Rust. The JavaScri
 - CI covers only the app's Rust tests. Test the interface, Recycle Bin, GPU work, Immich and Resolve by hand, and say what was not tested.
 - Add a test for any change that deletes, overwrites or moves files. Use temporary folders, never real recordings.
 
+## Current state
+As of 2027-01-01, `main` includes the Ctrl+K search, safer transcript cleanup and download clearing, and the close-time save and queue-message fixes. The automated Rust tests and the JavaScript syntax checks pass.
+- Clipper and the local assistant are kept on draft PR #36 only. They are not part of `main` or the portable zip.
+- `README.md` and its screenshots are behind the code. Update them in a focused pass before a release, as well as `README-portable.txt` if its steps changed.
+- This file is the single project context for people and AI agents. Earlier branch notes live in git history.
+
 ## How the owner likes to work
 - Be direct. Lead with the answer, point out weak ideas, separate evidence from judgement, and give a confidence level when it matters.
 - For a big or unclear change, give a short plan and at most three questions, then wait for approval. Mock up major redesigns first. For small changes, go ahead and state any assumption.
@@ -117,4 +126,4 @@ Run from the repo root in PowerShell on Windows. Needs stable Rust. The JavaScri
 - After a change, list what to test, with expected results and the riskiest parts first. Never call something tested if it was not.
 - Do not bump the version, publish a release or refresh the README for a release until the owner says that version is ready.
 - Write public text plainly: no em dashes, filler or sales language.
-- `HANDOVER.md` has recent detail, but its status notes go out of date. The README can lag behind the code between releases.
+- The README can lag behind the code between releases. Refresh it and its screenshots before a release when the owner says that version is ready.
