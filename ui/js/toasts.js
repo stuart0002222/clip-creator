@@ -138,7 +138,7 @@ const LIB_KEYS = [
 ];
 const APP_KEYS = [
   ['Ctrl+1', 'Library'], ['Ctrl+2', 'Editor'], ['Ctrl+3', 'Transcripts'], ['Ctrl+4', 'Voices'], ['Ctrl+5', 'Queue'],
-  ['Ctrl+,', 'Settings'], ['F1 / ?', 'This list'],
+  ['Ctrl+,', 'Settings'], ['Ctrl+K', 'Search everything'], ['F1 / ?', 'This list'],
   ['Esc', 'Go back one step: close a menu or window, clear the selection, then back to the library'],
 ];
 function keyCaps(s) { return s.split(' / ').map(k => `<kbd>${esc(k)}</kbd>`).join(' '); }

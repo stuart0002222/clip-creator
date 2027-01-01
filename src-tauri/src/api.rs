@@ -180,6 +180,7 @@ pub fn handle(mut req: Request) {
             }
             send_json(req, library::file_list(&folder), 200)
         }
+        "/api/exports" => send_json(req, library::exports(), 200),
         "/api/extras" => {
             let x = lock(&st().extra);
             // one per audio track, in order

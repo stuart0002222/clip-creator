@@ -927,3 +927,19 @@ button.ckwho:hover{background:color-mix(in srgb,var(--c) 26%,transparent)}
   .voinspect{grid-column:1/-1;flex-direction:row;flex-wrap:wrap;overflow:visible}
   .voinspect .vopanel{flex:1 1 260px}
 }
+
+/* ---------- Ctrl+K search ---------- */
+#findModal{align-items:flex-start;justify-content:center;padding:9vh 16px 16px}
+#findModal .dialog{width:680px;max-width:92vw;max-height:74vh;padding:14px 16px 10px;gap:10px}
+#findQ{font-size:16px;padding:11px 14px;border-radius:14px;background:var(--input)}
+#findRows{overflow:auto;min-height:0;max-height:min(56vh,520px);display:flex;flex-direction:column;gap:10px;padding:2px 2px 4px}
+.find-group{display:flex;flex-direction:column;gap:2px}
+.find-gtitle{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);padding:4px 10px 2px}
+.find-row{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:12px;cursor:pointer;min-width:0}
+.find-row:hover{background:var(--hover)}
+.find-row.on,.find-row.on:hover{background:var(--selbg)}
+.find-name{font-size:13.5px;line-height:1.4;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.find-detail{font-size:11.5px;line-height:1.35;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.find-foot{display:flex;flex-direction:column;gap:4px;flex:none}
+.find-note{line-height:1.45;padding:0 4px}
+.find-hint{border-top:1px solid var(--line);padding:8px 4px 0;color:var(--dim)}

@@ -470,6 +470,16 @@
   <div class="foot"><button class="left" id="helpEdit">Change editor keys&hellip;</button><button class="primary" id="helpClose">Close</button></div>
 </div></div>
 
+<!-- Ctrl+K search -->
+<div class="modal hidden" id="findModal"><div class="dialog find-dialog" role="dialog" aria-label="Search">
+  <input type="search" id="findQ" placeholder="Search recordings, clips, transcripts and people" autocomplete="off" spellcheck="false" aria-label="Search recordings, clips, transcripts and people" aria-controls="findRows" aria-autocomplete="list">
+  <div id="findRows" class="find-rows" role="listbox" aria-label="Search results"></div>
+  <div class="find-foot">
+    <div class="find-note muted small" id="findNote"></div>
+    <div class="find-hint muted small">Up/Down to move &middot; Enter to open &middot; Esc to close</div>
+  </div>
+</div></div>
+
 <!-- transcribing clips picked by hand -->
 <div class="modal hidden" id="trModal"><div class="dialog">
   <h3 id="trAddTitle"></h3>
@@ -523,6 +533,7 @@
 <script src="js/settings.js"></script>
 <script src="js/player.js"></script>
 <script src="js/menus.js"></script>
+<script src="js/find.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
