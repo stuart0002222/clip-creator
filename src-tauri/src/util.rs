@@ -21,6 +21,8 @@ pub struct Paths {
     pub pending_dir: PathBuf,
     /// Immich-only clips whose transcript hasn't been checked yet.
     pub keep_dir: PathBuf,
+    /// Videos downloaded from Immich, kept until the user deletes them (Library > Downloaded).
+    pub downloads: PathBuf,
     /// Sound copied out of Immich-only clips, until it's transcribed. Also kept over restarts.
     pub sound_dir: PathBuf,
     pub settings: PathBuf,
@@ -56,7 +58,8 @@ pub fn paths() -> &'static Paths {
         let pending_dir = local.join("waiting-for-immich");
         let sound_dir = local.join("waiting-for-whisper");
         let keep_dir = local.join("waiting-to-be-checked");
-        for d in [&data_dir, &thumb_dir, &work_dir, &pending_dir, &sound_dir, &keep_dir] {
+        let downloads = local.join("downloads");
+        for d in [&data_dir, &thumb_dir, &work_dir, &pending_dir, &sound_dir, &keep_dir, &downloads] {
             let _ = std::fs::create_dir_all(d);
         }
         Paths {
@@ -69,6 +72,7 @@ pub fn paths() -> &'static Paths {
             pending_dir,
             sound_dir,
             keep_dir,
+            downloads,
             work_dir,
         }
     })

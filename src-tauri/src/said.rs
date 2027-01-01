@@ -319,6 +319,7 @@ pub fn list() -> Value {
     drop(m);
     let mut items = vec![];
     let mut names: HashSet<&str> = HashSet::new();
+    let links = crate::immich::links_snapshot();
     for p in &all {
         let low = p.out.to_lowercase();
         let e = index.get(&p.out);
@@ -331,9 +332,11 @@ pub fn list() -> Value {
         };
         names.extend(d.iter().flat_map(|d| &d.lines).filter(|l| l.role == ROLES[1] && !l.speaker.is_empty()).map(|l| l.speaker.as_str()));
         let thumb_id = if p.clip.is_empty() { String::new() } else { file_id_of(&p.clip).unwrap_or_default() };
+        let display_name = if p.clip.is_empty() { d.map(|d| d.clip.clone()).filter(|c| !c.is_empty()).unwrap_or(file_name(&p.out)) } else { file_name(&p.clip) };
+        let immich = crate::immich::linked_in(&links, &p.out, &display_name).unwrap_or_default();
         items.push(json!({
-            "out": p.out, "whole": p.whole, "id": thumb_id,
-            "name": if p.clip.is_empty() { d.map(|d| d.clip.clone()).filter(|c| !c.is_empty()).unwrap_or(file_name(&p.out)) } else { file_name(&p.clip) },
+            "out": p.out, "whole": p.whole, "id": thumb_id, "immich": immich,
+            "name": display_name,
             "length": d.map_or(0.0, |d| d.duration), "doubts": d.map_or(0, |d| d.doubts), "unsure": d.map_or(0, |d| d.unsure), "lines": d.map_or(0, |d| d.lines.len()),
             "corrected": d.is_some_and(|d| d.corrected),
             "toCheck": nth.get(&low).copied().unwrap_or(0), "checked": checked.contains(&low),
@@ -433,6 +436,51 @@ pub fn video(out: &str) -> Option<String> {
     found.filter(|c| shelf::existing(c).is_none_or(|o| same(&o, out)))
 }
 
+/// Possible video file names for a transcript, from its `clip` field or the place it's kept.
+pub fn clip_names(out: &str) -> Vec<String> {
+    let mut v = vec![];
+    if let Some(n) = ROLES.iter().find_map(|r| shelf::made_from(out, r)) {
+        if !n.trim().is_empty() {
+            v.push(n);
+        }
+    }
+    let base = file_name(out);
+    if v.is_empty() && !base.is_empty() {
+        v.push(format!("{base}.mp4"));
+        v.push(format!("{base}.mkv"));
+    }
+    v
+}
+
+/// Finds an Immich asset for a transcript that has no local video: saved link first, then a
+/// clear name + duration match in Immich (remembered for next time).
+fn remote_asset(out: &str, duration: f64) -> Option<String> {
+    let names = clip_names(out);
+    for n in &names {
+        if let Some(id) = crate::immich::linked_asset(out, n) {
+            return Some(id);
+        }
+    }
+    if crate::immich::no_auto_link(out) {
+        return None;
+    }
+    for n in &names {
+        let Ok(list) = crate::immich::find_videos(n, duration) else { continue };
+        let Some(first) = list.first() else { continue };
+        let Some(id) = first["id"].as_str() else { continue };
+        let d0 = first["duration"].as_f64().unwrap_or(0.0);
+        let clear = list.len() == 1
+            || (duration > 0.0
+                && (d0 - duration).abs() <= 1.0
+                && list.get(1).and_then(|x| x["duration"].as_f64()).is_some_and(|d1| (d1 - duration).abs() > 2.0));
+        if clear {
+            crate::immich::link_asset(out, n, id);
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
 /// What the window needs to show one. A whole recording comes with its lines, to read and not to change.
 /// `lines` = a clip as well, for beside the video in the editor.
 pub fn open(out: &str, lines: bool) -> Value {
@@ -441,7 +489,22 @@ pub fn open(out: &str, lines: bool) -> Value {
         places().iter().find(|p| same(&p.out, out)).is_some_and(|p| p.whole)
     };
     let video = video(out);
-    let mut v = json!({ "out": out, "whole": whole, "video": video, "kept": video.as_deref().is_some_and(|c| in_keep_dir(c) || in_pending_dir(c)) });
+    let mut immich = String::new();
+    if video.is_none() {
+        let dur = if whole || lines {
+            crate::checker::digest(&store::gather(out), false).map_or(0.0, |d| d.duration)
+        } else {
+            // the duration is in the transcript file itself, no need to read every line
+            ROLES
+                .iter()
+                .find_map(|r| store::read(out, &format!("{r}.json")))
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .and_then(|v| v["duration"].as_f64())
+                .unwrap_or(0.0)
+        };
+        immich = remote_asset(out, dur).unwrap_or_default();
+    }
+    let mut v = json!({ "out": out, "whole": whole, "video": video, "immich": immich, "kept": video.as_deref().is_some_and(|c| in_keep_dir(c) || in_pending_dir(c)) });
     if whole || lines {
         let d = crate::checker::digest(&store::gather(out), false).unwrap_or_default();
         v["length"] = json!(d.duration);

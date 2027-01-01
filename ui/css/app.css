@@ -467,6 +467,10 @@ select.sel option{background:var(--card)}
 .toast .tclose:hover{color:var(--text);background:var(--hover)}
 .toast .tbar{position:absolute;left:0;right:0;bottom:0;height:2px;background:rgba(168,151,255,.5);transform-origin:left}
 .toast.ok .tbar{background:rgba(74,222,154,.5)}.toast.err .tbar{background:rgba(255,122,133,.5)}.toast.warn .tbar{background:rgba(255,197,107,.5)}
+.toast.task{align-items:flex-start;padding:10px 10px 10px 16px;border-radius:18px}
+.toast.task .tmsg{display:flex;flex-direction:column;gap:7px;width:280px}
+.toast.task .tprog{height:4px;border-radius:2px;background:var(--input);overflow:hidden}
+.toast.task .tprog>div{height:100%;width:0;background:var(--accent);border-radius:2px;transition:width .2s}
 .toast.out{animation:toastOut .14s ease-in forwards}
 .toast.bump{animation:none}
 @keyframes toastIn{from{opacity:0;transform:translateY(-6px)}}
@@ -880,6 +884,40 @@ button.ckwho:hover{background:color-mix(in srgb,var(--c) 26%,transparent)}
 .voinspect .vtest{margin:0;border:0;background:none;padding:0}
 .voinspect .vtest>*{max-width:none;margin-bottom:8px}
 .voinspect .vtest summary{margin-bottom:8px}
+/* ---------- library sources, Immich cards, queue filters ---------- */
+.libsrcbar{display:flex;align-items:center;gap:10px;padding:4px 14px 6px;flex-wrap:wrap}
+.libsrcbar .segctl button{height:32px;font-size:13px;padding:0 14px}
+#imView,#dlView{flex:1;min-height:0;overflow:auto;padding:0 14px 24px}
+.dlcard .imthumb{display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:26px;background:linear-gradient(135deg,#20202b,#121217 60%,#1c1a2e)}
+.dlcard .imthumb .imlen{font-size:10px;bottom:6px;right:6px}
+.dlcard .imthumb::after{content:'\25B6';position:absolute;opacity:0;transition:opacity .15s;color:#fff;font-size:16px;background:rgba(0,0,0,.55);width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.dlcard:hover .imthumb::after{opacity:1}
+.imsearch{width:230px;flex:0 1 230px;height:34px;background:var(--card)}
+.imsearch input[type=search]{font-size:13px}
+#imTrOnly.on{background:var(--selbg);border-color:var(--accent);color:var(--accent)}
+#imSort{height:34px;padding:0 12px;font:inherit;font-size:13px;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:17px;outline:none;cursor:pointer}
+#imSort:focus{border-color:var(--accent)}
+#imSort option{background:var(--card)}
+.imthumb .b{position:absolute;left:6px;top:6px;background:rgba(8,8,12,.8)}
+.svcloud{position:absolute;left:4px;bottom:2px;font-size:12px;line-height:1;color:#fff;text-shadow:0 1px 3px #000,0 0 2px #000}
+.libempty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:64px 20px}
+.libempty b{font-size:16px;color:var(--text)}
+.libempty span{font-size:12.5px;max-width:480px;overflow-wrap:anywhere}
+.libemptybtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:8px}
+.setsec{background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 0 12px;display:flex;flex-direction:column;gap:10px}
+.setsec>h4{margin:0;font-size:11.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+.setsec .field{margin:0}
+.setsec .trbox{background:var(--card);margin:0}
+.setmore{padding:0;gap:0;overflow:hidden}
+.setmore>summary{cursor:pointer;padding:12px 16px;font-size:13px;font-weight:600;color:var(--muted);list-style:none;display:flex;align-items:center;gap:8px}
+.setmore>summary::-webkit-details-marker{display:none}
+.setmore>summary::before{content:'\25B8';color:var(--accent);font-size:12px}
+.setmore[open]>summary::before{content:'\25BE'}
+.setmore[open]>summary{border-bottom:1px solid var(--line);color:var(--text)}
+.setsecbody{padding:14px 16px;display:flex;flex-direction:column;gap:14px}
+.storlist{display:flex;flex-direction:column;gap:6px}
+.storrow{display:flex;align-items:center;gap:8px;padding:6px 9px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.storname{flex:1;min-width:0;color:var(--text);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:1200px){
   .vosamplerow{grid-template-columns:auto minmax(0,1fr) auto}
   .vosamplerow .voclip{display:none}

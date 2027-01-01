@@ -47,7 +47,7 @@ document.addEventListener('error', e => {
 
 // Every request gives up after a while, so one stuck request can never freeze the app.
 // (Folder and file pickers wait for you, so they have no time limit.)
-const NO_TIMEOUT = new Set(['/api/pick-file', '/api/pick-folder', '/api/names', '/api/tr/pick', '/api/tr/zip']);
+const NO_TIMEOUT = new Set(['/api/pick-file', '/api/pick-folder', '/api/names', '/api/tr/pick', '/api/tr/zip', '/api/tr/caption', '/api/said/immich-download', '/api/immich/edit', '/api/tr/immich']);
 async function api(path, body, timeoutMs) {
   const opt = body === undefined ? { cache: 'no-store', headers: { 'X-CC-Token': CC_TOKEN } }
     : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CC-Token': CC_TOKEN }, body: JSON.stringify(body) };
@@ -62,6 +62,23 @@ async function api(path, body, timeoutMs) {
     if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
     return j;
   } finally { clearTimeout(timer); }
+}
+// Window title shows what background work is running (export/upload/transcribe).
+let lastWindowTitle = '';
+function updateWindowTitle() {
+  let t = 'Clip Creator';
+  const q = (typeof QS !== 'undefined' && QS.jobs) || [];
+  const tr = (typeof TR !== 'undefined' && TR.jobs) || [];
+  const ex = q.find(j => j.state === 'working');
+  const up = q.find(j => j.uploadState === 'uploading');
+  const tj = tr.find(j => j.state === 'working');
+  if (ex) t = `Clip Creator — Exporting ${Math.round((ex.progress || 0) * 100)}%`;
+  else if (up) t = `Clip Creator — Uploading ${Math.round((up.upProgress || 0) * 100)}%`;
+  else if (tj) t = `Clip Creator — Transcribing ${Math.round((tj.progress || 0) * 100)}%`;
+  if (t !== lastWindowTitle) {
+    lastWindowTitle = t;
+    api('/api/title', { title: t }).catch(() => {});
+  }
 }
 let MEDIA = '';   // video comes from its own port (see the server)
 function mediaUrl() { return mediaSrc('/media/preview?t=' + Date.now()); }

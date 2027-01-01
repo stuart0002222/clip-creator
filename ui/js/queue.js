@@ -4,7 +4,8 @@
 'use strict';
 
 // ---------- queue ----------
-const QS = { jobs: [], timer: null, lastDone: -1, outputFree: -1 };
+const QS = { jobs: [], timer: null, lastDone: -1, outputFree: -1, filter: 'all' };
+const qIsActive = j => j.state === 'queued' || j.state === 'working' || j.uploadState === 'queued' || j.uploadState === 'uploading';
 function qExportLine(j) {
   if (j.state === 'queued') return ['<span class="qmuted">Waiting</span>', null];
   if (j.state === 'working') return [esc(j.phase || 'Working') + ' · ' + Math.round(j.progress * 100) + '%', j.progress];
@@ -70,18 +71,27 @@ async function confirmDropTemp(j) {
 }
 QS.seen = new Set();
 function renderQueue() {
-  const jobs = QS.jobs;
+  const all = QS.jobs;
+  const jobs = all.filter(j => QS.filter === 'all' || (QS.filter === 'active' ? qIsActive(j) : !qIsActive(j)));
   const first = !QS.seen.size;
+  const empty = QS.filter === 'active' ? 'No exports or uploads are running or waiting.'
+    : QS.filter === 'finished' ? 'No finished exports yet.'
+    : 'Nothing in the queue.<br>Exports you start from the Library or the Editor show up here, and run in the background while you keep working.';
   $('#qlist').innerHTML = jobs.length ? jobs.map(j => {
     const h = qItemHTML(j);
     if (QS.seen.has(j.id)) return h;
     QS.seen.add(j.id);
     return first ? h : h.replace('class="qitem', 'class="qitem born');
-  }).join('')
-    : '<div class="qempty">Nothing in the queue.<br>Exports you start from the Library or the Editor show up here, and run in the background while you keep working.</div>';
-  $('#qnote').classList.toggle('hidden', (typeof IM !== 'undefined' && IM.tab !== 'jobs') || !jobs.some(j => j.state === 'queued' || j.state === 'working' || j.uploadState === 'queued' || j.uploadState === 'uploading'));
+  }).join('') : `<div class="qempty">${empty}</div>`;
+  $('#qnote').classList.toggle('hidden', !all.some(qIsActive));
   $('#qspace').textContent = QS.outputFree >= 0 ? `${fmtBytes(QS.outputFree)} free on the output drive` : '';
 }
+$('#qFilter').addEventListener('click', e => {
+  const b = e.target.closest('[data-qfilter]'); if (!b || b.dataset.qfilter === QS.filter) return;
+  QS.filter = b.dataset.qfilter;
+  document.querySelectorAll('#qFilter button').forEach(x => x.classList.toggle('on', x.dataset.qfilter === QS.filter));
+  renderQueue(); b.blur();
+});
 function queueCounts() {
   const c = { exporting: 0, waiting: 0, uploading: 0, failed: 0, upWaiting: 0 };
   for (const j of QS.jobs) {
@@ -115,6 +125,7 @@ function updateQueueChips() {
   chip.dataset.to = queue.length ? 'queue' : 'transcripts';
   chip.textContent = [...queue, transcripts].filter(Boolean).join(' · ');
   chip.classList.toggle('hidden', !chip.textContent);
+  if (typeof updateWindowTitle === 'function') updateWindowTitle();
 }
 async function pollQueue() {
   let q; try { q = await api('/api/queue'); } catch (e) { return; }

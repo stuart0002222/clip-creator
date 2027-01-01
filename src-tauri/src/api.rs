@@ -125,6 +125,48 @@ pub fn handle(mut req: Request) {
         "/api/status" => send_json(req, editor::get_status(), 200),
         "/api/heartbeat" | "/api/quit" => ok(req),
         "/api/queue" => send_json(req, queue::view(), 200),
+        "/api/storage" => send_json(req, storage_info(), 200),
+        "/api/storage/clear-temp" => {
+            let busy_editor = {
+                let e = lock(&st().ed);
+                e.busy || e.source_path.is_some()
+            };
+            let busy_queue = queue::view()["jobs"].as_array().is_some_and(|a| {
+                a.iter().any(|j| {
+                    matches!(j["state"].as_str(), Some("queued" | "working"))
+                        || matches!(j["uploadState"].as_str(), Some("queued" | "uploading"))
+                })
+            });
+            if busy_editor || busy_queue || crate::transcribe::using_work_dir() {
+                fail(req, String::from("Close the editor and wait for the queue and transcribing to finish before clearing temporary files"), 409)
+            } else {
+                let dir = paths().work_dir.clone();
+                let mut cleared = 0u64;
+                if let Ok(rd) = std::fs::read_dir(&dir) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        let ok = if p.is_dir() {
+                            std::fs::remove_dir_all(&p).is_ok()
+                        } else {
+                            std::fs::remove_file(&p).is_ok()
+                        };
+                        if ok {
+                            cleared += 1;
+                        }
+                    }
+                }
+                send_json(req, json!({ "ok": true, "cleared": cleared }), 200)
+            }
+        }
+        "/api/diag" => send_json(req, json!({ "text": diagnostics_text() }), 200),
+        "/api/title" => {
+            let b = body(&mut req);
+            if let Some(w) = crate::main_window() {
+                let t = b["title"].as_str().unwrap_or("Clip Creator");
+                let _ = w.set_title(if t.trim().is_empty() { "Clip Creator" } else { t });
+            }
+            ok(req)
+        }
         "/api/files" => {
             let folder = query(&url, "folder")
                 .filter(|f| !f.is_empty())
@@ -425,6 +467,72 @@ pub fn handle(mut req: Request) {
                     ok(req)
                 }
                 None => fail(req, "Immich is not set up", 400),
+            }
+        }
+        "/api/immich/edit" => {
+            let b = body(&mut req);
+            match crate::immich::download_to_work(b["id"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")) {
+                Ok(path) => send_json(req, json!({ "path": path.display().to_string() }), 200),
+                Err(e) => fail(req, e, 400),
+            }
+        }
+        "/api/immich/progress" => send_json(req, crate::immich::download_status(), 200),
+        "/api/immich/cancel" => {
+            let b = body(&mut req);
+            crate::immich::download_cancel(b["id"].as_str().unwrap_or(""));
+            ok(req)
+        }
+        "/api/downloads/list" => send_json(req, downloads_list(), 200),
+        "/api/downloads/clear" => {
+            let busy_editor = { let e = lock(&st().ed); e.busy || e.source_path.is_some() };
+            let busy_queue = queue::view()["jobs"].as_array().is_some_and(|a| a.iter().any(|j| matches!(j["state"].as_str(), Some("queued" | "working")) || matches!(j["uploadState"].as_str(), Some("queued" | "uploading"))));
+            if busy_editor || busy_queue || crate::transcribe::using_work_dir() || crate::transcribe::using_downloads() {
+                fail(req, String::from("Close the editor and wait for the queue and transcribing to finish before clearing downloads"), 409)
+            } else {
+                let dir = paths().downloads.clone();
+                let mut cleared = 0u64;
+                if let Ok(rd) = std::fs::read_dir(&dir) {
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        let ok = if p.is_dir() { std::fs::remove_dir_all(&p).is_ok() } else { std::fs::remove_file(&p).is_ok() };
+                        if ok { cleared += 1; }
+                    }
+                }
+                send_json(req, json!({ "ok": true, "cleared": cleared }), 200)
+            }
+        }
+        "/api/downloads/delete" => {
+            let b = body(&mut req);
+            let p = b["path"].as_str().unwrap_or("").to_string();
+            let original = Path::new(&p).to_path_buf();
+            let root = paths().downloads.canonicalize().unwrap_or_else(|_| paths().downloads.clone());
+            let target = original.canonicalize().unwrap_or_default();
+            if p.is_empty() || !target.starts_with(&root) || !target.is_file() {
+                fail(req, String::from("That file isn't in the Downloaded folder"), 400)
+            } else {
+                let lower = target.display().to_string().to_lowercase();
+                let in_editor = {
+                    let e = lock(&st().ed);
+                    e.source_path.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&lower))
+                        || e.preview_path.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&lower))
+                };
+                let in_queue = queue::queued_sources().contains(&lower);
+                let in_tr = crate::transcribe::using_path(&target.display().to_string());
+                if in_editor || in_queue || in_tr {
+                    fail(req, String::from("That video is open in the editor, or waiting in the queue or transcription. Close it first."), 409)
+                } else {
+                    match crate::platform::recycle(&original) {
+                        Ok(()) => {
+                            if let Some(parent) = original.parent() {
+                                if !parent.eq(&paths().downloads) {
+                                    let _ = std::fs::remove_dir(parent);
+                                }
+                            }
+                            send_json(req, json!({ "ok": true }), 200)
+                        }
+                        Err(e) => fail(req, format!("Couldn't remove it: {e}"), 500),
+                    }
+                }
             }
         }
         "/api/immich-test" => {
@@ -1132,8 +1240,75 @@ fn transcripts(mut req: Request, what: &str) {
                 }
             }
         }
+        "caption" => {
+            let out = if text("out").is_empty() { tr::find_out(&text("clip")) } else { text("out") };
+            let srt = match crate::checker::caption_srt(&out) {
+                Ok(s) => s,
+                Err(e) => return fail(req, e, 400),
+            };
+            let clip = crate::said::video(&out);
+            let default_dir = clip
+                .as_deref()
+                .and_then(|c| Path::new(c).parent().map(|p| p.to_path_buf()))
+                .filter(|p| p.is_dir())
+                .or_else(|| dirs::download_dir().filter(|d| d.is_dir()));
+            let video_name = clip.as_deref().map(file_name).unwrap_or_else(|| file_name(&out));
+            let stem = Path::new(&video_name).file_stem().and_then(|s| s.to_str()).unwrap_or("captions").to_string();
+            let mut d = rfd::FileDialog::new()
+                .set_title("Save captions as an SRT file")
+                .set_file_name(format!("{stem}.captions.srt"))
+                .add_filter("SubRip subtitles", &["srt"]);
+            if let Some(dir) = default_dir {
+                d = d.set_directory(dir);
+            }
+            match with_parent(d).save_file() {
+                Some(to) => std::fs::write(&to, srt.as_bytes())
+                    .map_err(|e| e.to_string())
+                    .map(|_| json!({ "path": to.display().to_string() })),
+                None => Ok(json!({ "canceled": true })),
+            }
+        }
         "corrected" => tr::corrected_parts(&text("id")),
         "check" => Ok(crate::checker::load(&text("clip"), &text("out"))),
+        "immich-check" => {
+            let id = text("id");
+            let existing = crate::immich::links_snapshot().get(&format!("assetout:{id}")).cloned().unwrap_or_default();
+            Ok(if !existing.is_empty() && crate::store::taken(&existing) {
+                json!({ "out": existing })
+            } else {
+                json!({ "out": "" })
+            })
+        }
+        "link-immich" => (|| -> Result<Value, String> {
+            let (path, id, name) = (text("path"), text("id"), text("name"));
+            let out = tr::outs_of(&path).into_iter().next().filter(|o| !o.is_empty()).unwrap_or_else(|| tr::find_out(&path));
+            if !out.is_empty() && crate::store::taken(&out) {
+                crate::immich::link_asset(&out, &name, &id);
+            }
+            Ok(json!({ "out": out }))
+        })(),
+        "immich" => (|| -> Result<Value, String> {
+            let (id, name) = (text("id"), text("name"));
+            if id.is_empty() {
+                return Err("No Immich video given".into());
+            }
+            if !lock(&st().cfg).tr_on {
+                return Err("Transcripts are switched off. Turn them on in Settings > Transcripts first.".into());
+            }
+            // already linked to a transcript that exists: open it instead of transcribing again
+            let existing = crate::immich::links_snapshot().get(&format!("assetout:{id}")).cloned().unwrap_or_default();
+            if !existing.is_empty() && crate::store::taken(&existing) {
+                return Ok(json!({ "added": 0, "skipped": 1, "queued": 0, "out": existing, "exists": true }));
+            }
+            let clip = crate::immich::download_to_work(&id, &name)?;
+            let clip_s = clip.display().to_string();
+            let (added, skipped, queued) = tr::add(&[clip_s.clone()], None, false, false)?;
+            let out = tr::outs_of(&clip_s).into_iter().next().unwrap_or_default();
+            if !out.is_empty() {
+                crate::immich::link_asset(&out, &name, &id);
+            }
+            Ok(json!({ "added": added, "skipped": skipped, "queued": queued, "out": out }))
+        })(),
         "correct" => serde_json::from_value(b["changes"].clone())
             .map_err(|e| e.to_string())
             .and_then(|c| crate::checker::save(&text("out"), &text("role"), &text("version"), c)),
@@ -1211,6 +1386,109 @@ fn transcripts(mut req: Request, what: &str) {
     }
 }
 
+fn downloads_list() -> Value {
+    fn walk(dir: &Path, out: &mut Vec<Value>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.is_file() {
+                let name = file_name(&p.display().to_string());
+                if !matches!(ext_lower(&name).as_str(), ".mp4" | ".mkv" | ".mov" | ".webm") {
+                    continue;
+                }
+                if let Ok(m) = e.metadata() {
+                    let modified = m.modified().ok();
+                    let dt: chrono::DateTime<chrono::Local> = modified.map(Into::into).unwrap_or_else(chrono::Local::now);
+                    out.push(json!({
+                        "path": p.display().to_string(),
+                        "name": name,
+                        "size": m.len(),
+                        "modified": dt.format("%Y-%m-%d %H:%M").to_string(),
+                        "mtime": modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0),
+                    }));
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(&paths().downloads, &mut out);
+    out.sort_by(|a, b| b["mtime"].as_u64().unwrap_or(0).cmp(&a["mtime"].as_u64().unwrap_or(0)));
+    json!({ "items": out })
+}
+
+fn dir_stats(p: &Path) -> (u64, usize) {
+    let mut bytes = 0u64;
+    let mut files = 0usize;
+    let mut stack = vec![p.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            for e in rd.flatten() {
+                let Ok(m) = e.metadata() else { continue };
+                if m.is_dir() {
+                    stack.push(e.path());
+                } else if m.is_file() {
+                    bytes += m.len();
+                    files += 1;
+                }
+            }
+        }
+    }
+    (bytes, files)
+}
+
+fn storage_info() -> Value {
+    let p = paths();
+    let c = lock(&st().cfg).clone();
+    let mut folders: Vec<Value> = vec![];
+    let mut add = |label: &str, path: std::path::PathBuf| {
+        if path.is_dir() {
+            let (bytes, files) = dir_stats(&path);
+            folders.push(json!({
+                "label": label, "path": path.display().to_string(),
+                "bytes": bytes, "files": files,
+            }));
+        }
+    };
+    add("Thumbnails and previews", p.thumb_dir.clone());
+    add("Transcripts", crate::shelf::folder());
+    add("Clips waiting for Immich", p.pending_dir.clone());
+    add("Sound waiting to be transcribed", p.sound_dir.clone());
+    add("Clips waiting to be checked", p.keep_dir.clone());
+    add("Downloaded from Immich", p.downloads.clone());
+    add("Temporary working copies", p.work_dir.clone());
+    add("Voices", crate::voices::root());
+    if !c.whisper_dir.is_empty() {
+        add("Whisper", std::path::PathBuf::from(&c.whisper_dir));
+    }
+    let log = p.settings.with_file_name("clip-creator.log");
+    json!({ "folders": folders, "log": log.display().to_string() })
+}
+
+fn diagnostics_text() -> String {
+    let p = paths();
+    let tool = |n: &str| crate::tools::find_tool(n).map(|x| x.display().to_string()).unwrap_or_else(|| "missing".into());
+    let mut s = String::new();
+    s.push_str(&format!("Clip Creator {}\n", env!("CARGO_PKG_VERSION")));
+    s.push_str(&format!("ffmpeg: {}\n", tool("ffmpeg")));
+    s.push_str(&format!("ffprobe: {}\n", tool("ffprobe")));
+    s.push_str(&format!("settings: {}\n", p.settings.display()));
+    s.push_str(&format!("transcripts: {}\n", crate::shelf::folder().display()));
+    s.push_str(&format!("thumbnails: {}\n", p.thumb_dir.display()));
+    s.push_str(&format!("work: {}\n", p.work_dir.display()));
+    let log = p.settings.with_file_name("clip-creator.log");
+    match std::fs::read_to_string(&log) {
+        Ok(t) => {
+            let tail: String = t.chars().rev().take(4000).collect::<String>().chars().rev().collect();
+            s.push_str("\n--- clip-creator.log (tail) ---\n");
+            s.push_str(&tail);
+        }
+        Err(_) => s.push_str("\n(no clip-creator.log)\n"),
+    }
+    s
+}
+
 fn said(mut req: Request, what: &str) {
     use crate::said;
     let b = body(&mut req);
@@ -1227,6 +1505,49 @@ fn said(mut req: Request, what: &str) {
             Ok(json!({ "ok": true }))
         }
         "delete" => said::delete(&text("out")).map(|_| json!({ "ok": true })),
+        "immich-find" => {
+            let out = text("out");
+            let name = said::clip_names(&out).into_iter().next().unwrap_or_default();
+            let dur = crate::checker::digest(&crate::store::gather(&out), false).map_or(0.0, |d| d.duration);
+            crate::immich::find_videos(&name, dur).map(|c| json!({ "name": name, "candidates": c }))
+        }
+        "immich-link" => {
+            let out = text("out");
+            let name = b["name"].as_str().map(String::from).unwrap_or_else(|| said::clip_names(&out).into_iter().next().unwrap_or_default());
+            crate::immich::link_asset(&out, &name, &text("asset"));
+            Ok(json!({ "ok": true }))
+        }
+        "immich-unlink" => {
+            let out = text("out");
+            let name = said::clip_names(&out).into_iter().next().unwrap_or_default();
+            crate::immich::unlink_asset(&out, &name);
+            Ok(json!({ "ok": true }))
+        }
+        "immich-download" => {
+            let out = text("out");
+            let creds = lock(&st().creds).clone();
+            let names = said::clip_names(&out);
+            let mut id = text("id");
+            if id.is_empty() {
+                id = names.iter().find_map(|n| crate::immich::linked_asset(&out, n)).unwrap_or_default();
+            }
+            if id.is_empty() {
+                Err("Link this transcript to an Immich video first".into())
+            } else {
+                let default_name = names.first().cloned().unwrap_or_else(|| format!("{}.mp4", file_name(&out)));
+                let mut d = rfd::FileDialog::new()
+                    .set_title("Save the video from Immich")
+                    .set_file_name(&default_name)
+                    .add_filter("Videos", &["mp4", "mkv"]);
+                if let Some(dir) = dirs::download_dir().filter(|d| d.is_dir()).or_else(|| Some(paths().keep_dir.clone())) {
+                    d = d.set_directory(dir);
+                }
+                match with_parent(d).save_file() {
+                    Some(to) => crate::immich::download_original(&creds, &id, &to).map(|_| json!({ "path": to.display().to_string() })),
+                    None => Ok(json!({ "canceled": true })),
+                }
+            }
+        }
         _ => return fail(req, "not found", 404),
     };
     match r {

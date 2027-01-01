@@ -52,6 +52,33 @@ function toast(html, o = {}) {
 }
 // Short notes (used all over the app).
 function flash(msg, kind) { toast(esc(msg), { kind: kind || 'info' }); }
+// A toast that stays up while work runs, with its own progress bar and optional Cancel.
+function taskToast(html, onCancel) {
+  const box = $('#toasts');
+  const el = document.createElement('div');
+  el.className = 'toast info task';
+  el.innerHTML = `<div class="tmsg"><div class="ttext">${html}</div><div class="tprog"><div></div></div></div>` +
+    (onCancel ? '<button class="taction">Cancel</button>' : '');
+  box.appendChild(el);
+  const text = el.querySelector('.ttext'), fill = el.querySelector('.tprog>div');
+  let closed = false;
+  const t = {
+    set(msg, frac) {
+      if (closed) return;
+      text.innerHTML = msg;
+      fill.style.width = (frac === null || frac === undefined ? 35 : Math.max(0, Math.min(100, Math.round(frac * 100)))) + '%';
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      el.classList.add('out');
+      setTimeout(() => el.remove(), 180);
+    }
+  };
+  if (onCancel) el.querySelector('.taction').onclick = onCancel;
+  while (box.children.length > 5) box.firstElementChild.remove();
+  return t;
+}
 
 // ---------- quick tooltips ----------
 // The window's own tooltips take a second to appear and can't be styled, so buttons with a
@@ -110,7 +137,7 @@ const LIB_KEYS = [
   ['F5', 'Refresh'],
 ];
 const APP_KEYS = [
-  ['Ctrl+1', 'Library'], ['Ctrl+2', 'Editor'], ['Ctrl+3', 'Transcripts'], ['Ctrl+4', 'Queue'],
+  ['Ctrl+1', 'Library'], ['Ctrl+2', 'Editor'], ['Ctrl+3', 'Transcripts'], ['Ctrl+4', 'Voices'], ['Ctrl+5', 'Queue'],
   ['Ctrl+,', 'Settings'], ['F1 / ?', 'This list'],
   ['Esc', 'Go back one step: close a menu or window, clear the selection, then back to the library'],
 ];
@@ -155,8 +182,8 @@ document.addEventListener('keydown', e => {
     if (k === '1') { e.preventDefault(); $('#tabLib').click(); return; }
     if (k === '2') { e.preventDefault(); if (S.file) showScreen('editor'); return; }
     if (k === '3') { e.preventDefault(); if (trOn()) $('#tabTr').click(); return; }
-    if (k === '4') { e.preventDefault(); showScreen('queue'); return; }
-    if (k === '5') { e.preventDefault(); if (trOn()) $('#tabVo').click(); return; }
+    if (k === '4') { e.preventDefault(); if (trOn()) $('#tabVo').click(); return; }
+    if (k === '5') { e.preventDefault(); showScreen('queue'); return; }
     if (k === 'f' && UI.screen === 'transcripts') { e.preventDefault(); $('#svQ').focus(); $('#svQ').select(); return; }
     if (k === ',') { e.preventDefault(); openSettings(); return; }
   }

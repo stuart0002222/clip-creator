@@ -79,6 +79,10 @@ pub struct Cfg {
     pub tr_folder: String,
     /// Keep a video's transcripts together in a zip, instead of as loose files.
     pub tr_zip: bool,
+    /// Also write a readable caption SRT beside exported clips (for editors like DaVinci Resolve).
+    pub tr_caption: bool,
+    /// Delete a recording's own transcript after a clip has been cut from it.
+    pub tr_drop_source: bool,
     /// Move transcripts over 30 days old to the Recycle Bin.
     pub tr_clear: bool,
     /// Programs that count as games, and ones that don't (see games.rs).
@@ -163,6 +167,8 @@ impl Default for Cfg {
             tr_srt: false,
             tr_gpu: "balanced".into(),
             tr_zip: true,
+            tr_caption: true,
+            tr_drop_source: false,
             tr_clear: true,
             tr_folder: String::new(),
             tr_games: vec![],
@@ -310,6 +316,8 @@ impl Cfg {
             ("srt", &mut self.tr_srt),
             ("second", &mut self.tr_second),
             ("zip", &mut self.tr_zip),
+            ("caption", &mut self.tr_caption),
+            ("dropSource", &mut self.tr_drop_source),
             ("clearOld", &mut self.tr_clear),
             ("voices", &mut self.tr_voices),
         ] {
@@ -367,7 +375,7 @@ impl Cfg {
             "on": self.tr_on, "find": self.tr_find, "language": self.tr_language,
             "auto": self.tr_auto, "check": self.tr_check, "editor": self.tr_editor, "whole": self.tr_whole, "onOpen": self.tr_open, "openFolder": self.tr_open_folder, "second": self.tr_second, "mic": self.tr_mic, "discord": self.tr_discord,
             "model": self.tr_model, "words": self.tr_words, "wordsOn": self.tr_words_on, "srt": self.tr_srt,
-            "gpu": self.tr_gpu, "folder": self.tr_folder, "zip": self.tr_zip, "clearOld": self.tr_clear,
+            "gpu": self.tr_gpu, "folder": self.tr_folder, "zip": self.tr_zip, "caption": self.tr_caption, "dropSource": self.tr_drop_source, "clearOld": self.tr_clear,
             "games": self.tr_games, "notGames": self.tr_not_games, "friends": self.tr_friends,
             "voices": self.tr_voices, "me": self.tr_me, "sure": self.tr_sure, "voiceModel": self.tr_voice_model,
         })

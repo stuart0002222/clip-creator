@@ -348,6 +348,7 @@ pub fn videos(creds: &Creds, album_only: bool, next: &Value) -> Result<Value, St
         _ => return Err(error_of(&r)),
     }
     let a = &r.json["assets"];
+    let links = links_snapshot();
     let items: Vec<Value> = a["items"]
         .as_array()
         .map(|v| v.as_slice())
@@ -355,12 +356,15 @@ pub fn videos(creds: &Creds, album_only: bool, next: &Value) -> Result<Value, St
         .iter()
         .filter(|x| x["isTrashed"].as_bool() != Some(true))
         .map(|x| {
+            let id = x["id"].as_str().unwrap_or("");
+            let transcript = links.get(&format!("assetout:{id}")).cloned().unwrap_or_default();
             json!({
                 "id": x["id"], "name": x["originalFileName"],
                 // the time the video was recorded, as it was in that place
                 "date": x["localDateTime"].as_str().or(x["fileCreatedAt"].as_str()),
                 "duration": duration_secs(x["duration"].as_str().unwrap_or("")),
                 "favorite": x["isFavorite"],
+                "transcript": transcript,
             })
         })
         .collect();
@@ -370,6 +374,365 @@ pub fn videos(creds: &Creds, album_only: bool, next: &Value) -> Result<Value, St
         _ => Value::Null,
     };
     Ok(json!({ "items": items, "next": next, "albumMissing": false }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Links between local transcripts and Immich assets (so a missing local video can be streamed)
+// ---------------------------------------------------------------------------------------------
+
+fn links_file() -> std::path::PathBuf {
+    crate::util::paths().transcripts.with_file_name("ClipCreator.immich-links.json")
+}
+
+/// Saved links: "out:<transcript out lower>" -> asset id, "name:<file name lower>" -> asset id,
+/// and "assetout:<asset id>" -> transcript out (to show transcript badges in the Immich grid).
+pub fn links_snapshot() -> std::collections::HashMap<String, String> {
+    let v = crate::util::read_json(&links_file()).unwrap_or(Value::Null);
+    v["links"]
+        .as_object()
+        .map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+        .unwrap_or_default()
+}
+
+fn save_links(m: &std::collections::HashMap<String, String>) {
+    let mut o = serde_json::Map::new();
+    for (k, v) in m {
+        o.insert(k.clone(), json!(v));
+    }
+    if let Err(e) = crate::util::write_atomic(&links_file(), json!({ "links": o }).to_string().as_bytes()) {
+        crate::util::log_error(&format!("couldn't save Immich links: {e}"));
+    }
+}
+
+fn clip_file_name(name: &str) -> String {
+    crate::util::file_name(name).trim().to_lowercase()
+}
+
+pub fn linked_in(m: &std::collections::HashMap<String, String>, out: &str, clip_name: &str) -> Option<String> {
+    if !out.is_empty() {
+        if m.contains_key(&format!("nolink:{}", out.to_lowercase())) {
+            return None;
+        }
+        if let Some(id) = m.get(&format!("out:{}", out.to_lowercase())) {
+            return Some(id.clone());
+        }
+    }
+    let n = clip_file_name(clip_name);
+    if !n.is_empty() {
+        if let Some(id) = m.get(&format!("name:{n}")) {
+            return Some(id.clone());
+        }
+    }
+    None
+}
+
+/// True after the user unlinked this transcript: don't link it again by name on its own.
+pub fn no_auto_link(out: &str) -> bool {
+    !out.is_empty() && links_snapshot().contains_key(&format!("nolink:{}", out.to_lowercase()))
+}
+
+pub fn linked_asset(out: &str, clip_name: &str) -> Option<String> {
+    linked_in(&links_snapshot(), out, clip_name)
+}
+
+pub fn link_asset(out: &str, clip_name: &str, asset_id: &str) {
+    if asset_id.is_empty() || !is_asset_id(asset_id) {
+        return;
+    }
+    let mut m = links_snapshot();
+    if !out.is_empty() {
+        m.remove(&format!("nolink:{}", out.to_lowercase()));
+        m.insert(format!("out:{}", out.to_lowercase()), asset_id.to_string());
+        m.insert(format!("assetout:{asset_id}"), out.to_string());
+    }
+    let n = clip_file_name(clip_name);
+    if !n.is_empty() {
+        m.insert(format!("name:{n}"), asset_id.to_string());
+    }
+    save_links(&m);
+}
+
+pub fn unlink_asset(out: &str, clip_name: &str) {
+    let mut m = links_snapshot();
+    if !out.is_empty() {
+        m.remove(&format!("out:{}", out.to_lowercase()));
+        m.insert(format!("nolink:{}", out.to_lowercase()), "1".into());
+        let stale: Vec<String> = m.iter().filter(|(k, v)| k.starts_with("assetout:") && v.eq_ignore_ascii_case(out)).map(|(k, _)| k.clone()).collect();
+        for k in stale { m.remove(&k); }
+    }
+    let n = clip_file_name(clip_name);
+    if !n.is_empty() {
+        m.remove(&format!("name:{n}"));
+    }
+    save_links(&m);
+}
+
+/// Videos in Immich with this exact file name, the closest length first.
+pub fn find_videos(clip_name: &str, duration: f64) -> Result<Vec<Value>, String> {
+    let creds = crate::app::lock(&crate::app::st().creds).clone();
+    if creds.url.is_empty() || creds.key.is_empty() {
+        return Err("Immich is not set up in Settings".into());
+    }
+    let name = crate::util::file_name(clip_name);
+    if name.is_empty() {
+        return Ok(vec![]);
+    }
+    let c = client(Duration::from_secs(20))?;
+    let body = json!({ "type": "VIDEO", "originalFileName": name, "size": 30, "withDeleted": false });
+    let r = call(&c, &creds, "POST", "/search/metadata", Some(body), true)?;
+    if r.code != 200 {
+        return Err(error_of(&r));
+    }
+    let mut out: Vec<Value> = vec![];
+    for x in r.json["assets"]["items"].as_array().cloned().unwrap_or_default() {
+        if x["isTrashed"].as_bool() == Some(true) {
+            continue;
+        }
+        let n = x["originalFileName"].as_str().unwrap_or("");
+        if !n.eq_ignore_ascii_case(&name) {
+            continue;
+        }
+        let d = duration_secs(x["duration"].as_str().unwrap_or(""));
+        out.push(json!({
+            "id": x["id"], "name": n, "duration": d,
+            "date": x["localDateTime"].as_str().or(x["fileCreatedAt"].as_str()),
+        }));
+    }
+    out.sort_by(|a, b| {
+        (a["duration"].as_f64().unwrap_or(0.0) - duration)
+            .abs()
+            .total_cmp(&(b["duration"].as_f64().unwrap_or(0.0) - duration).abs())
+    });
+    Ok(out)
+}
+
+struct DlState {
+    id: String,
+    active: bool,
+    name: String,
+    total: u64,
+    done: u64,
+    canceled: bool,
+    error: String,
+}
+
+static DL: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, DlState>>> =
+    std::sync::OnceLock::new();
+
+fn dl_lock() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, DlState>> {
+    DL.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn download_cancel(id: &str) {
+    let mut g = dl_lock();
+    if id.is_empty() {
+        for d in g.values_mut() {
+            if d.active {
+                d.canceled = true;
+            }
+        }
+    } else if let Some(d) = g.get_mut(id) {
+        if d.active {
+            d.canceled = true;
+        }
+    }
+}
+
+pub fn download_status() -> Value {
+    let g = dl_lock();
+    let list: Vec<Value> = g
+        .values()
+        .filter(|d| d.active)
+        .map(|d| json!({ "id": d.id, "name": d.name, "total": d.total, "done": d.done, "error": d.error }))
+        .collect();
+    json!({ "downloads": list })
+}
+
+fn dl_fail(id: &str, e: &str) {
+    if let Some(d) = dl_lock().get_mut(id) {
+        d.active = false;
+        d.error = e.to_string();
+    }
+}
+
+/// Saves the original file of an Immich asset to `to`, with progress in `download_status`.
+pub fn download_original(creds: &Creds, id: &str, to: &std::path::Path) -> Result<(), String> {
+    use std::io::Write;
+    if !is_asset_id(id) {
+        return Err("bad id".into());
+    }
+    if creds.url.is_empty() || creds.key.is_empty() {
+        return Err("Immich is not set up".into());
+    }
+    let name = crate::util::file_name(&to.display().to_string());
+    {
+        let mut g = dl_lock();
+        if g.get(id).map(|d| d.active).unwrap_or(false) {
+            return Err("That video is already downloading.".into());
+        }
+        g.insert(
+            id.to_string(),
+            DlState {
+                id: id.to_string(),
+                active: true,
+                name: name.clone(),
+                total: 0,
+                done: 0,
+                canceled: false,
+                error: String::new(),
+            },
+        );
+    }
+    let tmp = to.with_extension("part");
+    let have = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+    let c = match Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(None)
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let s = e.to_string();
+            dl_fail(id, &s);
+            return Err(s);
+        }
+    };
+    let mut req = c
+        .get(format!("{}/assets/{id}/original", base(&creds.url)))
+        .header("x-api-key", &creds.key);
+    if have > 0 {
+        req = req.header("Range", format!("bytes={have}-"));
+    }
+    let mut r = match req.send() {
+        Ok(r) => r,
+        Err(e) => {
+            let s = err_text(e);
+            dl_fail(id, &s);
+            return Err(s);
+        }
+    };
+    let code = r.status().as_u16();
+    if code == 416 {
+        // the partial file doesn't match the server's copy any more: start again from nothing
+        let _ = std::fs::remove_file(&tmp);
+        if let Some(d) = dl_lock().get_mut(id) {
+            d.active = false;
+        }
+        return download_original(creds, id, to);
+    }
+    if !(200..300).contains(&code) {
+        let msg = match code {
+            403 => "The API key can't download originals. Give it the asset.download permission in Immich.".to_string(),
+            401 => "The API key was rejected by Immich.".to_string(),
+            _ => format!("Immich answered HTTP {code}"),
+        };
+        dl_fail(id, &msg);
+        return Err(msg);
+    }
+    let resume = have > 0 && code == 206;
+    let start = if resume { have } else { 0 };
+    let total = if r.content_length().unwrap_or(0) > 0 { start + r.content_length().unwrap_or(0) } else { 0 };
+    if let Some(d) = dl_lock().get_mut(id) {
+        d.total = total;
+        d.done = start;
+        d.canceled = false;
+    }
+    let res = (|| -> Result<u64, String> {
+        let mut f = if resume {
+            std::fs::OpenOptions::new().append(true).open(&tmp)
+        } else {
+            std::fs::File::create(&tmp)
+        }
+        .map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut done = start;
+        loop {
+            if dl_lock().get(id).map(|d| d.canceled).unwrap_or(false) {
+                return Err("Canceled".into());
+            }
+            let n = r.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            done += n as u64;
+            if let Some(d) = dl_lock().get_mut(id) {
+                d.done = done;
+            }
+        }
+        f.flush().map_err(|e| e.to_string())?;
+        Ok(done)
+    })();
+    match res {
+        Ok(done) => match std::fs::rename(&tmp, to) {
+            Ok(()) => {
+                if let Some(d) = dl_lock().get_mut(id) {
+                    d.active = false;
+                    d.done = done;
+                    if d.total == 0 {
+                        d.total = done;
+                    }
+                }
+                Ok(())
+            }
+            Err(e) => {
+                let s = e.to_string();
+                dl_fail(id, &s);
+                Err(s)
+            }
+        },
+        Err(e) => {
+            // the partial file is kept so the next try can continue from it
+            dl_fail(id, &e);
+            Err(e)
+        }
+    }
+}
+
+/// Downloads an asset's original into the Downloaded folder so the editor can open it straight
+/// away. The same asset is reused if it is already there.
+pub fn download_to_work(id: &str, name: &str) -> Result<std::path::PathBuf, String> {
+    let creds = crate::app::lock(&crate::app::st().creds).clone();
+    if !is_asset_id(id) {
+        return Err("bad id".into());
+    }
+    if creds.url.is_empty() || creds.key.is_empty() {
+        return Err("Immich is not set up in Settings".into());
+    }
+    let clean: String = crate::util::file_name(name)
+        .chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || (c as u32) < 32 {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let clean = if clean.trim().is_empty() { format!("{id}.mp4") } else { clean.trim().to_string() };
+    let dir = crate::util::paths().downloads.join(id);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let to = dir.join(&clean);
+    if to.is_file() && std::fs::metadata(&to).map(|m| m.len() > 0).unwrap_or(false) {
+        return Ok(to);
+    }
+    download_original(&creds, id, &to)?;
+    Ok(to)
+}
+
+/// Sets the `asset_id` from an upload for whichever transcript key is known now.
+pub fn link_upload(out: &str, output: &str, out_name: &str, asset_id: &str) {
+    if asset_id.is_empty() {
+        return;
+    }
+    let mut key = out.to_string();
+    if key.is_empty() {
+        key = crate::shelf::find_out(output);
+    }
+    let name = if !out_name.is_empty() { out_name.to_string() } else { crate::util::file_name(output) };
+    link_asset(&key, &name, asset_id);
 }
 
 /// Immich gives a video's length as "0:01:23.456000".
@@ -480,7 +843,7 @@ pub fn test(url: &str, key: &str, album: &str) -> Value {
         _ => (None, None),
     };
     // asset.view can only be checked on a video that's there
-    let view_ok = first.and_then(|id| {
+    let view_ok = first.clone().and_then(|id| {
         let r = c
             .get(format!("{}/assets/{id}/thumbnail?size=thumbnail", base(url)))
             .header("x-api-key", key)
@@ -488,6 +851,20 @@ pub fn test(url: &str, key: &str, album: &str) -> Value {
             .ok()?;
         match r.status().as_u16() {
             200 => Some(true),
+            403 => Some(false),
+            _ => None,
+        }
+    });
+    // asset.download is checked on the original of the same video, asking for one byte only
+    let download_ok = first.and_then(|id| {
+        let r = c
+            .get(format!("{}/assets/{id}/original", base(url)))
+            .header("x-api-key", key)
+            .header("Range", "bytes=0-0")
+            .send()
+            .ok()?;
+        match r.status().as_u16() {
+            200 | 206 => Some(true),
             403 => Some(false),
             _ => None,
         }
@@ -506,6 +883,7 @@ pub fn test(url: &str, key: &str, album: &str) -> Value {
     let mut lines = vec!["Connected. The key works.".to_string(), String::new()];
     lines.push(format!("{}  asset.read (list videos for In Immich)", mark(read_ok)));
     lines.push(format!("{}  asset.view (thumbnails and playing them)", mark(view_ok)));
+    lines.push(format!("{}  asset.download (downloading originals to edit or transcribe)", mark(download_ok)));
     if has_album {
         lines.push(format!("{}  album.read (find the album)", mark(album_ok)));
     }
@@ -529,6 +907,7 @@ pub fn test(url: &str, key: &str, album: &str) -> Value {
     ));
     let missing = read_ok == Some(false)
         || view_ok == Some(false)
+        || download_ok == Some(false)
         || (has_album && album_ok == Some(false));
     if missing {
         lines[0] = "Connected, but the key is missing a permission.".into();

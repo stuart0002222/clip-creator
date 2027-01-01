@@ -148,6 +148,7 @@ function showScreen(name) {
   $('#tabTr').classList.toggle('active', name === 'transcripts');
   $('#tabVo').classList.toggle('active', false);   // svView marks the active one when it's the transcript screen
   if (name === 'queue') { renderQueue(); pollQueueSoon(0); }
+  if (name === 'library' && typeof onLibraryShown === 'function') onLibraryShown();
   if (typeof QS !== 'undefined') updateQueueChips();
   $('#secPanel').classList.toggle('hidden', name !== 'editor');
   $('#libHelp').classList.toggle('hidden', name !== 'library');

@@ -785,6 +785,7 @@ pub fn label(out: &str, me: &str, was: &[Vec<(f64, f64)>], pieces: &Pieces, cut:
         }
     }
     commit(out, changes)?;
+    refresh_caption(out);
     Ok(did_cut)
 }
 
@@ -1100,7 +1101,176 @@ pub fn save(out: &str, role: &str, seen: &str, changes: Vec<Correction>) -> Resu
     }
     commit(out, changes)?;
     crate::transcribe::corrected_again(out);
-    track(out, role)
+    let res = track(out, role);
+    refresh_caption(out);
+    res
+}
+
+// ---------------------------------------------------------------------------------------------
+// Caption SRT for video editors (DaVinci Resolve and others)
+// ---------------------------------------------------------------------------------------------
+
+/// Writes `<clip>.captions.srt` beside a local clip, if the setting is on. Skips temporary
+/// working copies and clips that aren't on disk.
+pub fn write_caption_beside(out: &str, clip: &str) {
+    let (on, cap) = {
+        let c = lock(&st().cfg);
+        (c.tr_on, c.tr_caption)
+    };
+    if !on || !cap || clip.is_empty() || !std::path::Path::new(clip).is_file() || crate::util::in_work_dir(clip) {
+        return;
+    }
+    let Ok(srt) = caption_srt(out) else { return };
+    let to = std::path::Path::new(clip).with_extension("captions.srt");
+    if let Err(e) = crate::util::write_atomic(&to, srt.as_bytes()) {
+        crate::util::log_error(&format!("couldn't write {}: {e}", to.display()));
+    }
+}
+
+/// Rewrites the caption file for this transcript's local clip, if it has one.
+pub fn refresh_caption(out: &str) {
+    let (on, cap) = {
+        let c = lock(&st().cfg);
+        (c.tr_on, c.tr_caption)
+    };
+    if !on || !cap {
+        return;
+    }
+    if let Some(clip) = crate::said::video(out) {
+        write_caption_beside(out, &clip);
+    }
+}
+
+fn srt_time(t: f64) -> String {
+    let ms = (t.max(0.0) * 1000.0).round() as u64;
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+
+/// Breaks one caption into lines of roughly `width` characters.
+fn caption_wrap(text: &str, width: usize) -> String {
+    let mut lines: Vec<String> = vec![];
+    let mut cur = String::new();
+    for w in text.split_whitespace() {
+        let add = if cur.is_empty() { w.chars().count() } else { cur.chars().count() + 1 + w.chars().count() };
+        if add > width && !cur.is_empty() {
+            lines.push(cur);
+            cur = w.to_string();
+        } else {
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(w);
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines.join("\n")
+}
+
+/// Splits one corrected segment into short, readable caption cues.
+fn caption_cues(s: &Segment, who: Option<&str>, out: &mut Vec<(f64, f64, String)>) {
+    let text = tidy(&s.text);
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    if tokens.is_empty() {
+        return;
+    }
+    // Use the word timings when they line up with the text; otherwise share the time by length.
+    let words: Vec<(f64, f64)> = if s.words.len() == tokens.len() {
+        s.words.iter().map(|w| (w.start, w.end)).collect()
+    } else {
+        let total: usize = tokens.iter().map(|t| t.chars().count().max(1)).sum();
+        let mut at = s.start;
+        let span = (s.end - s.start).max(0.05);
+        tokens
+            .iter()
+            .map(|t| {
+                let d = span * t.chars().count().max(1) as f64 / total as f64;
+                let a = at;
+                at += d;
+                (a, at)
+            })
+            .collect()
+    };
+    let prefix = who.map(|w| format!("{w}: ")).unwrap_or_default();
+    let max_chars = 84usize.saturating_sub(prefix.chars().count()).max(24);
+    let mut i = 0;
+    while i < tokens.len() {
+        let start = i;
+        let mut len = 0usize;
+        let mut j = i;
+        while j < tokens.len() {
+            let tlen = tokens[j].chars().count();
+            let next = if j == start { tlen } else { len + 1 + tlen };
+            if j > start && (next > max_chars || words[j].1 - words[start].0 > 6.5) {
+                break;
+            }
+            len = next;
+            j += 1;
+            if j < tokens.len() && words[j].0 - words[j - 1].1 > 0.9 {
+                break;
+            }
+        }
+        let a = words[start].0.max(0.0).min(s.end.max(0.0));
+        let mut b = words[j - 1].1.max(a + 0.05);
+        // keep a caption up for a moment, but never push it into the next cue
+        let want = a + 0.9;
+        if b < want {
+            b = match (j < tokens.len()).then(|| words[j].0 - 0.02) {
+                Some(n) if n > a + 0.08 => want.min(n),
+                Some(_) => b,
+                None => want,
+            };
+        }
+        let line = format!("{prefix}{}", tokens[start..j].join(" "));
+        out.push((a, b, caption_wrap(&line, 42)));
+        i = j;
+    }
+}
+
+/// A caption-ready SRT for video editors: readable phrases, speaker names and all tracks
+/// merged in time order, built from the corrected transcript.
+pub fn caption_srt(out: &str) -> Result<String, String> {
+    let files = store::gather(out);
+    let mut cues: Vec<(f64, f64, String)> = vec![];
+    for role in ROLES {
+        let Some(raw) = files.get(&tail(role, "json")) else { continue };
+        let Ok(t) = read(raw) else { continue };
+        // The saved transcript's segments are already the corrected ones (the same ones the
+        // window shows), so don't apply the corrections list a second time.
+        for s in t.segments {
+            let speaker = s.speaker.as_deref().filter(|n| !n.is_empty() && *n != UNSURE);
+            let who = if role == ROLES[0] { Some("You") } else { speaker };
+            caption_cues(&s, who, &mut cues);
+        }
+    }
+    if cues.is_empty() {
+        return Err("There are no lines to turn into captions yet".into());
+    }
+    cues.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for i in 0..cues.len().saturating_sub(1) {
+        let next = cues[i + 1].0;
+        if cues[i].1 > next - 0.02 {
+            cues[i].1 = (next - 0.02).max(cues[i].0 + 0.02);
+        }
+    }
+    let mut srt = String::new();
+    for (n, (a, b, text)) in cues.iter().enumerate() {
+        srt.push_str(&format!(
+            "{}\r\n{} --> {}\r\n{}\r\n\r\n",
+            n + 1,
+            srt_time(*a),
+            srt_time(b.max(*a + 0.05)),
+            text
+        ));
+    }
+    Ok(srt)
 }
 
 #[cfg(test)]
@@ -1432,6 +1602,31 @@ mod tests {
         // two people in it: a name only when it's nearly all theirs
         assert_eq!(v(3), [(s("unsure"), s("one two tree four five"))]);
         assert_eq!(v(4), [(s("Josh"), s("one two tree four five"))]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn captions_are_readable_phrases_with_speakers() {
+        let (dir, out) = made("captions", &[
+            ("mic", &[(1.0, "Hello there friend")]),
+            ("discord", &[(4.0, "This is a much longer line that should stay readable in the subtitle track")]),
+        ]);
+        let srt = caption_srt(&out).unwrap();
+        assert!(srt.contains("1\r\n00:00:01,000 --> "), "{srt}");
+        assert!(srt.contains("You: Hello there friend"), "{srt}");
+        assert!(srt.matches(" --> ").count() >= 2, "{srt}");
+        // corrections are used
+        let ver = version(&std::fs::read(store::loose_for(&out, "mic.json")).unwrap());
+        save(&out, "mic", &ver, vec![Correction { line: 0, text: Some(s("Hello there, mate")), ..Default::default() }]).unwrap();
+        let srt = caption_srt(&out).unwrap();
+        assert!(srt.contains("You: Hello there, mate"), "{srt}");
+        assert!(!srt.contains("Hello there friend"), "{srt}");
+        // a line taken out is left out (not applied to the wrong line)
+        let disc = "discord";
+        let ver = version(&std::fs::read(store::loose_for(&out, "discord.json")).unwrap());
+        save(&out, disc, &ver, vec![Correction { line: 0, removed: true, ..Default::default() }]).unwrap();
+        let srt = caption_srt(&out).unwrap();
+        assert!(!srt.contains("much longer line"), "{srt}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

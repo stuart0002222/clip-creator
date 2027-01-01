@@ -110,6 +110,36 @@ fn snapshot() -> Vec<(JobRef, Arc<AtomicBool>)> {
     lock(&LANE).jobs.clone()
 }
 
+/// Is a transcript job waiting on or reading this exact video?
+pub fn using_path(path: &str) -> bool {
+    snapshot().iter().any(|(j, _)| {
+        let j = lock(j);
+        (j.state == "waiting" || j.state == "working") && j.clip.eq_ignore_ascii_case(path)
+    })
+}
+
+/// Is a transcript job waiting on or reading a video in the Downloaded folder?
+pub fn using_downloads() -> bool {
+    let root = crate::util::paths().downloads.clone();
+    snapshot().iter().any(|(j, _)| {
+        let j = lock(j);
+        (j.state == "waiting" || j.state == "working")
+            && !j.clip.is_empty()
+            && std::path::Path::new(&j.clip).starts_with(&root)
+    })
+}
+
+/// Is a transcript job waiting on or reading a video in the temporary work folder?
+pub fn using_work_dir() -> bool {
+    let root = crate::util::paths().work_dir.clone();
+    snapshot().iter().any(|(j, _)| {
+        let j = lock(j);
+        (j.state == "waiting" || j.state == "working")
+            && !j.clip.is_empty()
+            && std::path::Path::new(&j.clip).starts_with(&root)
+    })
+}
+
 fn find(id: &str) -> Option<(JobRef, Arc<AtomicBool>)> {
     snapshot().into_iter().find(|(j, _)| lock(j).id == id)
 }
@@ -744,9 +774,38 @@ pub fn after_export(jr: &crate::queue::JobRef) {
                 move_on(&mut t);
             }
         }
+        // words carried over from the recording are ready now: write the caption file too
+        if local {
+            crate::checker::write_caption_beside(&t.out, &output);
+            if !t.twin.is_empty() {
+                crate::checker::write_caption_beside(&t.twin_out, &t.twin);
+            }
+        }
     }
     push(t);
     save();
+}
+
+/// When the setting is on: after a clip has been cut from a recording, the recording's own
+/// transcript is moved to the Recycle Bin (the clip's carried copy stays).
+pub fn drop_recording_transcript(jr: &crate::queue::JobRef) {
+    if !lock(&st().cfg).tr_drop_source {
+        return;
+    }
+    let (kind, source, output) = {
+        let j = lock(jr);
+        (j.kind.clone(), j.source.clone(), j.output.clone())
+    };
+    if kind != "clip" || source.is_empty() || source.eq_ignore_ascii_case(&output) {
+        return;
+    }
+    let Some(out) = crate::shelf::existing(&source) else { return };
+    if crate::shelf::existing(&output).is_some_and(|o| o.eq_ignore_ascii_case(&out)) {
+        return;
+    }
+    if let Err(e) = crate::said::delete(&out) {
+        crate::util::log_error(&format!("couldn't drop the recording's transcript: {e}"));
+    }
 }
 
 /// An export has the same tracks as its recording. When they have to be looked for, what was used
@@ -1476,6 +1535,7 @@ fn write(
             }
         }
         store::change(&out, &changes)?;
+        crate::checker::write_caption_beside(&out, &clip);
     }
     if !job.sound_only {
         remember(&job.clip, &job.out);
