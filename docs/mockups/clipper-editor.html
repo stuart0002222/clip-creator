@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clip Creator - Clipper in the Editor mock-up</title>
+<style>
+:root{
+  --bg:#0D0D11;--card:#16161C;--card2:#121217;--input:#1E1E26;--border:#30303B;--line:#25252E;
+  --text:#F2F1F7;--muted:#A9A8B6;--dim:#8D8C9B;--hover:#272731;
+  --accent:#A897FF;--accentH:#BAAEFF;--onaccent:#140F2E;--selbg:rgba(168,151,255,.14);
+  --ok:#4ADE9A;--warn:#FFC56B;--blue:#8FB8FF;--cyan:#6FE9FF;--err:#FF7A85;
+  --mono:"Cascadia Mono","Cascadia Code",Consolas,monospace;
+  --side:340px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow:hidden}
+button{font:inherit;color:var(--text);background:var(--input);border:1px solid var(--border);border-radius:10px;padding:7px 12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}
+button:hover{background:var(--hover)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--onaccent);font-weight:650}
+button.primary:hover{background:var(--accentH)}
+.round{width:34px;height:34px;padding:0;border-radius:17px;border:0;background:transparent;color:var(--muted)}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.glass{background:rgba(20,20,26,.74);border:1px solid rgba(255,255,255,.09);color:var(--text);backdrop-filter:blur(10px)}
+.glass:hover{background:rgba(36,36,46,.9)}
+.pillbtn{height:34px;padding:0 13px;border-radius:17px;font-size:13px;font-weight:500}
+
+.app{display:grid;grid-template-columns:minmax(0,1fr) var(--side);grid-template-rows:62px minmax(0,1fr);column-gap:12px;height:100vh;padding:0 14px 14px}
+header{grid-column:1/3;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}
+.hside{display:flex;align-items:center;gap:8px;min-width:0}
+.right-side{justify-content:flex-end}
+.brand{display:flex;align-items:center;gap:10px}
+.brandmark{width:28px;height:28px;border-radius:8px;background:linear-gradient(145deg,#b5a6ff,#6d59de 55%,#231b46);display:grid;place-items:center;box-shadow:0 0 18px rgba(168,151,255,.25)}
+.brandmark span{width:10px;height:11px;border-radius:3px;background:#120f20;box-shadow:0 0 0 2px rgba(255,255,255,.18)}
+h1{font-size:15px;margin:0;font-weight:700;letter-spacing:-.2px}
+.ver{color:var(--muted);font-size:12px;white-space:nowrap}
+.navpill{display:flex;gap:2px;padding:3px;border-radius:21px;background:var(--card);border:1px solid var(--border)}
+.tab{height:34px;padding:0 18px;border-radius:17px;border:0;background:transparent;color:var(--muted);font-weight:600;font-size:13px}
+.tab.active{background:var(--text);color:var(--bg)}
+.tab .n{display:inline-block;min-width:18px;margin-left:5px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--onaccent);font-size:10.5px;line-height:18px;text-align:center;font-weight:700}
+.tab.active .n{background:var(--bg);color:var(--accent)}
+.chip{font-size:12px;padding:6px 12px;border-radius:999px;background:var(--card);border:1px solid var(--border);color:var(--text);white-space:nowrap}
+.chip.busy{border-color:rgba(168,151,255,.5);box-shadow:0 0 0 3px rgba(168,151,255,.07)}
+.clipbtn{position:relative;width:38px;height:38px;padding:0;border-radius:19px;border:1px solid rgba(168,151,255,.55);background:radial-gradient(circle at 50% 40%,#2a2546,#15131f 78%);box-shadow:0 0 0 3px rgba(168,151,255,.08);overflow:hidden}
+.clipbtn .face-svg{width:36px;height:34px;display:block}
+.clipbtn .ping{position:absolute;right:3px;top:3px;width:7px;height:7px;border-radius:50%;background:var(--ok);border:1.5px solid #15131f;box-shadow:0 0 8px rgba(74,222,154,.7)}
+
+/* ---------- editor: stage + dock ---------- */
+.edmain{display:flex;flex-direction:column;min-width:0;min-height:0}
+.stage{position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden;background:#05060b;border:1px solid #22222c;box-shadow:0 24px 50px rgba(0,0,0,.32)}
+.scene-art{position:absolute;inset:0;width:100%;height:100%;display:block}
+.stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 46%,transparent 46%,rgba(3,4,9,.52) 100%),linear-gradient(180deg,rgba(4,5,10,.42),transparent 16%,transparent 78%,rgba(4,5,10,.6))}
+.edtop{position:absolute;z-index:4;left:0;right:0;top:0;display:flex;align-items:center;gap:8px;padding:13px 14px 36px;background:linear-gradient(rgba(5,5,8,.82),rgba(5,5,8,0))}
+.ftitle{min-width:0;margin-right:4px}
+.fname{display:block;max-width:340px;font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 8px rgba(0,0,0,.8)}
+.finfo{display:block;margin-top:2px;font-size:11px;color:#c3c1d1;text-shadow:0 1px 6px rgba(0,0,0,.8)}
+.edtop .sp{flex:1}
+.chip.glass{background:rgba(18,18,25,.7);backdrop-filter:blur(8px)}
+.chip.ready{color:var(--ok)}
+.chip.small{padding:5px 10px}
+.vol{display:inline-flex;align-items:center;gap:4px;height:34px;padding:0 8px;border-radius:17px}
+.vol .track{width:54px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);position:relative}
+.vol .track::before{content:"";position:absolute;left:0;top:0;bottom:0;width:64%;background:var(--accent);border-radius:2px}
+.vol .track::after{content:"";position:absolute;left:62%;top:50%;width:9px;height:9px;border-radius:50%;background:#fff;transform:translateY(-50%);box-shadow:0 0 0 2px rgba(0,0,0,.25)}
+.edtop .round.danger{color:#ff9aa2}
+.ednav{position:absolute;z-index:4;left:14px;bottom:14px;display:flex;gap:8px;align-items:center}
+.ednav button{height:32px;border-radius:16px;padding:0 12px;font-size:12px}
+.ednav .toggle{background:var(--selbg);border-color:rgba(168,151,255,.4)}
+.ednav .toggle .sw{width:26px;height:15px;border-radius:8px;background:var(--accent);position:relative;display:inline-block}
+.ednav .toggle .sw::after{content:"";position:absolute;right:2px;top:2px;width:11px;height:11px;border-radius:50%;background:var(--onaccent)}
+.ednav .toggle .left{color:var(--accent);font-weight:650}
+
+/* tucked Clipper message, using the existing top message lane */
+.clipmsg{position:absolute;z-index:8;left:50%;top:68px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:min(680px,calc(100% - 40px));padding:7px 16px 7px 8px;border-radius:24px;background:rgba(20,19,31,.96);border:1px solid rgba(168,151,255,.4);box-shadow:0 14px 34px rgba(0,0,0,.5);animation:msgIn .2s ease-out}
+.clipmsg .mini{flex:none;width:34px;height:34px;border-radius:17px;display:grid;place-items:center;background:radial-gradient(circle at 50% 40%,#2a2546,#15131f 80%);border:1px solid rgba(168,151,255,.45);overflow:hidden}
+.clipmsg .mini svg{width:32px;height:30px;display:block}
+.clipmsg .txt{font-size:13px;line-height:1.4;color:#f0eff8}
+.clipmsg .txt b{font-weight:650;color:#fff}
+.clipmsg .when{font-size:11px;color:var(--dim);margin-left:3px;white-space:nowrap}
+.clipmsg .bar{flex:none;width:76px;height:4px;border-radius:2px;background:rgba(255,255,255,.13);overflow:hidden}
+.clipmsg .bar i{display:block;height:100%;width:64%;border-radius:2px;background:linear-gradient(90deg,#8a78ff,#6fe9ff)}
+@keyframes msgIn{from{opacity:0;transform:translate(-50%,-6px)}to{opacity:1;transform:translate(-50%,0)}}
+
+/* ---------- dock ---------- */
+.dock{flex:none;margin-top:10px;padding:8px 10px 8px;border-radius:18px;background:linear-gradient(180deg,#15151d,#101017);border:1px solid #272732;box-shadow:0 16px 34px rgba(0,0,0,.25)}
+.controls{display:flex;align-items:center;gap:6px;height:40px;padding:0 4px}
+.time{width:118px;font:12px var(--mono);color:var(--text);white-space:nowrap}
+.time span{color:var(--dim)}
+.speed{font-size:11px;color:var(--dim);margin-right:4px}
+.controls .sp{flex:1}
+.transport{display:flex;align-items:center;gap:2px;margin:0 6px}
+.transport .step{height:28px;border-radius:8px;border:0;background:transparent;color:var(--muted);font-size:11px;padding:0 7px}
+.playbtn{width:36px;height:36px;margin:0 5px;border-radius:50%;border:0;background:var(--accent);color:var(--onaccent);display:grid;place-items:center;box-shadow:0 0 0 4px rgba(168,151,255,.12);padding:0}
+.playbtn svg{fill:currentColor;stroke:none;margin-left:2px}
+.ctrl-lab{font-size:11px;color:var(--dim);margin-left:5px;margin-right:2px}
+.tl{position:relative;height:108px;margin-top:4px;border-radius:11px;background:#0b0b12;border:1px solid #23232e;overflow:hidden}
+.ruler{position:absolute;left:0;right:0;top:0;height:22px;border-bottom:1px solid rgba(255,255,255,.05);z-index:5;background:linear-gradient(180deg,rgba(11,11,18,.96),rgba(11,11,18,.7))}
+.ruler span{position:absolute;top:6px;font:10px var(--mono);color:#8b8a9c;transform:translateX(-50%)}
+.tick{position:absolute;bottom:0;width:1px;height:4px;background:rgba(255,255,255,.14)}
+.wave{position:absolute;left:0;right:0;top:22px;bottom:0;width:100%;height:calc(100% - 22px)}
+.seg{position:absolute;top:22px;bottom:0;background:linear-gradient(180deg,rgba(168,151,255,.12),rgba(168,151,255,.2));border-left:2px solid #b2a3ff;border-right:2px solid #b2a3ff;z-index:2}
+.seg.sel{background:linear-gradient(180deg,rgba(255,181,107,.13),rgba(255,181,107,.23));border-color:#ffbe76}
+.seg .num{position:absolute;left:6px;top:5px;min-width:18px;height:18px;padding:0 5px;border-radius:6px;background:#b2a3ff;color:#171326;font-size:11px;font-weight:750;display:grid;place-items:center}
+.seg.sel .num{background:#ffbe76}
+.mk{position:absolute;top:22px;bottom:0;width:0;border-left:1px dashed rgba(255,197,107,.85);z-index:3}
+.mk::before{content:"";position:absolute;left:-4px;top:0;width:8px;height:8px;background:#ffc56b;transform:rotate(45deg);border-radius:1px}
+.ph{position:absolute;top:0;bottom:0;width:0;border-left:2px solid #f5f3ff;z-index:6;filter:drop-shadow(0 0 5px rgba(255,255,255,.4))}
+.ph::before{content:"";position:absolute;left:-6px;top:0;width:10px;height:10px;background:#f5f3ff;clip-path:polygon(0 0,100% 0,50% 100%)}
+.hints{display:flex;gap:16px;margin-top:7px;padding:0 4px 1px;color:#737284;font-size:10.5px;white-space:nowrap;overflow:hidden}
+.hints span{overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- right panel ---------- */
+.side{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:10px}
+.card{flex:none;padding:14px 14px 13px;border-radius:18px;background:linear-gradient(180deg,#17171f,#13131a);border:1px solid #282833}
+.card h2{display:flex;margin:0 0 11px;font-size:13px;font-weight:650;letter-spacing:.1px}
+.card h2 span{margin-left:auto;font-size:11.5px;color:var(--dim);font-weight:400}
+.flabel{display:block;margin:9px 2px 4px;font-size:11px;color:var(--muted)}
+.field{height:34px;display:flex;align-items:center;padding:0 11px;border-radius:10px;background:#121219;border:1px solid #292934;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.field.sel{justify-content:space-between;color:var(--text)}
+.field.sel::after{content:"⌄";color:var(--muted);position:relative;top:-2px}
+.field .path{color:var(--muted)}
+.field .change{margin-left:auto;color:var(--accent);font-size:11.5px}
+.note{display:flex;align-items:center;gap:8px;margin:8px 2px 0;font-size:11px;color:var(--dim)}
+.note b{color:var(--muted);font-weight:500}
+.chk{display:flex;align-items:center;gap:9px;margin-top:11px;font-size:12.5px;color:#e5e3ef}
+.chk .sw{position:relative;flex:none;width:29px;height:17px;border-radius:9px;background:#2a2a36}
+.chk .sw::after{content:"";position:absolute;left:3px;top:3px;width:11px;height:11px;border-radius:50%;background:#9b9aaa;transition:none}
+.chk.on .sw{background:var(--accent)}
+.chk.on .sw::after{left:15px;background:var(--onaccent)}
+.chk small{display:block;margin-top:1px;font-size:10.5px;color:var(--dim)}
+.addbtn{width:100%;height:38px;margin-top:13px;border-radius:19px;font-weight:650;font-size:13px}
+.card .foot{margin:8px 2px 0;font-size:10.5px;line-height:1.4;color:var(--dim)}
+.sections{display:flex;flex-direction:column;gap:6px}
+.secrow{display:flex;align-items:center;gap:10px;padding:8px 9px;border-radius:11px;background:#111118;border:1px solid #262631}
+.secrow.sel{border-color:rgba(255,190,118,.42);background:rgba(255,190,118,.07)}
+.secrow .num{flex:none;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;background:#b2a3ff;color:#171326;font-size:11px;font-weight:750}
+.secrow.sel .num{background:#ffbe76}
+.secrow b{display:block;font:12px var(--mono);font-weight:500}
+.secrow small{display:block;margin-top:2px;font-size:10.5px;color:var(--dim)}
+.secrow .x{margin-left:auto;color:var(--dim);font-size:15px}
+.marker{display:flex;align-items:center;gap:8px;font-size:12px;color:#e6e4f0;padding:2px 2px 0}
+.marker i{width:7px;height:7px;border-radius:2px;background:#ffc56b;transform:rotate(45deg);box-shadow:0 0 8px rgba(255,197,107,.35)}
+.marker small{margin-left:auto;font:11px var(--mono);color:var(--dim)}
+.side .spacer{flex:1}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="cfMetal" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#646987"/><stop offset="35%" stop-color="#383B54"/>
+      <stop offset="80%" stop-color="#222436"/><stop offset="100%" stop-color="#171826"/>
+    </linearGradient>
+    <linearGradient id="cfPurple" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D8B4FE"/><stop offset="35%" stop-color="#9333EA"/><stop offset="100%" stop-color="#4C1D95"/>
+    </linearGradient>
+    <linearGradient id="cfBand" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#C084FC"/><stop offset="50%" stop-color="#7E22CE"/><stop offset="100%" stop-color="#3B0764"/>
+    </linearGradient>
+    <linearGradient id="cfCyan" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#A5F3FC"/><stop offset="55%" stop-color="#22D3EE"/><stop offset="100%" stop-color="#0891B2"/>
+    </linearGradient>
+    <linearGradient id="cfStripe" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F5F3FF"/><stop offset="100%" stop-color="#C4B5FD"/>
+    </linearGradient>
+    <radialGradient id="cfScreen" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#131B2E"/><stop offset="70%" stop-color="#0B0E1A"/><stop offset="100%" stop-color="#06080F"/>
+    </radialGradient>
+    <clipPath id="cfTop"><rect x="74" y="46" width="92" height="12" rx="3.5"/></clipPath>
+    <clipPath id="cfBase"><rect x="74" y="61" width="92" height="13" rx="3.5"/></clipPath>
+    <pattern id="cfScan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1.5" fill="#FFFFFF" fill-opacity=".035"/></pattern>
+
+    <symbol id="clipperFace" viewBox="32 28 176 130">
+      <!-- band -->
+      <path d="M 55 96 C 55 34, 185 34, 185 96" fill="none" stroke="#2E1065" stroke-width="13" stroke-linecap="round"/>
+      <path d="M 55 96 C 55 36, 185 36, 185 96" fill="none" stroke="url(#cfBand)" stroke-width="8.5" stroke-linecap="round"/>
+      <path d="M 70 62 C 95 41, 145 41, 170 62" fill="none" stroke="#F3E8FF" stroke-opacity=".35" stroke-width="2" stroke-linecap="round"/>
+      <!-- earcups -->
+      <rect x="57" y="92" width="10" height="40" rx="5" fill="#181926"/>
+      <rect x="44" y="88" width="21" height="48" rx="10" fill="url(#cfPurple)" stroke="#E9D5FF" stroke-opacity=".45" stroke-width="1.2"/>
+      <rect x="48" y="94" width="13" height="36" rx="6.5" fill="#141326"/>
+      <polygon points="52.5,106 52.5,118 59.5,112" fill="url(#cfCyan)"/>
+      <rect x="173" y="92" width="10" height="40" rx="5" fill="#181926"/>
+      <rect x="175" y="88" width="21" height="48" rx="10" fill="url(#cfPurple)" stroke="#E9D5FF" stroke-opacity=".45" stroke-width="1.2"/>
+      <rect x="179" y="94" width="13" height="36" rx="6.5" fill="#141326"/>
+      <circle cx="185.5" cy="112" r="5" fill="none" stroke="url(#cfCyan)" stroke-width="2"/>
+      <circle cx="185.5" cy="112" r="1.8" fill="#A5F3FC"/>
+      <!-- clapperboard -->
+      <g transform="rotate(-13 78 63)">
+        <rect x="74" y="46" width="92" height="12" rx="3.5" fill="#1E1B2E" stroke="#7C3AED" stroke-opacity=".6" stroke-width="1"/>
+        <g clip-path="url(#cfTop)">
+          <polygon points="84,45 96,45 90,59 78,59" fill="url(#cfStripe)"/>
+          <polygon points="108,45 120,45 114,59 102,59" fill="url(#cfStripe)"/>
+          <polygon points="132,45 144,45 138,59 126,59" fill="url(#cfStripe)"/>
+          <polygon points="156,45 168,45 162,59 150,59" fill="url(#cfStripe)"/>
+        </g>
+      </g>
+      <rect x="74" y="61" width="92" height="13" rx="3.5" fill="#1E1B2E" stroke="#7C3AED" stroke-opacity=".7" stroke-width="1"/>
+      <g clip-path="url(#cfBase)">
+        <polygon points="80,60 92,60 98,75 86,75" fill="url(#cfStripe)"/>
+        <polygon points="104,60 116,60 122,75 110,75" fill="url(#cfStripe)"/>
+        <polygon points="128,60 140,60 146,75 134,75" fill="url(#cfStripe)"/>
+        <polygon points="152,60 164,60 170,75 158,75" fill="url(#cfStripe)"/>
+      </g>
+      <circle cx="80" cy="67" r="5.5" fill="#2E1065" stroke="#C084FC" stroke-width="1.5"/>
+      <circle cx="80" cy="67" r="2" fill="#E9D5FF"/>
+      <!-- head and screen -->
+      <rect x="64" y="72" width="112" height="78" rx="22" fill="url(#cfMetal)" stroke="#7E84A8" stroke-opacity=".65" stroke-width="1.6"/>
+      <path d="M 86 74.5 L 154 74.5" stroke="#FFFFFF" stroke-opacity=".28" stroke-width="2" stroke-linecap="round"/>
+      <rect x="73" y="81" width="94" height="60" rx="15" fill="#131522" stroke="#474C6B" stroke-width="1.2"/>
+      <rect x="77" y="85" width="86" height="52" rx="12" fill="url(#cfScreen)"/>
+      <rect x="77" y="85" width="86" height="52" rx="12" fill="url(#cfScan)"/>
+      <!-- face -->
+      <path d="M 91 96 Q 98 92 104 95" fill="none" stroke="#67E8F9" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M 136 95 Q 142 92 149 96" fill="none" stroke="#67E8F9" stroke-width="2.2" stroke-linecap="round"/>
+      <ellipse cx="98" cy="110" rx="9.5" ry="10.5" fill="url(#cfCyan)"/>
+      <ellipse cx="99.5" cy="110.5" rx="5.2" ry="6.2" fill="#0A0E1A"/>
+      <circle cx="95.5" cy="105.5" r="2.5" fill="#ECFEFF"/>
+      <circle cx="102.5" cy="114.5" r="1.2" fill="#A5F3FC"/>
+      <ellipse cx="142" cy="110" rx="9.5" ry="10.5" fill="url(#cfCyan)"/>
+      <ellipse cx="140.5" cy="110.5" rx="5.2" ry="6.2" fill="#0A0E1A"/>
+      <circle cx="138.5" cy="105.5" r="2.5" fill="#ECFEFF"/>
+      <circle cx="145.5" cy="114.5" r="1.2" fill="#A5F3FC"/>
+      <path d="M 112 122 Q 120 129 128 122" fill="none" stroke="url(#cfCyan)" stroke-width="3.6" stroke-linecap="round"/>
+      <g stroke="#F472B6" stroke-width="2" stroke-linecap="round" opacity=".85">
+        <line x1="84" y1="124" x2="86.5" y2="120"/><line x1="88" y1="124" x2="90.5" y2="120"/><line x1="92" y1="124" x2="94.5" y2="120"/>
+        <line x1="145.5" y1="124" x2="148" y2="120"/><line x1="149.5" y1="124" x2="152" y2="120"/><line x1="153.5" y1="124" x2="156" y2="120"/>
+      </g>
+      <!-- boom mic -->
+      <path d="M 183 133 C 178 148, 162 151, 146 147" fill="none" stroke="#4C4F6E" stroke-width="2.6" stroke-linecap="round"/>
+      <rect x="139" y="143.5" width="9" height="6" rx="3" fill="#232538" stroke="#9333EA" stroke-width="1.2"/>
+      <circle cx="142" cy="146.5" r="1.4" fill="#67E8F9"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <header>
+    <div class="hside">
+      <div class="brand"><span class="brandmark"><span></span></span><h1>Clip Creator</h1><span class="ver">v1.7.0</span></div>
+    </div>
+    <nav class="navpill" aria-label="Screens">
+      <button class="tab">Library</button>
+      <button class="tab active">Editor</button>
+      <button class="tab">Transcripts <span class="n">3</span></button>
+      <button class="tab">Voices <span class="n">2</span></button>
+      <button class="tab">Queue <span class="n">2</span></button>
+    </nav>
+    <div class="hside right-side">
+      <span class="chip busy">Transcribing 2 · 68%</span>
+      <button class="clipbtn" title="Clipper" aria-label="Clipper is working in the background"><svg class="face-svg" viewBox="32 28 176 130" aria-hidden="true"><use href="#clipperFace"/></svg><i class="ping"></i></button>
+      <button class="round" title="Shortcut keys"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a3 3 0 0 1 5.6 1c0 2-2.8 2.6-2.8 4M12 17.5h.01"/></svg></button>
+      <button class="round" title="Settings"><svg class="i" width="18" height="18" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+    </div>
+  </header>
+
+  <main class="edmain">
+    <div class="stage">
+      <!-- stand-in game scene -->
+      <svg class="scene-art" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#0a0d1d"/><stop offset=".34" stop-color="#222341"/><stop offset=".58" stop-color="#5b4656"/>
+            <stop offset=".76" stop-color="#9a6e55"/><stop offset="1" stop-color="#18141b"/>
+          </linearGradient>
+          <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+            <stop offset="0" stop-color="#ffe6ae" stop-opacity=".98"/><stop offset=".24" stop-color="#ffc36a" stop-opacity=".78"/>
+            <stop offset=".55" stop-color="#e58f4a" stop-opacity=".38"/><stop offset="1" stop-color="#e58f4a" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="trunk" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#d9a45e" stop-opacity=".1"/><stop offset=".5" stop-color="#ffe0a1" stop-opacity=".85"/><stop offset="1" stop-color="#c17b35" stop-opacity=".12"/>
+          </linearGradient>
+          <linearGradient id="mount" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26223b"/><stop offset="1" stop-color="#0e0e18"/></linearGradient>
+          <linearGradient id="mount2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#17172a"/><stop offset="1" stop-color="#0a0a12"/></linearGradient>
+          <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2024"/><stop offset=".35" stop-color="#19151b"/><stop offset="1" stop-color="#08080c"/></linearGradient>
+          <linearGradient id="fog" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f8c588" stop-opacity="0"/><stop offset=".5" stop-color="#ffd49a" stop-opacity=".3"/><stop offset="1" stop-color="#f8c588" stop-opacity="0"/></linearGradient>
+          <radialGradient id="vignette" cx="50%" cy="46%" r="70%"><stop offset=".35" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".65"/></radialGradient>
+          <filter id="blur30"><feGaussianBlur stdDeviation="30"/></filter>
+          <filter id="blur12"><feGaussianBlur stdDeviation="12"/></filter>
+        </defs>
+        <rect width="1600" height="900" fill="url(#sky)"/>
+        <circle cx="1040" cy="395" r="360" fill="url(#glow)"/>
+        <circle cx="1040" cy="370" r="232" fill="#ffd58e" opacity=".16" filter="url(#blur30)"/>
+        <!-- glowing canopy branches -->
+        <g opacity=".8" filter="url(#blur12)">
+          <ellipse cx="948" cy="250" rx="130" ry="34" fill="#ffd28d" opacity=".42" transform="rotate(-22 948 250)"/>
+          <ellipse cx="1118" cy="238" rx="142" ry="36" fill="#ffc979" opacity=".4" transform="rotate(17 1118 238)"/>
+          <ellipse cx="1014" cy="185" rx="118" ry="36" fill="#ffe3ae" opacity=".32" transform="rotate(-4 1014 185)"/>
+          <ellipse cx="858" cy="316" rx="90" ry="22" fill="#ffd58e" opacity=".3" transform="rotate(-34 858 316)"/>
+          <ellipse cx="1212" cy="308" rx="94" ry="22" fill="#ffd58e" opacity=".28" transform="rotate(28 1212 308)"/>
+        </g>
+        <g fill="none" stroke="url(#trunk)" stroke-linecap="round">
+          <path d="M1008 644 C1008 560 1018 486 1014 412 C1010 350 988 294 944 254" stroke-width="16"/>
+          <path d="M1018 430 C1058 374 1102 320 1152 272 C1180 246 1204 238 1236 234" stroke-width="10"/>
+          <path d="M1010 380 C990 322 958 280 916 246" stroke-width="7"/>
+          <path d="M1120 312 C1138 286 1160 262 1190 246" stroke-width="4"/>
+          <path d="M986 338 C966 310 940 292 904 280" stroke-width="4"/>
+          <path d="M1014 466 C1040 440 1072 420 1104 408" stroke-width="5"/>
+        </g>
+        <path d="M988 650 C1000 590 1002 520 1004 446 C1006 404 1014 378 1022 350 C1032 386 1040 416 1038 460 C1036 528 1044 592 1058 650 Z" fill="url(#trunk)" opacity=".92"/>
+        <path d="M1002 650 C1008 570 1008 490 1018 404" fill="none" stroke="#ffeac1" stroke-width="2.5" opacity=".45"/>
+        <!-- right side tree / broken column -->
+        <path d="M1462 690 C1442 606 1466 520 1452 446 C1442 394 1470 350 1492 324 C1486 386 1502 432 1498 490 C1492 566 1518 628 1522 690 Z" fill="#0d0d16"/>
+        <!-- distant mountains -->
+        <path d="M0 636 L130 540 L250 588 L380 512 L520 594 L680 520 L800 572 L930 500 L1060 570 L1200 518 L1340 592 L1470 534 L1600 600 L1600 720 L0 720 Z" fill="url(#mount)" opacity=".92"/>
+        <path d="M0 678 L170 606 L330 654 L520 584 L700 656 L880 602 L1070 664 L1260 596 L1440 660 L1600 620 L1600 760 L0 760 Z" fill="url(#mount2)"/>
+        <!-- mist over the valley -->
+        <rect x="0" y="588" width="1600" height="70" fill="url(#fog)" opacity=".6" filter="url(#blur12)"/>
+        <!-- ground -->
+        <path d="M0 704 C280 678 490 702 780 692 C1070 682 1310 700 1600 676 L1600 900 L0 900 Z" fill="url(#ground)"/>
+        <path d="M0 760 C350 730 600 752 920 738 C1200 726 1400 748 1600 730 L1600 900 L0 900 Z" fill="#09090d" opacity=".85"/>
+        <path d="M642 760 C720 730 820 724 902 740 C830 748 760 764 688 780 Z" fill="#3a2c2d" opacity=".55"/>
+        <!-- lone traveller -->
+        <g transform="translate(726 660)">
+          <ellipse cx="2" cy="92" rx="24" ry="5" fill="#000" opacity=".55"/>
+          <path d="M0 36 L-13 88 L-2 88 L0 58 L4 88 L15 88 L7 34 Z" fill="#0b0b11"/>
+          <path d="M-11 20 C-8 6 8 4 12 19 L20 48 C9 54 -6 52 -16 47 Z" fill="#16121a"/>
+          <path d="M-10 20 C-4 28 8 28 13 20" fill="none" stroke="#9b6b52" stroke-width="2" opacity=".7"/>
+          <circle cx="1" cy="8" r="7" fill="#171219"/>
+          <path d="M-5 8 C-4 1 6 0 8 8 Z" fill="#2a1b1f"/>
+          <path d="M13 36 L40 56" stroke="#c8a56d" stroke-width="2.2" stroke-linecap="round"/>
+          <path d="M9 46 L22 22" stroke="#3a2c36" stroke-width="3" stroke-linecap="round"/>
+        </g>
+        <!-- embers -->
+        <g fill="#ffd28c">
+          <circle cx="592" cy="404" r="1.6" opacity=".7"/><circle cx="1214" cy="462" r="1.3" opacity=".6"/>
+          <circle cx="884" cy="532" r="1.2" opacity=".5"/><circle cx="1284" cy="340" r="1.5" opacity=".55"/>
+          <circle cx="470" cy="510" r="1.2" opacity=".45"/><circle cx="1130" cy="596" r="1.4" opacity=".5"/>
+          <circle cx="740" cy="360" r="1" opacity=".4"/><circle cx="1012" cy="270" r="1.4" opacity=".45"/>
+        </g>
+      </svg>
+
+      <div class="edtop">
+        <button class="round glass" title="Back to the library" aria-label="Back to the library"><svg class="i" width="17" height="17" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg></button>
+        <div class="ftitle"><span class="fname">Elden Ring 2027.01.01 - 20.14.03.mkv</span><span class="finfo">4K · HEVC · 3 audio tracks · 24:18</span></div>
+        <span class="chip glass ready small">Ready to export</span>
+        <span class="chip glass small">3 tracks</span>
+        <span class="sp"></span>
+        <span class="vol glass"><button class="round" style="width:28px;height:28px;color:var(--muted)"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></button><span class="track"></span></span>
+        <button class="pillbtn glass">Transcript</button>
+        <button class="round glass" title="Full screen" aria-label="Full screen"><svg class="i" width="17" height="17" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+        <button class="round glass danger" title="Send this recording to the Recycle Bin" aria-label="Delete recording"><svg class="i" width="17" height="17" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M18 7l-.9 12.5a1.6 1.6 0 0 1-1.6 1.5H8.5a1.6 1.6 0 0 1-1.6-1.5L6 7M10 11v6M14 11v6"/></svg></button>
+      </div>
+
+      <!-- Clipper tucked to the header, speaking in the top message lane -->
+      <div class="clipmsg" role="status">
+        <span class="mini"><svg viewBox="32 28 176 130" aria-hidden="true"><use href="#clipperFace"/></svg></span>
+        <span class="txt"><b>Exporting 1 of 2 · 64%</b> &nbsp;I'll let you know when it's done.</span>
+        <span class="bar"><i></i></span>
+      </div>
+
+      <div class="ednav">
+        <button class="glass">‹ Prev</button>
+        <button class="glass toggle"><span class="sw"></span><span>Auto-next</span><span class="left">13 left</span></button>
+        <button class="glass">Next ›</button>
+      </div>
+    </div>
+
+    <div class="dock">
+      <div class="controls">
+        <span class="time">1:08.4 <span>/ 24:18.0</span></span>
+        <span class="speed">1×</span>
+        <button class="round" title="Undo"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/></svg></button>
+        <button class="round" title="Redo" style="opacity:.35"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h4"/></svg></button>
+        <span class="sp"></span>
+        <div class="transport">
+          <button class="step">−5s</button><button class="step">−1s</button>
+          <button class="round" title="Previous keyframe"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M5 5v14"/><path d="M19 6l-8 6 8 6Z"/></svg></button>
+          <button class="playbtn" title="Play"><svg width="17" height="17" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5Z"/></svg></button>
+          <button class="round" title="Next keyframe"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><path d="M19 5v14"/><path d="M5 6l8 6-8 6Z"/></svg></button>
+          <button class="step">+1s</button><button class="step">+5s</button>
+        </div>
+        <span class="sp"></span>
+        <button class="round" title="Add marker"><svg class="i" width="17" height="17" viewBox="0 0 24 24"><path d="M5 21V4M5 4h12l-2 4 2 4H5"/></svg></button>
+        <button class="round" title="Set start"><svg class="i" width="17" height="17" viewBox="0 0 24 24"><path d="M10 4H6v16h4"/><path d="M14 12h5"/></svg></button>
+        <button class="round" title="Set end"><svg class="i" width="17" height="17" viewBox="0 0 24 24"><path d="M14 4h4v16h-4"/><path d="M5 12h5"/></svg></button>
+        <button class="round" title="Play sections"><svg class="i" width="17" height="17" viewBox="0 0 24 24"><path d="M3 5h4v14H3zM10 7.5v9l8-4.5Z"/></svg></button>
+        <button class="pillbtn" style="margin-left:6px">+ Section</button>
+      </div>
+
+      <div class="tl" id="tl">
+        <div class="ruler" id="ruler"></div>
+        <svg class="wave" id="wave" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="seg" style="left:23.33%;width:18.89%"><span class="num">1</span></div>
+        <div class="seg sel" style="left:68.89%;width:20.56%"><span class="num">2</span></div>
+        <div class="mk" style="left:40%"></div>
+        <div class="mk" style="left:86.4%"></div>
+        <div class="ph" style="left:38.0%"></div>
+      </div>
+      <div class="hints">
+        <span>Scroll on timeline = zoom, Shift+scroll = pan</span>
+        <span>Drag a section to move it, drag its edges to resize</span>
+        <span>Sections snap to keyframes (grey ticks), so nothing is re-encoded</span>
+        <span>Bright bars in the waveform = loud moments</span>
+        <span><u>Video not showing? Use a preview copy</u></span>
+      </div>
+    </div>
+  </main>
+
+  <aside class="side">
+    <section class="card">
+      <h2>Export clip <span>1 section selected</span></h2>
+      <label class="flabel">Game</label>
+      <div class="field sel">Elden Ring</div>
+      <label class="flabel">Save to</label>
+      <div class="field"><span class="path">Downloads</span><span class="change">Change</span></div>
+      <label class="flabel">Clip name</label>
+      <div class="field">Elden Ring 2027.01.01 - 20.14.03.mp4</div>
+      <div class="chk on"><span class="sw"></span><span>Replace the original</span></div>
+      <div class="chk"><span class="sw"></span><span>Upload to Immich<small>To your Immich timeline</small></span></div>
+      <button class="primary addbtn">Add clip to queue</button>
+      <p class="foot">The original recording goes to the Recycle Bin once the clip is saved and checked.</p>
+    </section>
+
+    <section class="card">
+      <h2>Sections <span>2 · 1:11 total</span></h2>
+      <div class="sections">
+        <div class="secrow sel"><span class="num">1</span><div><b>1:08 – 1:42</b><small>34 sec · snapped to keyframes</small></div><span class="x">×</span></div>
+        <div class="secrow"><span class="num">2</span><div><b>2:04 – 2:41</b><small>37 sec · snapped to keyframes</small></div><span class="x">×</span></div>
+      </div>
+    </section>
+
+    <section class="card" style="padding-bottom:11px">
+      <h2>Markers <span>2</span></h2>
+      <div class="marker"><i></i>Boss phase two<small>1:12</small></div>
+      <div class="marker" style="margin-top:8px"><i></i>Torrent jump<small>2:29</small></div>
+    </section>
+
+    <div class="spacer"></div>
+  </aside>
+</div>
+
+<script>
+// Draw the mock ruler and waveform once.
+(function () {
+  const ruler = document.getElementById('ruler');
+  for (let s = 0; s <= 180; s += 30) {
+    const x = (s / 180) * 100;
+    const sp = document.createElement('span');
+    sp.style.left = x + '%';
+    sp.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    ruler.appendChild(sp);
+    if (s > 0 && s < 180) { const t = document.createElement('i'); t.className = 'tick'; t.style.left = x + '%'; ruler.appendChild(t); }
+  }
+  const wave = document.getElementById('wave');
+  const W = 1000, H = 86, mid = H / 2;
+  let seed = 1337;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  let d = '';
+  for (let i = 0; i < 250; i++) {
+    const x = (i / 250) * W;
+    // speech-like clusters: loud for a while, then near silent
+    const phrase = (Math.sin(i * 0.115) + Math.sin(i * 0.049 + 1.2) + 1.25) / 3.25;
+    const amp = Math.max(1.2, Math.pow(Math.max(0.05, phrase), 1.7) * (0.35 + rnd() * 0.65) * 33);
+    d += 'M' + x.toFixed(1) + ' ' + (mid - amp).toFixed(1) + 'V' + (mid + amp).toFixed(1);
+  }
+  const segs = [[0.2333, 0.4222, '#ffd08a'], [0.6889, 0.8944, '#ffd08a']];
+  wave.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  wave.innerHTML = '<path d="' + d + '" stroke="#8479b8" stroke-width="2.1" stroke-linecap="round" opacity=".62" fill="none"/>';
+  // brighter bars inside the included sections
+  for (const [a, b, col] of segs) {
+    const clip = 'c' + a;
+    let bars = '';
+    let s2 = 4242 + Math.round(a * 1000);
+    const r2 = () => { s2 = (s2 * 1664525 + 1013904223) >>> 0; return s2 / 4294967296; };
+    for (let i = Math.floor(a * 250); i < Math.ceil(b * 250); i++) {
+      const x = (i / 250) * W;
+      const phrase = (Math.sin(i * 0.115) + Math.sin(i * 0.049 + 1.2) + 1.25) / 3.25;
+      const amp = Math.max(1.2, Math.pow(Math.max(0.05, phrase), 1.7) * (0.35 + r2() * 0.65) * 33);
+      bars += 'M' + x.toFixed(1) + ' ' + (mid - amp).toFixed(1) + 'V' + (mid + amp).toFixed(1);
+    }
+    wave.innerHTML += '<path d="' + bars + '" stroke="' + col + '" stroke-width="2.1" stroke-linecap="round" opacity=".92" fill="none"/>';
+  }
+})();
+</script>
+</body>
+</html>
