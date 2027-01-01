@@ -13,7 +13,7 @@ function saveMarksSoon() {
 }
 function flushMarks() {
   clearTimeout(marksTimer);
-  if (marksBody) { navigator.sendBeacon('/api/marks', new Blob([JSON.stringify(marksBody)], { type: 'application/json' })); marksBody = null; }
+  if (marksBody) { beacon('/api/marks', marksBody); marksBody = null; }
 }
 function dropPendingMarks() { clearTimeout(marksTimer); marksBody = null; }
 

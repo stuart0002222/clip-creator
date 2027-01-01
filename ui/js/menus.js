@@ -63,7 +63,7 @@ function undoDelete(batch) {
 // closing the app finishes any delete that's waiting
 window.addEventListener('pagehide', () => {
   const paths = DEL.pending.filter(b => !b.done).flatMap(b => b.paths);
-  if (paths.length) navigator.sendBeacon('/api/delete', new Blob([JSON.stringify({ paths })], { type: 'application/json' }));
+  if (paths.length) beacon('/api/delete', { paths });
 });
 $('#delRec').onclick = () => { if (S.file && !S.busy) deleteRecordings([S.file.path]); };
 

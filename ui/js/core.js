@@ -37,6 +37,12 @@ function authUrl(url) {
   if (!CC_TOKEN) return url;
   return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(CC_TOKEN);
 }
+// Sends JSON as the page closes, where ordinary api() calls may be cut off. The token has to
+// go in the URL because sendBeacon cannot set the X-CC-Token header.
+function beacon(path, body) {
+  if (body === undefined) return navigator.sendBeacon(authUrl(path));
+  return navigator.sendBeacon(authUrl(path), new Blob([JSON.stringify(body)], { type: 'application/json' }));
+}
 function mediaSrc(path) { return authUrl(MEDIA + path); }
 // Images with data-remove-on-error are removed if they fail to load (no inline onerror,
 // so the page can run under a strict Content-Security-Policy).

@@ -150,7 +150,10 @@ function queueFinishedCheck() {
   const active = c.exporting + c.waiting + c.uploading + c.upWaiting;
   if (QS.wasActive && !active && QS.jobs.length) {
     const done = QS.jobs.filter(j => j.state === 'done').length;
-    const body = c.failed ? `${c.failed} failed. Open Clip Creator to see why.` : `${done} export${done === 1 ? '' : 's'} done.`;
+    const canceled = QS.jobs.filter(j => j.state === 'canceled').length;
+    const body = c.failed ? `${c.failed} failed. Open Clip Creator to see why.`
+      : done ? `${done} export${done === 1 ? '' : 's'} done.${canceled ? ` ${canceled} canceled.` : ''}`
+      : `${canceled} export${canceled === 1 ? '' : 's'} canceled.`;
     if (document.hidden || !document.hasFocus()) api('/api/notify', { title: c.failed ? 'Queue finished, with problems' : 'Queue finished', body }).catch(() => {});
     else if (UI.screen !== 'queue') toast(`Queue finished. ${esc(body)}`, { kind: c.failed ? 'err' : 'ok', action: 'Show', onAction: () => showScreen('queue') });
   }

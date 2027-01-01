@@ -76,5 +76,5 @@ async function init() {
   if (cfg.openPath) openFile(cfg.openPath);
   setInterval(() => api('/api/heartbeat', {}, 10000).catch(() => {}), 20000);
 }
-window.addEventListener('pagehide', () => { flushMarks(); navigator.sendBeacon('/api/quit'); });
+window.addEventListener('pagehide', () => { flushMarks(); beacon('/api/quit'); });
 init().catch(e => { document.body.innerHTML = '<div class="empty">Couldn\'t start: ' + esc(e.message) + '</div>'; });
