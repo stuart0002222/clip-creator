@@ -1,6 +1,6 @@
 # HANDOVER — Clip Creator
 
-_Last updated: 2027-01-01. Branch: `feature/security-hardening-review-studio`. Current work is uncommitted; the last pushed commit is `c3db433` (security hardening + Review/Voices redesign + CI)._
+_Last updated: 2027-01-01. Branch: `fix/safe-deletes`, based on `main` at `5cd5575` (PR #33 merged; includes `c3db433` security hardening + Review/Voices redesign and `bd0d6a0` Immich hub/downloads/captions). The changes on this branch are committed: `src-tauri/src/api.rs`, `src-tauri/src/transcribe.rs`, `src-tauri/src/util.rs` and this `HANDOVER.md`. The branch is pushed for a pull request (not merged)._
 
 ## Goal
 
@@ -46,17 +46,15 @@ Bring Clip Creator to a near-finished state without removing existing features:
 - Prefers contextual right-click actions (delete transcript on local/Immich, etc.) and keeping downloaded/managed items visible in the Library.
 - Immich expected permissions now include `asset.read`, `asset.view`, `asset.download`, `asset.upload`, album permissions, `stack.create`.
 
-## Files changed in current uncommitted work
+## Files changed on `fix/safe-deletes` (committed)
 
-Root:
-- `HANDOVER.md` (this file, untracked)
-- `.github/workflows/ci.yml`, `rust-toolchain.toml`, `tools/test-immich-transcript.ps1` were added in `c3db433` (already on branch)
+- `src-tauri/src/api.rs`: `/api/downloads/delete` compares paths in one canonical form; `/api/downloads/clear` refuses while any Immich download is active and moves entries to the Recycle Bin via `platform::recycle`.
+- `src-tauri/src/transcribe.rs`: `using_path` uses the shared path comparison; `drop_recording_transcript` only drops the recording transcript when the clip has a separate transcript that exists and can be read.
+- `src-tauri/src/util.rs`: `path_key` / `same_path` helpers for canonical (`\\?\`) vs normal path comparison.
+- `HANDOVER.md` (tracked; updated to current git state).
+- Added tests: `api::tests::paths_match_even_when_one_is_canonical`, `api::tests::clearing_downloads_refuses_while_active_and_recycles_otherwise`, `transcribe::tests::recording_transcript_is_kept_unless_the_clip_has_its_own_readable_one`.
 
-Uncommitted modified files:
-- Rust: `src-tauri/src/api.rs`, `checker.rs`, `immich.rs`, `queue.rs`, `said.rs`, `settings.rs`, `transcribe.rs`, `util.rs`
-- UI: `ui/index.html`, `ui/css/app.css`, `ui/js/checker.js`, `core.js`, `immich.js`, `library.js`, `menus.js`, `miniplayer.js`, `queue.js`, `said.js`, `screens.js`, `settings.js`, `toasts.js`, `transcripts.js`
-
-Highlights by file:
+The previous batch (Immich hub, downloads, captions, Review/Voices Studio, security hardening) is committed and merged in `bd0d6a0` / `5cd5575` (PR #33). Its highlights by file remain valid:
 - `immich.rs`: link map + `nolink`, `find_videos`, `download_to_work` (persistent downloads), per-id download progress/cancel + resume, `download_original` 403 messaging, `asset.download` test, `videos()` returns linked `transcript`, `download_to_work` for edit/transcribe.
 - `said.rs`: `clip_names`, `remote_asset` (link/name+duration auto-link, respects `nolink`), `list()`/`open()` include `immich`/`id`, caption helpers consumed by UI.
 - `checker.rs`: caption SRT generator + `write_caption_beside` / `refresh_caption`, tests, hooks in save/label.
@@ -77,6 +75,7 @@ Highlights by file:
 - `ui/js/toasts.js`: `taskToast` progress toast helper, help overlay Ctrl+4/5 fix.
 - `ui/js/queue.js`: Active/Finished filter, remove Immich tab logic.
 - `ui/js/screens.js`: show hooks (`onLibraryShown`).
+- `.github/workflows/ci.yml`, `rust-toolchain.toml`, `tools/test-immich-transcript.ps1` added in `c3db433`.
 
 ## Failed / abandoned approaches
 
@@ -92,7 +91,7 @@ Highlights by file:
 ```powershell
 # Rust compile / tests
 cargo check -p clip-creator
-cargo test -p clip-creator          # currently 57 passed
+cargo test -p clip-creator          # currently 60 passed
 
 # JS syntax check (PowerShell)
 Get-ChildItem ui\js\*.js | ForEach-Object { node --check $_.FullName }
@@ -112,7 +111,11 @@ target\debug\clip-creator.exe --server
 
 ## Known bugs / limitations / risks
 
-- No known compile/test failures; current automated checks: `cargo test` 57 pass, `node --check` clean.
+- No known compile/test failures; current automated checks: `cargo test` 60 pass (3 new safety-delete tests), `node --check` clean.
+- `Delete transcript`/downloads delete/clear still use the Recycle Bin; `Clear all` now refuses while any Immich download is active and recycles instead of permanently deleting.
+- `Clear all` doesn't report files it failed to remove.
+- The `Clear all` confirmation should mention the Recycle Bin.
+- `drop_recording_transcript` should require the clip to have a transcript for every track the recording has, not just one.
 - Taskbar progress bar is not implemented (window title only).
 - `Download to edit` on multiple Immich cards at once launches downloads concurrently; whichever finishes last opens in Editor (last one wins). Use `Download only` for batches.
 - Download progress toast for the transcript menu's save-dialog path shows "starting download…" while the Windows dialog is open, then updates after choosing a filename.
@@ -129,7 +132,7 @@ target\debug\clip-creator.exe --server
 
 Automated/compiler:
 - `cargo check -p clip-creator` passes (only pre-existing `tiny_http` vendor warnings).
-- `cargo test -p clip-creator`: 57 passed, including new caption SRT test (speakers, wrapping, corrections, removed lines).
+- `cargo test -p clip-creator`: 60 passed, including caption SRT tests and the 3 new safety-delete tests (canonical/normal path match, clear refuses active downloads and recycles otherwise, drop recording transcript requires separate readable clip transcript).
 - `node --check` on all UI JS files passes.
 
 Browser smoke tests against rebuilt debug app with seeded profile + mock Immich:
@@ -140,7 +143,7 @@ Browser smoke tests against rebuilt debug app with seeded profile + mock Immich:
 - Queue filters present; Settings Storage rows; caption checkbox default checked.
 - Mock-Immich note: 502 thumbnail errors in test were expected (mock has no thumbnail endpoint).
 
-User-confirmed earlier (before this last uncommitted batch):
+User-confirmed earlier (before the `fix/safe-deletes` batch):
 - Security rebuild checks passed (403/200 etc.).
 - Transcripts/Voices redesign worked in real rebuilt app.
 - Download-from-Immich-to-edit flow from transcript worked in testing.
@@ -163,5 +166,5 @@ User-confirmed earlier (before this last uncommitted batch):
 ## Next steps
 
 1. Rebuild (`build-portable.cmd` or `cargo tauri dev`) and run the manual test list above; report any failures.
-2. After OK, commit the current uncommitted work on `feature/security-hardening-review-studio` and push to the already-open PR branch.
+2. Manually verify the committed `fix/safe-deletes` changes in the pull request: delete a downloaded video while it is open/in queue/transcribing (now refused), Clear all while an Immich download is active (refused) and when idle (moves to Recycle Bin), and drop-source transcript setting with/without a separate readable clip transcript.
 3. Optional remaining ideas (not started): remember game name per library folder + bulk set; `Ctrl+K` command palette / unified search; transcript search filters (date/game/speaker); transcript-driven suggested moments; voice sample quality hints + Voices keyboard shortcuts; taskbar progress bar; GitHub Release automation; frontend ES modules + Playwright smoke tests; update README for new features.

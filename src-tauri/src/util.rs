@@ -301,6 +301,22 @@ pub fn file_name(p: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A path in one form for comparing: canonical where possible (Windows `\\?\` included),
+/// lower-case so case doesn't matter.
+pub fn path_key(p: &str) -> String {
+    let p = Path::new(p);
+    p.canonicalize()
+        .unwrap_or_else(|_| p.to_path_buf())
+        .display()
+        .to_string()
+        .to_lowercase()
+}
+
+/// Do two paths name the same file, even if one is canonical and the other isn't?
+pub fn same_path(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || path_key(a) == path_key(b)
+}
+
 pub fn ext_lower(p: &str) -> String {
     Path::new(p)
         .extension()

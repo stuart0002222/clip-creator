@@ -114,7 +114,7 @@ fn snapshot() -> Vec<(JobRef, Arc<AtomicBool>)> {
 pub fn using_path(path: &str) -> bool {
     snapshot().iter().any(|(j, _)| {
         let j = lock(j);
-        (j.state == "waiting" || j.state == "working") && j.clip.eq_ignore_ascii_case(path)
+        (j.state == "waiting" || j.state == "working") && same_path(&j.clip, path)
     })
 }
 
@@ -786,6 +786,17 @@ pub fn after_export(jr: &crate::queue::JobRef) {
     save();
 }
 
+/// The recording's transcript to drop, only when the clip has a separate transcript of its own
+/// that exists and can be read.
+fn recording_transcript_to_drop(source: &str, output: &str) -> Option<String> {
+    let out = crate::shelf::existing(source)?;
+    let clip_out = crate::shelf::existing(output)?;
+    if clip_out.eq_ignore_ascii_case(&out) {
+        return None;
+    }
+    ROLES.iter().any(|r| crate::checker::lines(&clip_out, r).is_ok()).then_some(out)
+}
+
 /// When the setting is on: after a clip has been cut from a recording, the recording's own
 /// transcript is moved to the Recycle Bin (the clip's carried copy stays).
 pub fn drop_recording_transcript(jr: &crate::queue::JobRef) {
@@ -799,10 +810,7 @@ pub fn drop_recording_transcript(jr: &crate::queue::JobRef) {
     if kind != "clip" || source.is_empty() || source.eq_ignore_ascii_case(&output) {
         return;
     }
-    let Some(out) = crate::shelf::existing(&source) else { return };
-    if crate::shelf::existing(&output).is_some_and(|o| o.eq_ignore_ascii_case(&out)) {
-        return;
-    }
+    let Some(out) = recording_transcript_to_drop(&source, &output) else { return };
     if let Err(e) = crate::said::delete(&out) {
         crate::util::log_error(&format!("couldn't drop the recording's transcript: {e}"));
     }
@@ -1903,5 +1911,32 @@ mod tests {
         assert!(check_tracks([2, 2]).is_err());
         assert!(check_tracks([2, 0]).is_ok());
         assert!(check_tracks([3, 2]).is_ok());
+    }
+
+    #[test]
+    fn recording_transcript_is_kept_unless_the_clip_has_its_own_readable_one() {
+        let dir = std::env::temp_dir().join(format!("drop-source-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec_out = dir.join("rec").display().to_string();
+        let clip_out = dir.join("clip").display().to_string();
+        let source = dir.join("rec.mp4").display().to_string();
+        let output = dir.join("clip.mp4").display().to_string();
+        let readable = |name: &str| {
+            format!(r#"{{"clip":"{name}","track":"mic","model":"m","language":"en","duration":2.0,"segments":[{{"start":0.0,"end":0.5,"text":"hi","words":[{{"word":"hi","start":0.0,"end":0.5,"confidence":0.9}}]}}]}}"#)
+        };
+        std::fs::write(store::loose_for(&rec_out, "mic.json"), readable("rec.mp4")).unwrap();
+        // no clip transcript yet
+        assert_eq!(recording_transcript_to_drop(&source, &output), None);
+        // the clip's file is there but can't be read
+        std::fs::write(store::loose_for(&clip_out, "mic.json"), "not json").unwrap();
+        assert_eq!(recording_transcript_to_drop(&source, &output), None);
+        // a separate readable clip transcript: safe to drop the recording's
+        std::fs::write(store::loose_for(&clip_out, "mic.json"), readable("clip.mp4")).unwrap();
+        assert_eq!(recording_transcript_to_drop(&source, &output), Some(rec_out.clone()));
+        // the clip resolves to the recording's own transcript, not a separate one
+        let same_out = dir.join("rec.mkv").display().to_string();
+        assert_eq!(recording_transcript_to_drop(&source, &same_out), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
