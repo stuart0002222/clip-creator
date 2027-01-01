@@ -77,6 +77,13 @@ The previous batch (Immich hub, downloads, captions, Review/Voices Studio, secur
 - `ui/js/screens.js`: show hooks (`onLibraryShown`).
 - `.github/workflows/ci.yml`, `rust-toolchain.toml`, `tools/test-immich-transcript.ps1` added in `c3db433`.
 
+## Files changed on `fix/delete-followups`
+
+- `src-tauri/src/transcribe.rs`: `after_export` clears the queue job's transcript place first; `drop_recording_transcript` passes that place as `clip_out` instead of looking the clip up by name, so a reused clip name can't lend an old transcript. The recording's transcript is only dropped when its own place is readable (zip opens, no loose role file beside a zip, at least one track, every track readable), the transcript belongs to this recording (`belongs_to_recording`: a whole recording, or in the recording's own folder with every track made from the recording, or a matching done entry for both source and place, case-insensitive; a matching name alone isn't enough), and the clip has a readable transcript of its own for every track the recording has.
+- `src-tauri/src/api.rs`: `/api/downloads/clear` lists all entries before recycling anything and returns `Couldn't read the Downloaded folder: {e}` on any listing error, so a Windows error never appears as a file name. A missing folder still returns `(0, [])`. Reporting files inside a failed folder stops at the first listing error, so a repeating error can't loop forever.
+- `ui/js/immich.js`: the `Clear all` partial-failure toast now reads `Cleared N downloaded folder(s). Couldn't remove: a, b, c and M more. They may be open in another program or too big for the Recycle Bin.`
+- Tests added against `HEAD`: 5 in `transcribe.rs` (`recording_transcript_needs_a_readable_clip_copy_of_every_track`, `recording_transcript_is_kept_for_a_reused_clip_name`, `recording_transcript_must_be_made_from_the_recording`, `recording_transcript_files_must_all_be_readable`, `recording_transcript_must_belong_to_the_recording`) and 5 in `api.rs` (`clearing_downloads_reports_partial_failures_and_keeps_going`, `clearing_downloads_names_files_inside_a_failed_asset_folder`, `clearing_downloads_reports_when_every_entry_fails`, `clearing_downloads_errors_when_the_folder_cannot_be_read`, `clearing_downloads_treats_a_missing_folder_as_empty`). `cargo test -p clip-creator`: 70 pass.
+
 ## Failed / abandoned approaches
 
 1. **Immich transcript via description / tags / custom metadata**: verified working with `tools/test-immich-transcript.ps1`, but decoupled from DaVinci and inline captions; abandoned for caption SRT.
@@ -111,11 +118,8 @@ target\debug\clip-creator.exe --server
 
 ## Known bugs / limitations / risks
 
-- No known compile/test failures; current automated checks: `cargo test` 60 pass (3 new safety-delete tests), `node --check` clean.
+- No known compile/test failures; current automated checks: `cargo test` 70 pass (13 new safety-delete tests), `node --check` clean.
 - `Delete transcript`/downloads delete/clear still use the Recycle Bin; `Clear all` now refuses while any Immich download is active and recycles instead of permanently deleting.
-- `Clear all` doesn't report files it failed to remove.
-- The `Clear all` confirmation should mention the Recycle Bin.
-- `drop_recording_transcript` should require the clip to have a transcript for every track the recording has, not just one.
 - Taskbar progress bar is not implemented (window title only).
 - `Download to edit` on multiple Immich cards at once launches downloads concurrently; whichever finishes last opens in Editor (last one wins). Use `Download only` for batches.
 - Download progress toast for the transcript menu's save-dialog path shows "starting download…" while the Windows dialog is open, then updates after choosing a filename.

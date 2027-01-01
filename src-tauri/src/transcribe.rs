@@ -730,6 +730,7 @@ pub fn videos_in(folder: &Path) -> Vec<String> {
 
 /// Called when an export has just been saved.
 pub fn after_export(jr: &crate::queue::JobRef) {
+    lock(jr).transcript = String::new();
     let (kind, source, pieces, output, twin, out_name, local) = {
         let j = lock(jr);
         (j.kind.clone(), j.source.clone(), j.pieces.clone(), j.output.clone(), j.output2.clone(), j.out_name.clone(), j.local)
@@ -786,15 +787,67 @@ pub fn after_export(jr: &crate::queue::JobRef) {
     save();
 }
 
-/// The recording's transcript to drop, only when the clip has a separate transcript of its own
-/// that exists and can be read.
-fn recording_transcript_to_drop(source: &str, output: &str) -> Option<String> {
-    let out = crate::shelf::existing(source)?;
-    let clip_out = crate::shelf::existing(output)?;
-    if clip_out.eq_ignore_ascii_case(&out) {
+/// Whether everything at a recording's transcript place can be read: a zip there must open and
+/// have no loose `<role>.json` beside it (store::read prefers the zip), at least one track's
+/// transcript must exist, and every one it has must be readable.
+fn recording_transcript_readable(out: &str) -> bool {
+    let zip = store::zip_for(out);
+    if zip.is_file() {
+        if store::unzip(&zip).is_err() {
+            return false;
+        }
+        if ROLES.iter().any(|r| store::loose_for(out, &format!("{r}.json")).is_file()) {
+            return false;
+        }
+    }
+    let roles: Vec<&str> = ROLES.iter().copied().filter(|r| store::exists(out, &format!("{r}.json"))).collect();
+    !roles.is_empty() && roles.iter().all(|r| crate::checker::lines(out, r).is_ok())
+}
+
+/// Whether a transcript place belongs to this recording: it's a whole recording's, or it's in
+/// the recording's own folder and every track there was made from the recording, or it's the
+/// place the app knows this recording was transcribed to (`done`). A matching file name on its
+/// own isn't enough, as an Immich-only clip can share its recording's name.
+fn belongs_to_recording(source: &str, out: &str, whole: bool, done: &[(String, String)]) -> bool {
+    if whole {
+        return true;
+    }
+    if done.iter().any(|(clip, place)| clip.eq_ignore_ascii_case(source) && place.eq_ignore_ascii_case(out)) {
+        return true;
+    }
+    let same_folder = match (Path::new(source).parent(), Path::new(out).parent()) {
+        (Some(a), Some(b)) => a.as_os_str().to_string_lossy().eq_ignore_ascii_case(&b.as_os_str().to_string_lossy()),
+        (None, None) => true,
+        _ => false,
+    };
+    if !same_folder {
+        return false;
+    }
+    let name = file_name(source);
+    let roles: Vec<&str> = ROLES.iter().copied().filter(|r| store::exists(out, &format!("{r}.json"))).collect();
+    !roles.is_empty() && roles.iter().all(|r| crate::shelf::made_from(out, r).is_some_and(|c| c.eq_ignore_ascii_case(&name)))
+}
+
+/// The recording's transcript to drop, only when the clip has a separate readable transcript of
+/// its own at `clip_out` for every track the recording has, and the recording's own tracks can
+/// all be read. `clip_out` is empty when the clip gets no transcript. A recording whose zip
+/// can't be opened is kept, as is a transcript that doesn't belong to this recording.
+fn recording_transcript_to_drop(source: &str, clip_out: &str) -> Option<String> {
+    if clip_out.is_empty() {
         return None;
     }
-    ROLES.iter().any(|r| crate::checker::lines(&clip_out, r).is_ok()).then_some(out)
+    let out = crate::shelf::existing(source)?;
+    if out.eq_ignore_ascii_case(clip_out) {
+        return None;
+    }
+    if !recording_transcript_readable(&out) {
+        return None;
+    }
+    if !belongs_to_recording(source, &out, crate::shelf::is_whole(&out), &crate::shelf::done()) {
+        return None;
+    }
+    let roles: Vec<&str> = ROLES.iter().copied().filter(|r| store::exists(&out, &format!("{r}.json"))).collect();
+    roles.iter().all(|r| crate::checker::lines(clip_out, r).is_ok()).then_some(out)
 }
 
 /// When the setting is on: after a clip has been cut from a recording, the recording's own
@@ -803,14 +856,14 @@ pub fn drop_recording_transcript(jr: &crate::queue::JobRef) {
     if !lock(&st().cfg).tr_drop_source {
         return;
     }
-    let (kind, source, output) = {
+    let (kind, source, output, transcript) = {
         let j = lock(jr);
-        (j.kind.clone(), j.source.clone(), j.output.clone())
+        (j.kind.clone(), j.source.clone(), j.output.clone(), j.transcript.clone())
     };
     if kind != "clip" || source.is_empty() || source.eq_ignore_ascii_case(&output) {
         return;
     }
-    let Some(out) = recording_transcript_to_drop(&source, &output) else { return };
+    let Some(out) = recording_transcript_to_drop(&source, &transcript) else { return };
     if let Err(e) = crate::said::delete(&out) {
         crate::util::log_error(&format!("couldn't drop the recording's transcript: {e}"));
     }
@@ -1921,22 +1974,231 @@ mod tests {
         let rec_out = dir.join("rec").display().to_string();
         let clip_out = dir.join("clip").display().to_string();
         let source = dir.join("rec.mp4").display().to_string();
-        let output = dir.join("clip.mp4").display().to_string();
         let readable = |name: &str| {
             format!(r#"{{"clip":"{name}","track":"mic","model":"m","language":"en","duration":2.0,"segments":[{{"start":0.0,"end":0.5,"text":"hi","words":[{{"word":"hi","start":0.0,"end":0.5,"confidence":0.9}}]}}]}}"#)
         };
         std::fs::write(store::loose_for(&rec_out, "mic.json"), readable("rec.mp4")).unwrap();
         // no clip transcript yet
-        assert_eq!(recording_transcript_to_drop(&source, &output), None);
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), None);
         // the clip's file is there but can't be read
         std::fs::write(store::loose_for(&clip_out, "mic.json"), "not json").unwrap();
-        assert_eq!(recording_transcript_to_drop(&source, &output), None);
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), None);
         // a separate readable clip transcript: safe to drop the recording's
         std::fs::write(store::loose_for(&clip_out, "mic.json"), readable("clip.mp4")).unwrap();
-        assert_eq!(recording_transcript_to_drop(&source, &output), Some(rec_out.clone()));
-        // the clip resolves to the recording's own transcript, not a separate one
-        let same_out = dir.join("rec.mkv").display().to_string();
-        assert_eq!(recording_transcript_to_drop(&source, &same_out), None);
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), Some(rec_out.clone()));
+        // the clip shares the recording's own transcript place, not a separate one
+        assert_eq!(recording_transcript_to_drop(&source, &rec_out), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recording_transcript_needs_a_readable_clip_copy_of_every_track() {
+        let dir = std::env::temp_dir().join(format!("drop-source-tracks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let readable = |clip: &str, role: &str| {
+            format!(r#"{{"clip":"{clip}","track":"{role}","model":"m","language":"en","duration":2.0,"segments":[{{"start":0.0,"end":0.5,"text":"hi","words":[{{"word":"hi","start":0.0,"end":0.5,"confidence":0.9}}]}}]}}"#)
+        };
+        let empty = |clip: &str, role: &str| {
+            format!(r#"{{"clip":"{clip}","track":"{role}","model":"m","language":"en","duration":0.0,"segments":[]}}"#)
+        };
+        let case = |name: &str| {
+            let d = dir.join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            (d.join("rec").display().to_string(), d.join("clip").display().to_string(), d.join("rec.mp4").display().to_string())
+        };
+        let both_rec = |rec_out: &str| {
+            std::fs::write(store::loose_for(rec_out, "mic.json"), readable("rec.mp4", "mic")).unwrap();
+            std::fs::write(store::loose_for(rec_out, "discord.json"), readable("rec.mp4", "discord")).unwrap();
+        };
+        let both_clip = |clip_out: &str| {
+            std::fs::write(store::loose_for(clip_out, "mic.json"), readable("clip.mp4", "mic")).unwrap();
+            std::fs::write(store::loose_for(clip_out, "discord.json"), readable("clip.mp4", "discord")).unwrap();
+        };
+
+        // the clip only has mic: the recording's discord transcript must stay
+        let (rec_out, clip_out, source) = case("clip-mic-only");
+        both_rec(&rec_out);
+        std::fs::write(store::loose_for(&clip_out, "mic.json"), readable("clip.mp4", "mic")).unwrap();
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), None);
+
+        // the clip's discord file is there but can't be read
+        let (rec_out, clip_out, source) = case("clip-discord-invalid");
+        both_rec(&rec_out);
+        std::fs::write(store::loose_for(&clip_out, "mic.json"), readable("clip.mp4", "mic")).unwrap();
+        std::fs::write(store::loose_for(&clip_out, "discord.json"), "not json").unwrap();
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), None);
+
+        // both tracks readable in the clip, discord with no segments still counts
+        let (rec_out, clip_out, source) = case("clip-both");
+        both_rec(&rec_out);
+        std::fs::write(store::loose_for(&clip_out, "mic.json"), readable("clip.mp4", "mic")).unwrap();
+        std::fs::write(store::loose_for(&clip_out, "discord.json"), empty("clip.mp4", "discord")).unwrap();
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), Some(rec_out));
+
+        // a recording with only mic doesn't ask the clip for discord
+        let (rec_out, clip_out, source) = case("rec-mic-only");
+        std::fs::write(store::loose_for(&rec_out, "mic.json"), readable("rec.mp4", "mic")).unwrap();
+        std::fs::write(store::loose_for(&clip_out, "mic.json"), readable("clip.mp4", "mic")).unwrap();
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), Some(rec_out));
+
+        // the recording's own discord file can't be read
+        let (rec_out, clip_out, source) = case("rec-discord-unreadable");
+        std::fs::write(store::loose_for(&rec_out, "mic.json"), readable("rec.mp4", "mic")).unwrap();
+        std::fs::write(store::loose_for(&rec_out, "discord.json"), "not json").unwrap();
+        both_clip(&clip_out);
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), None);
+
+        // the recording's tracks are in a valid zip
+        let (rec_out, clip_out, source) = case("zip-both");
+        let zipped = store::zip(&[
+            (format!("{}.mic.json", file_name(&rec_out)), readable("rec.mp4", "mic").into_bytes()),
+            (format!("{}.discord.json", file_name(&rec_out)), readable("rec.mp4", "discord").into_bytes()),
+        ])
+        .unwrap();
+        std::fs::write(store::zip_for(&rec_out), zipped).unwrap();
+        both_clip(&clip_out);
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), Some(rec_out));
+
+        let (rec_out, clip_out, source) = case("zip-clip-mic-only");
+        let zipped = store::zip(&[
+            (format!("{}.mic.json", file_name(&rec_out)), readable("rec.mp4", "mic").into_bytes()),
+            (format!("{}.discord.json", file_name(&rec_out)), readable("rec.mp4", "discord").into_bytes()),
+        ])
+        .unwrap();
+        std::fs::write(store::zip_for(&rec_out), zipped).unwrap();
+        std::fs::write(store::loose_for(&clip_out, "mic.json"), readable("clip.mp4", "mic")).unwrap();
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), None);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recording_transcript_is_kept_for_a_reused_clip_name() {
+        let dir = std::env::temp_dir().join(format!("drop-source-reused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec_out = dir.join("rec").display().to_string();
+        let source = dir.join("rec.mp4").display().to_string();
+        let old_clip = dir.join("clip").display().to_string();
+        let new_clip = dir.join("clip-1").display().to_string();
+        let readable = |clip: &str, role: &str| {
+            format!(r#"{{"clip":"{clip}","track":"{role}","model":"m","language":"en","duration":2.0,"segments":[{{"start":0.0,"end":0.5,"text":"hi","words":[{{"word":"hi","start":0.0,"end":0.5,"confidence":0.9}}]}}]}}"#)
+        };
+        let both = |out: &str, clip: &str| {
+            for role in ROLES {
+                std::fs::write(store::loose_for(out, &format!("{role}.json")), readable(clip, role)).unwrap();
+            }
+        };
+        both(&rec_out, "rec.mp4");
+        // an older clip with the same name was deleted, and its transcript is still there
+        both(&old_clip, "clip.mp4");
+        // the new export gets no transcript
+        assert_eq!(recording_transcript_to_drop(&source, ""), None);
+        // a fresh place for the new clip, still empty
+        assert_eq!(recording_transcript_to_drop(&source, &new_clip), None);
+        // once the new clip has both tracks, the recording's transcript can be dropped
+        both(&new_clip, "clip.mp4");
+        assert_eq!(recording_transcript_to_drop(&source, &new_clip), Some(rec_out));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recording_transcript_must_be_made_from_the_recording() {
+        let dir = std::env::temp_dir().join(format!("drop-source-other-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec_out = dir.join("rec").display().to_string();
+        let clip_out = dir.join("clip").display().to_string();
+        let source = dir.join("rec.mp4").display().to_string();
+        let readable = |clip: &str| {
+            format!(r#"{{"clip":"{clip}","track":"mic","model":"m","language":"en","duration":2.0,"segments":[{{"start":0.0,"end":0.5,"text":"hi","words":[{{"word":"hi","start":0.0,"end":0.5,"confidence":0.9}}]}}]}}"#)
+        };
+        // found by name for the recording, but made from a different video
+        std::fs::write(store::loose_for(&rec_out, "mic.json"), readable("other.mp4")).unwrap();
+        std::fs::write(store::loose_for(&clip_out, "mic.json"), readable("clip.mp4")).unwrap();
+        assert_eq!(crate::shelf::existing(&source), Some(rec_out.clone()));
+        assert_eq!(recording_transcript_to_drop(&source, &clip_out), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recording_transcript_files_must_all_be_readable() {
+        let dir = std::env::temp_dir().join(format!("drop-source-readable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let readable = |clip: &str, role: &str| {
+            format!(r#"{{"clip":"{clip}","track":"{role}","model":"m","language":"en","duration":2.0,"segments":[{{"start":0.0,"end":0.5,"text":"hi","words":[{{"word":"hi","start":0.0,"end":0.5,"confidence":0.9}}]}}]}}"#)
+        };
+        let case = |name: &str| {
+            let d = dir.join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            d.join("rec").display().to_string()
+        };
+        let zip_of = |out: &str| {
+            store::zip(&[
+                (format!("{}.mic.json", file_name(out)), readable("rec.mp4", "mic").into_bytes()),
+                (format!("{}.discord.json", file_name(out)), readable("rec.mp4", "discord").into_bytes()),
+            ])
+            .unwrap()
+        };
+
+        // a damaged zip beside a good loose file can't be read
+        let out = case("damaged-zip");
+        std::fs::write(store::loose_for(&out, "mic.json"), readable("rec.mp4", "mic")).unwrap();
+        std::fs::write(store::zip_for(&out), "broken").unwrap();
+        assert!(!recording_transcript_readable(&out));
+
+        // a good zip beside a loose discord.json hides the loose file from store::read
+        let out = case("zip-and-loose");
+        std::fs::write(store::zip_for(&out), zip_of(&out)).unwrap();
+        std::fs::write(store::loose_for(&out, "discord.json"), readable("rec.mp4", "discord")).unwrap();
+        assert!(!recording_transcript_readable(&out));
+
+        // a good zip on its own can be read
+        let out = case("good-zip");
+        std::fs::write(store::zip_for(&out), zip_of(&out)).unwrap();
+        assert!(recording_transcript_readable(&out));
+
+        // good loose files on their own can be read
+        let out = case("good-loose");
+        for role in ROLES {
+            std::fs::write(store::loose_for(&out, &format!("{role}.json")), readable("rec.mp4", role)).unwrap();
+        }
+        assert!(recording_transcript_readable(&out));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recording_transcript_must_belong_to_the_recording() {
+        let dir = std::env::temp_dir().join(format!("drop-source-belong-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rec_dir = dir.join("recordings");
+        let clips_dir = dir.join("Clips");
+        std::fs::create_dir_all(&rec_dir).unwrap();
+        std::fs::create_dir_all(&clips_dir).unwrap();
+        let source = rec_dir.join("rec.mp4").display().to_string();
+        let beside = rec_dir.join("rec").display().to_string();
+        let in_clips = clips_dir.join("rec").display().to_string();
+        let readable = |clip: &str| {
+            format!(r#"{{"clip":"{clip}","track":"mic","model":"m","language":"en","duration":2.0,"segments":[{{"start":0.0,"end":0.5,"text":"hi","words":[{{"word":"hi","start":0.0,"end":0.5,"confidence":0.9}}]}}]}}"#)
+        };
+        // an older Immich-only clip with the recording's name, kept in Clips
+        std::fs::write(store::loose_for(&in_clips, "mic.json"), readable("rec.mp4")).unwrap();
+        assert!(!belongs_to_recording(&source, &in_clips, false, &[]));
+        // the app's record of this recording having been transcribed there is proof
+        let done = vec![(source.clone(), in_clips.clone())];
+        assert!(belongs_to_recording(&source, &in_clips, false, &done));
+        // an entry for another recording isn't
+        let other = vec![(rec_dir.join("other.mp4").display().to_string(), in_clips.clone())];
+        assert!(!belongs_to_recording(&source, &in_clips, false, &other));
+        // beside the recording and made from it
+        std::fs::write(store::loose_for(&beside, "mic.json"), readable("rec.mp4")).unwrap();
+        assert!(belongs_to_recording(&source, &beside, false, &[]));
+        // beside the recording but made from another name
+        std::fs::write(store::loose_for(&beside, "mic.json"), readable("other.mp4")).unwrap();
+        assert!(!belongs_to_recording(&source, &beside, false, &[]));
+        // a whole recording's transcript is always its own
+        assert!(belongs_to_recording(&source, &in_clips, true, &[]));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

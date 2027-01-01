@@ -240,12 +240,19 @@ async function deleteDownload(x) {
 $('#dlRefresh').onclick = () => loadDownloads();
 $('#dlClear').onclick = async () => {
   if (!DLC.items.length) { flash('There are no downloaded videos to clear.'); return; }
-  if (!(await confirmBox('Clear all downloaded videos?', `${DLC.items.length} downloaded video${DLC.items.length === 1 ? '' : 's'} will be deleted from this PC. The originals in Immich are not touched.`, 'Clear downloads'))) return;
+  if (!(await confirmBox('Clear all downloaded videos?', `${DLC.items.length} downloaded video${DLC.items.length === 1 ? '' : 's'} will go to the Recycle Bin. The originals in Immich are not touched.`, 'Clear downloads'))) return;
   try {
     const r = await api('/api/downloads/clear', {});
-    toast(`Cleared ${r.cleared} downloaded folder${r.cleared === 1 ? '' : 's'}.`, { kind: 'ok' });
+    const failed = toArr(r.failed);
+    if (!failed.length) {
+      toast(`Cleared ${r.cleared} downloaded folder${r.cleared === 1 ? '' : 's'}.`, { kind: 'ok' });
+    } else {
+      const shown = failed.slice(0, 3).map(esc).join(', ');
+      const more = failed.length > 3 ? ` and ${failed.length - 3} more` : '';
+      toast(`Cleared ${r.cleared} downloaded folder${r.cleared === 1 ? '' : 's'}. Couldn't remove: ${shown}${more}. They may be open in another program or too big for the Recycle Bin.`, { kind: 'err', ms: 10000 });
+    }
     loadDownloads();
-  } catch (e) { flash(e.message, 'err'); }
+  } catch (e) { flash(e.message, 'err'); loadDownloads(); }
 };
 $('#dlGrid').addEventListener('click', e => {
   const c = e.target.closest('.dlcard'); if (!c) return;

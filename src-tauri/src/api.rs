@@ -491,7 +491,7 @@ pub fn handle(mut req: Request) {
                 fail(req, String::from("Close the editor and wait for the queue and transcribing to finish before clearing downloads"), 409)
             } else {
                 match clear_downloads(&paths().downloads, active_downloads, &|p| crate::platform::recycle(p)) {
-                    Ok(cleared) => send_json(req, json!({ "ok": true, "cleared": cleared }), 200),
+                    Ok((cleared, failed)) => send_json(req, json!({ "ok": true, "cleared": cleared, "failed": failed }), 200),
                     Err(e) => fail(req, e, 409),
                 }
             }
@@ -1381,19 +1381,57 @@ fn transcripts(mut req: Request, what: &str) {
     }
 }
 
-fn clear_downloads(dir: &Path, active_downloads: bool, recycle: &dyn Fn(&Path) -> Result<(), String>) -> Result<u64, String> {
+fn clear_downloads(dir: &Path, active_downloads: bool, recycle: &dyn Fn(&Path) -> Result<(), String>) -> Result<(u64, Vec<String>), String> {
     if active_downloads {
         return Err("Wait for Immich downloads to finish or cancel them before clearing downloads".into());
     }
+    let listed = match std::fs::read_dir(dir) {
+        Ok(rd) => rd.collect::<std::io::Result<Vec<_>>>(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, vec![])),
+        Err(e) => Err(e),
+    };
+    let entries = listed.map_err(|e| format!("Couldn't read the Downloaded folder: {e}"))?;
     let mut cleared = 0u64;
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            if recycle(&e.path()).is_ok() {
-                cleared += 1;
+    let mut failed = Vec::new();
+    for entry in entries {
+        let path = entry.path();
+        if recycle(&path).is_ok() {
+            cleared += 1;
+        } else {
+            let names = failed_names(&path);
+            if names.is_empty() {
+                failed.push(path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            } else {
+                failed.extend(names);
             }
         }
     }
-    Ok(cleared)
+    failed.sort();
+    Ok((cleared, failed))
+}
+
+fn failed_names(path: &Path) -> Vec<String> {
+    if !path.is_dir() {
+        return vec![];
+    }
+    let mut names = Vec::new();
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            for e in rd.map_while(Result::ok) {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.is_file() {
+                    if let Some(n) = p.file_name() {
+                        names.push(n.to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+    }
+    names.sort();
+    names
 }
 
 fn downloads_list() -> Value {
@@ -1640,10 +1678,104 @@ mod tests {
         assert!(clear_downloads(&dir, true, &recycle).is_err());
         assert_eq!(calls.get(), 0);
         assert!(dir.join("a.mp4").is_file() && dir.join("asset").join("b.mp4").is_file());
-        assert_eq!(clear_downloads(&dir, false, &recycle), Ok(2));
+        assert_eq!(clear_downloads(&dir, false, &recycle), Ok((2, vec![])));
         assert_eq!(calls.get(), 2);
         assert!(bin.join("a.mp4").is_file() && bin.join("asset").join("b.mp4").is_file());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn clearing_downloads_reports_partial_failures_and_keeps_going() {
+        let root = std::env::temp_dir().join(format!("api-clear-partial-{}", std::process::id()));
+        let dir = root.join("downloads");
+        let bin = root.join("bin");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(dir.join("asset")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(dir.join("a.mp4"), b"a").unwrap();
+        std::fs::write(dir.join("b.mp4"), b"b").unwrap();
+        std::fs::write(dir.join("asset").join("c.mp4"), b"c").unwrap();
+        let recycle = |p: &Path| -> Result<(), String> {
+            if p.file_name().is_some_and(|n| n == "a.mp4") {
+                return Err("in use".into());
+            }
+            std::fs::rename(p, bin.join(p.file_name().unwrap())).map_err(|e| e.to_string())
+        };
+        assert_eq!(clear_downloads(&dir, false, &recycle), Ok((2, vec!["a.mp4".into()])));
+        assert!(dir.join("a.mp4").is_file());
+        assert!(bin.join("b.mp4").is_file());
+        assert!(bin.join("asset").join("c.mp4").is_file());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn clearing_downloads_names_files_inside_a_failed_asset_folder() {
+        let root = std::env::temp_dir().join(format!("api-clear-folder-{}", std::process::id()));
+        let dir = root.join("downloads");
+        let _ = std::fs::remove_dir_all(&root);
+        let guid = "12345678-abcd-4ef0-9876-0123456789ab";
+        std::fs::create_dir_all(dir.join(guid)).unwrap();
+        std::fs::write(dir.join(guid).join("Game 2026.01.01 - 12.00.00.mp4"), b"v").unwrap();
+        let recycle = |_: &Path| -> Result<(), String> { Err("in use".into()) };
+        let (cleared, failed) = clear_downloads(&dir, false, &recycle).unwrap();
+        assert_eq!(cleared, 0);
+        assert_eq!(failed, vec!["Game 2026.01.01 - 12.00.00.mp4"]);
+        assert!(!failed.iter().any(|n| n.contains(guid)));
+        assert!(dir.join(guid).join("Game 2026.01.01 - 12.00.00.mp4").is_file());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn clearing_downloads_reports_when_every_entry_fails() {
+        let root = std::env::temp_dir().join(format!("api-clear-allfail-{}", std::process::id()));
+        let dir = root.join("downloads");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(dir.join("asset")).unwrap();
+        std::fs::write(dir.join("a.mp4"), b"a").unwrap();
+        std::fs::write(dir.join("b.mp4"), b"b").unwrap();
+        std::fs::write(dir.join("asset").join("c.mp4"), b"c").unwrap();
+        let recycle = |_: &Path| -> Result<(), String> { Err("in use".into()) };
+        let (cleared, failed) = clear_downloads(&dir, false, &recycle).unwrap();
+        assert_eq!(cleared, 0);
+        assert_eq!(failed, vec!["a.mp4", "b.mp4", "c.mp4"]);
+        assert!(dir.join("a.mp4").is_file());
+        assert!(dir.join("b.mp4").is_file());
+        assert!(dir.join("asset").join("c.mp4").is_file());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn clearing_downloads_errors_when_the_folder_cannot_be_read() {
+        let root = std::env::temp_dir().join(format!("api-clear-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("not-a-folder");
+        std::fs::write(&file, b"x").unwrap();
+        assert_ne!(std::fs::read_dir(&file).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        let calls = std::cell::Cell::new(0);
+        let recycle = |_: &Path| -> Result<(), String> {
+            calls.set(calls.get() + 1);
+            Ok(())
+        };
+        let err = clear_downloads(&file, false, &recycle).unwrap_err();
+        assert!(err.starts_with("Couldn't read the Downloaded folder:"), "{err}");
+        assert_eq!(calls.get(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn clearing_downloads_treats_a_missing_folder_as_empty() {
+        let root = std::env::temp_dir().join(format!("api-clear-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("downloads");
+        let calls = std::cell::Cell::new(0);
+        let recycle = |_: &Path| -> Result<(), String> {
+            calls.set(calls.get() + 1);
+            Ok(())
+        };
+        let res: Result<(u64, Vec<String>), String> = clear_downloads(&dir, false, &recycle);
+        assert_eq!(res, Ok((0, vec![])));
+        assert_eq!(calls.get(), 0);
     }
 }
