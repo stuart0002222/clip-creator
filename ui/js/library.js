@@ -85,6 +85,7 @@ function itemHTML(f) {
 function renderLibrary(animate) {
   const lib = $('#lib');
   lib.className = L.view + (animate ? ' entering' : '');
+  if (typeof LIBSRC !== 'undefined' && LIBSRC !== 'local') lib.classList.add('hidden');
   document.documentElement.style.setProperty('--tw', L.tw + 'px');
   $('#viewGrid').classList.toggle('on', L.view === 'grid');
   $('#viewList').classList.toggle('on', L.view === 'list');
@@ -95,7 +96,10 @@ function renderLibrary(animate) {
     : L.show === 'datecheck' ? 'Every recording has a date from its file name or from inside the file.' : 'No recordings match.';
   const g = grouped();
   lib.innerHTML = files.length ? files.map((f, i) => (g && (i === 0 || dayKey(files[i - 1]) !== dayKey(f)) ? groupHTML(f, files) : '') + itemHTML(f)).join('')
-    : `<div class="empty">${L.files.length ? why : (L.error ? esc(L.error) : 'No .mkv or .mp4 recordings in this folder.')}</div>`;
+    : L.files.length ? `<div class="empty">${why}</div>`
+    : L.error ? `<div class="empty">${esc(L.error)}</div>`
+    : !L.filter.trim() && L.show === 'all' ? `<div class="empty libempty"><div class="svemptyart">&#9635;</div><b>No recordings in this folder yet</b><span>${esc(L.folder || cfg.sourceFolder || '')}</span><div class="libemptybtns"><button class="primary pillbtn" data-libact="folder">Choose recordings folder</button><button class="pillbtn" data-libact="file">Open a file</button></div></div>`
+    : '<div class="empty">No .mkv or .mp4 recordings in this folder.</div>';
   if (animate) {
     lib.querySelectorAll('.item').forEach((el, i) => { if (i < 36) el.style.setProperty('--i', i); });
     clearTimeout(renderLibrary.t);
@@ -121,6 +125,20 @@ function waitThenRefresh() {
   if (UI.screen === 'library' && !document.hidden) loadFiles(true);
   else thumbTimer = setTimeout(waitThenRefresh, 2000);
 }
+// Notice new recordings dropped into the folder while the library is on screen.
+function libSig(files, folder) { return (folder || '') + '\n' + files.map(f => [f.path, f.size, f.mtime].join('|')).join('\n'); }
+let lastSig = null;
+async function pollLibraryWatch() {
+  if (UI.screen === 'library' && !document.hidden && L.loadedOnce && (typeof LIBSRC === 'undefined' || LIBSRC === 'local') && $('#settingsModal').classList.contains('hidden')) {
+    try {
+      const r = await api('/api/files?folder=' + encodeURIComponent(cfg.sourceFolder || ''));
+      const sig = libSig(toArr(r.files), r.folder);
+      if (lastSig !== null && sig !== lastSig) await loadFiles(true);
+    } catch (e) { }
+  }
+  setTimeout(pollLibraryWatch, 5000);
+}
+setTimeout(pollLibraryWatch, 5000);
 async function loadFiles(quiet) {
   let r;
   try { r = await api('/api/files?folder=' + encodeURIComponent(cfg.sourceFolder || '')); }
@@ -128,6 +146,7 @@ async function loadFiles(quiet) {
   L.folder = r.folder; L.error = r.error || '';
   $('#srcpath').textContent = shortPath(r.folder, 60); $('#srcpath').title = r.folder;
   const files = toArr(r.files);
+  lastSig = libSig(files, r.folder);
   const samePaths = quiet && files.length === L.files.length && files.every((f, i) => f.path === L.files[i].path);
   if (samePaths) {
     const before = visibleFiles().map(f => f.path).join('\n');
@@ -190,6 +209,8 @@ function rangeSel(path) {
   for (let i = lo; i <= hi; i++) toggleSel(files[i], true);
 }
 $('#lib').addEventListener('click', e => {
+  const act = e.target.closest('[data-libact]');
+  if (act) { if (act.dataset.libact === 'folder') $('#chgSrc').click(); else $('#openOther').click(); return; }
   const item = e.target.closest('.item'); if (!item) return;
   const path = item.dataset.path;
   setCursor(path, false);

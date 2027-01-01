@@ -106,15 +106,15 @@ async function ckOpen(out, o = {}) {
   if (CK.edit >= 0) ckEditDone(true);
   const seq = ++CK.seq, same = out === CK.out && CK.loaded;
   if (!same) {
-    Object.assign(CK, { out, whole: false, loaded: false, tracks: [], lines: [], sel: -1, now: -1, edit: -1, ask: null, undo: [], lastPick: '', show: '' });
+    Object.assign(CK, { out, whole: false, loaded: false, tracks: [], lines: [], sel: -1, now: -1, edit: -1, ask: null, undo: [], lastPick: '', show: '', video: '', immich: '' });
     CK.picked.clear(); if (CK.toast) CK.toast.close();   // its Undo was for the other one
     mpLoad('', false); mpNote('');
     $('#ckList').innerHTML = ''; $('#ckList').scrollTop = 0; renderChecker();
     if (!out) return;
     let v; try { v = await api('/api/said/open', { out }); } catch (e) { if (seq === CK.seq) $('#ckList').innerHTML = `<div class="ckempty">${esc(e.message)}</div>`; return; }
     if (seq !== CK.seq) return;
-    CK.whole = v.whole; CK.video = v.video || '';
-    mpLoad(out, !!v.video, v.whole, v.length);
+    CK.whole = v.whole; CK.video = v.video || ''; CK.immich = v.immich || '';
+    mpLoad(out, !!(v.video || v.immich), v.whole, v.length, v.immich);
     if (v.whole) {
       // only to read, so without the separate words
       CK.lines = toArr(v.lines).map((l, line) => ({ ...l, line, now: { text: l.text, start: l.start, end: l.end, speaker: l.speaker, words: [] } }));

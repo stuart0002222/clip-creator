@@ -82,10 +82,12 @@ function svBadgeHTML(r) {
   return r.whole ? '<span class="svchip whole">Recording</span>' : '';
 }
 function svThumbHTML(r) {
-  const id = r.item && r.item.id, icon = r.whole ? '&#9635;' : '&#9986;';
-  const img = id ? `<span class="svthumbimg" style="background-image:url('${esc(authUrl('/thumb/' + id + '.jpg'))}')"></span>` : '';
+  const id = r.item && r.item.id, imm = r.item && r.item.immich, icon = r.whole ? '&#9635;' : '&#9986;';
+  const src = id ? '/thumb/' + id + '.jpg' : (imm ? '/immich/thumb/' + encodeURIComponent(imm) : '');
+  const img = src ? `<span class="svthumbimg" style="background-image:url('${esc(authUrl(src))}')"></span>` : '';
   const len = r.item && r.item.length ? `<span class="svlen">${fmt(r.item.length, 0)}</span>` : '';
-  return `<span class="svthumb"><span class="svthumbico">${icon}</span>${img}${svBadgeHTML(r)}${len}</span>`;
+  const cloud = imm ? '<span class="svcloud" title="Video is in Immich">&#9729;</span>' : '';
+  return `<span class="svthumb"><span class="svthumbico">${icon}</span>${img}${svBadgeHTML(r)}${len}${cloud}</span>`;
 }
 function svEmptyHTML(art, title, text, act, btn) {
   return `<div class="ckempty svempty"><div class="svemptyart">${art}</div><b>${title}</b><span>${text}</span>${act ? `<button class="pillbtn" data-svempty="${act}">${btn}</button>` : ''}</div>`;
@@ -342,12 +344,65 @@ const SV_ACTIONS = {
   },
 };
 for (const s of ['#svHead', '#svWait']) $(s).addEventListener('click', e => { const b = e.target.closest('[data-sv]'), r = b && svRow(); if (r) { b.blur(); SV_ACTIONS[b.dataset.sv](r, b); } });
+async function saveCaptionSrt(r) {
+  try {
+    const res = await api('/api/tr/caption', { out: r.out });
+    if (!res || res.canceled) return;
+    const name = String(res.path || '').split(/[\\/]/).pop();
+    toast(`Captions saved: <b>${esc(name)}</b>`, { kind: 'ok', action: 'Show', onAction: () => api('/api/reveal', { path: res.path }).catch(() => {}) });
+  } catch (e) { flash(e.message, 'err'); }
+}
+async function immichDownload(r) {
+  const key = (r.item && r.item.immich) || (svSame(CK.out, r.out) && CK.immich) || '';
+  try {
+    const res = await withDownloadProgress(key, r.name || 'video', () => api('/api/said/immich-download', { out: r.out }));
+    if (!res || res.canceled) return;
+    const name = String(res.path || '').split(/[\\/]/).pop();
+    toast(`Saved <b>${esc(name)}</b>, opening it in the editor`, { kind: 'ok' });
+    mpStop();
+    await openFile(res.path);
+  } catch (e) { downloadError(e); }
+}
+async function unlinkTranscriptFromImmich(r) {
+  try {
+    await api('/api/said/immich-unlink', { out: r.out });
+    await pollSaid();
+    if (svSame(CK.out, r.out)) { CK.out = ''; await ckOpen(r.out); }
+    toast('Unlinked from Immich.', { kind: 'ok' });
+  } catch (e) { flash(e.message, 'err'); }
+}
+async function linkTranscriptToImmich(r) {
+  let res; try { res = await api('/api/said/immich-find', { out: r.out }); } catch (e) { flash(e.message, 'err'); return; }
+  const list = toArr(res.candidates);
+  if (!list.length) { flash(`No video named "${res.name || '?'}" was found in Immich.`); return; }
+  openMenu(Math.max(8, Math.round(innerWidth / 2 - 190)), 120, [{ head: `Video for ${r.name}` }, ...list.map(c => {
+    const dt = c.date ? fmtDate(c.date) : '';
+    return { icon: '&#9654;', label: `${c.name}${dt ? ' · ' + dt : ''}${c.duration ? ' · ' + fmt(c.duration, 0) : ''}`, run: async () => {
+      try {
+        await api('/api/said/immich-link', { out: r.out, asset: c.id, name: c.name });
+        toast('Linked to Immich.', { kind: 'ok' });
+        await pollSaid();
+        if (svSame(CK.out, r.out)) { CK.out = ''; await ckOpen(r.out); }
+      } catch (e) { flash(e.message, 'err'); }
+    } };
+  })]);
+}
 function svMenu(x, y) {
   const r = svRow(); if (!r) return;
-  const { job: j, item } = r, path = svSame(CK.out, r.out) && CK.video, active = j && trActive(j), items = [{ head: r.name }];
+  const { job: j, item } = r, path = svSame(CK.out, r.out) && CK.video, remote = svSame(CK.out, r.out) && CK.immich;
+  const linked = (item && item.immich) || remote || '';
+  const active = j && trActive(j), items = [{ head: r.name }];
   if (path) items.push({ icon: '&#9998;', label: 'Open in the editor', run: () => { mpStop(); openFile(path); } });
+  if (remote) items.push({ icon: '&#8681;', label: 'Download from Immich to edit…', run: () => immichDownload(r) });
+  if (remote) items.push({ icon: '&#8599;', label: 'Open in Immich', run: () => openInImmich(linked) });
+  if (item && !linked && !path) items.push({ icon: '&#9729;', label: 'Link to Immich…', run: () => linkTranscriptToImmich(r) });
+  if (item && linked && !path) {
+    items.push({ icon: '&#9729;', label: 'Change Immich link…', run: () => linkTranscriptToImmich(r) });
+    items.push({ icon: '&#10005;', label: 'Unlink from Immich', run: () => unlinkTranscriptFromImmich(r) });
+  }
   if (item && !active && (j && j.canRedo || path)) items.push({ icon: '&#8635;', label: 'Transcribe again…', run: () => j && j.canRedo ? trRedo(j) : openTranscribe([path]) });
   if (item) items.push({ icon: '&#8681;', label: 'Download as zip…', run: () => saveTranscriptZip('', r.out) });
+  if (item && !active) items.push({ icon: '&#8681;', label: 'Save caption SRT (DaVinci Resolve)…', run: () => saveCaptionSrt(r) });
   if (path) items.push({ icon: '&#128193;', label: 'Show the video in its folder', run: () => api('/api/reveal', { path }).catch(() => {}) });
   if (j && j.file) items.push({ icon: '&#128193;', label: 'Show the transcript in its folder', run: () => api('/api/reveal', { path: j.file }).catch(() => {}) });
   if (item && !r.whole) items.push(item.toCheck ? { icon: '&#10003;', label: 'Mark as checked', run: svDone } : { icon: '&#9675;', label: 'Put it under To check', run: () => svMark([r.out], false) });
@@ -381,7 +436,10 @@ $('#svAll').onclick = e => {
     { icon: '&#10003;', label: `Mark all as checked${check.length ? ` (${check.length})` : ''}`, disabled: !check.length, run: async () => { if (await svMark(check, true)) toast(`Marked ${check.length} as checked.`, { kind: 'ok', action: 'Undo', onAction: () => svMark(check, false) }); } },
   ]);
 };
-$('#svSettings').onclick = () => openSettings('transcripts');
+$('#svSettings').onclick = () => {
+  openSettings('transcripts');
+  if (SV.view === 'voices') setTimeout(() => { const el = $('#voOn'); if (el) el.scrollIntoView({ block: 'center' }); }, 80);
+};
 
 // ---------- coming and going ----------
 function svScreen(name, changed) {

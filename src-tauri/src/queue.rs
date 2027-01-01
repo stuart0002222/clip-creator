@@ -357,6 +357,11 @@ pub fn export_lane() {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::transcribe::after_export(&jr)
             }));
+            if kind == "clip" {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    crate::transcribe::drop_recording_transcript(&jr)
+                }));
+            }
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::moments::after_export(&jr)
             }));
@@ -469,12 +474,14 @@ pub fn upload_lane() {
         match res {
             Ok(r) => {
                 j.uploaded = r.status;
-                j.asset_id = r.asset_id;
+                j.asset_id = r.asset_id.clone();
                 j.upload_state = "done".into();
                 if !r.warning.is_empty() {
                     j.note = r.warning;
                 }
+                let (transcript, output, upload_name, asset) = (j.transcript.clone(), j.output.clone(), j.upload_name.clone(), j.asset_id.clone());
                 drop(j);
+                crate::immich::link_upload(&transcript, &output, &upload_name, &asset);
                 after_upload(&jr);
                 j = lock(&jr);
             }
@@ -550,6 +557,10 @@ fn upload_pair(
         }
         ids[i] = r.asset_id;
         mark_dirty();
+    }
+    {
+        let (transcript, output, upload_name) = { let j = lock(jr); (j.transcript.clone(), j.output.clone(), j.upload_name.clone()) };
+        crate::immich::link_upload(&transcript, &output, &upload_name, &ids[0]);
     }
     // both files are safely in Immich by now, so a stacking problem is only a warning
     if ids[0] != ids[1] {

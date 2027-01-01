@@ -162,7 +162,24 @@ function transcriptItems(path, out) {
   return [
     { icon: '&#8220;', label: 'View transcript', run: () => openChecker(path, out) },
     { icon: '&#8681;', label: 'Download as zip…', run: () => saveTranscriptZip(path, out) },
+    { icon: '&#128465;', label: 'Delete transcript…', danger: true, run: () => deleteTranscriptFor(path, out) },
   ];
+}
+// Delete a video's transcript files (they go to the Recycle Bin). The video itself stays.
+async function deleteTranscriptFor(path, out) {
+  if (!trOn()) { flash('Transcripts are switched off.'); return false; }
+  if (!out && path) {
+    try { const r = await api('/api/said/find', { clip: path }); out = r.out || ''; } catch (e) { flash(e.message, 'err'); return false; }
+  }
+  if (!out) { flash('There is no transcript for that video.'); return false; }
+  if (!(await confirmBox('Delete this transcript?', 'Its transcript files go to the Recycle Bin. The video itself is not touched.', 'Delete transcript'))) return false;
+  try { await api('/api/said/delete', { out }); } catch (e) { flash(e.message, 'err'); return false; }
+  try { await api('/api/said/immich-unlink', { out }); } catch (e) { }
+  toast('Transcript deleted.', { kind: 'ok' });
+  if (typeof pollSaid === 'function') pollSaid();
+  if (typeof pollTranscriptsSoon === 'function') pollTranscriptsSoon(0);
+  if (UI.screen === 'library' && typeof LIBSRC !== 'undefined' && LIBSRC === 'local') loadFiles(true);
+  return true;
 }
 async function saveTranscriptZip(clip, out) {
   try {

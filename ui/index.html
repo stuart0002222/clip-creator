@@ -21,8 +21,8 @@
       <button class="tab active" id="tabLib" title="Library (Ctrl + 1)">Library</button>
       <button class="tab" id="tabEd" disabled title="Editor (Ctrl + 2)">Editor</button>
       <button class="tab tronly" id="tabTr" title="Transcripts (Ctrl + 3)">Transcripts <span class="tcount hidden" id="trCount" title="Clips to check"></span></button>
-      <button class="tab tronly" id="tabVo" title="Voices (Ctrl + 5)">Voices <span class="tcount hidden" id="voCount"></span></button>
-      <button class="tab" id="tabQueue" title="Queue (Ctrl + 4)">Queue <span class="tcount hidden" id="qcount"></span></button>
+      <button class="tab tronly" id="tabVo" title="Voices (Ctrl + 4)">Voices <span class="tcount hidden" id="voCount"></span></button>
+      <button class="tab" id="tabQueue" title="Queue (Ctrl + 5)">Queue <span class="tcount hidden" id="qcount"></span></button>
     </nav>
     <div class="hside right-side">
       <span class="banner hidden" id="toolsBanner">ffmpeg.exe / ffprobe.exe not found next to Clip Creator.exe</span>
@@ -35,7 +35,15 @@
 
   <!-- ================= LIBRARY ================= -->
   <section class="screen" id="library">
-    <div class="libbar">
+    <div class="libsrcbar">
+      <div class="segctl" id="libSource" role="group" aria-label="Library source">
+        <button data-source="local" class="on" title="Recordings in your recordings folder">Local</button>
+        <button data-source="immich" title="Videos already in your Immich library">Immich</button>
+        <button data-source="downloaded" title="Videos downloaded from Immich, kept until you delete them">Downloaded</button>
+      </div>
+      <span class="muted small" id="libSourceNote"></span>
+    </div>
+    <div class="libbar" id="libLocalBar">
       <div class="folder"><button class="pillbtn ghost" id="chgSrc" title="Choose the folder with your recordings (or drag a folder onto the window)"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span class="path" id="srcpath"></span></button>
         <button class="round" id="refresh" title="Refresh (F5)" aria-label="Refresh"><svg class="i" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5"/><path d="M20 3.5v5h-5"/></svg></button></div>
       <label class="searchbox"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" class="search" id="search" placeholder="Search recordings" title="Search (Ctrl + F)"></label>
@@ -52,8 +60,26 @@
       <label class="grp sizegrp" title="Thumbnail size"><input type="range" id="tsize" min="160" max="640" step="20" aria-label="Thumbnail size"></label>
       <button class="round" id="openOther" title="Open a recording from another folder" aria-label="Open file"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></svg></button>
     </div>
+    <div class="libbar hidden" id="libImmichBar">
+      <span class="segctl" id="imScope"><button data-scope="album" class="on" title="Only the album set in Settings">Album</button><button data-scope="all" title="Every video in your Immich library">All videos</button></span>
+      <label class="searchbox imsearch"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg><input type="search" id="imSearch" placeholder="Search Immich by name" autocomplete="off" spellcheck="false"></label>
+      <button class="pillbtn ghost" id="imTrOnly" aria-pressed="false" title="Only videos that have a transcript linked">Transcripts only</button>
+      <select id="imSort" class="imsel" title="Sort Immich videos" aria-label="Sort Immich videos">
+        <option value="new">Newest first</option><option value="old">Oldest first</option><option value="name">Name</option><option value="long">Longest first</option><option value="short">Shortest first</option>
+      </select>
+      <span class="sp"></span>
+      <button class="icon" id="imRefresh" title="Load again from Immich"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5"/><path d="M20 3.5v5h-5"/></svg>Refresh</button>
+    </div>
+    <div class="libbar hidden" id="libDlBar">
+      <span class="muted small" id="dlNote">Videos downloaded from Immich. They stay here until you delete them.</span>
+      <span class="sp"></span>
+      <button class="icon" id="dlClear" title="Remove every downloaded video (not the originals in Immich)">Clear all</button>
+      <button class="icon" id="dlRefresh" title="Refresh the list"><svg class="i" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5"/><path d="M20 3.5v5h-5"/></svg>Refresh</button>
+    </div>
     <div class="libinfo"><span id="libcount"></span><span id="thumbProgress"></span></div>
     <div id="lib" class="grid"></div>
+    <div id="imView" class="hidden"><div id="imGrid" class="imgrid"></div><div class="immore"><button class="icon hidden" id="imMore">Load more</button><span class="muted small" id="imMsg"></span></div></div>
+    <div id="dlView" class="hidden"><div id="dlGrid" class="imgrid"></div><div class="immore"><span class="muted small" id="dlMsg"></span></div></div>
     <button id="selNone" class="hidden"></button>
   </section>
 
@@ -129,13 +155,11 @@
 
   <!-- ================= QUEUE ================= -->
   <section class="screen hidden" id="queue">
-    <div class="qbar"><div class="segctl qtabs" id="qtabs"><button data-qtab="jobs" class="on">Queue</button><button data-qtab="immich" title="Videos already in Immich">In Immich</button></div>
+    <div class="qbar"><div class="segctl qtabs" id="qFilter"><button data-qfilter="all" class="on">All</button><button data-qfilter="active" title="Exports and uploads running or waiting">Active</button><button data-qfilter="finished" title="Finished, failed and canceled items">Finished</button></div>
       <span class="muted small" id="qsummary"></span><span style="flex:1"></span>
-      <span class="qjobsonly"><span class="muted small" id="qspace"></span> <button class="icon" id="qclear">Clear finished</button></span>
-      <span class="qimonly hidden"><span class="segctl" id="imScope"><button data-scope="album" class="on" title="Only the album set in Settings">Album</button><button data-scope="all" title="Every video in your Immich library">All videos</button></span> <button class="icon" id="imRefresh" title="Load again from Immich">Refresh</button></span></div>
+      <span class="muted small" id="qspace"></span> <button class="icon" id="qclear">Clear finished</button></div>
     <div class="muted small hidden" id="qnote" style="padding:10px 20px 0">Closing Clip Creator pauses the queue. It carries on from here the next time you open it.</div>
     <div id="qlist"></div>
-    <div id="imView" class="hidden"><div id="imGrid" class="imgrid"></div><div class="immore"><button class="icon hidden" id="imMore">Load more</button><span class="muted small" id="imMsg"></span></div></div>
   </section>
 
   <!-- ================= TRANSCRIPTS ================= -->
@@ -275,7 +299,8 @@
     <div class="perm">Create the key in Immich under <b>Account Settings &rarr; API Keys</b> and tick these permissions:
       <ul class="permlist">
         <li><code>asset.upload</code> to upload clips</li>
-        <li><code>asset.read</code> and <code>asset.view</code> for the Queue's <b>In Immich</b> tab (listing, thumbnails, playing)</li>
+        <li><code>asset.read</code> and <code>asset.view</code> for the Library's <b>Immich</b> view and streaming missing videos in Transcripts</li>
+        <li><code>asset.download</code> to download originals for <b>Download to edit</b> and <b>Transcribe with Whisper</b></li>
         <li><code>album.read</code>, <code>album.create</code> and <code>albumAsset.create</code> if you set an album</li>
         <li><code>stack.create</code> to keep the SDR and HDR versions of a fixed clip together as one video</li>
       </ul>
@@ -293,6 +318,17 @@
       <div class="status hidden" id="scResult"></div>
       <label class="chk" style="margin-top:18px"><input type="checkbox" id="prepBg"><span>Get recordings ready for the editor in the background<br><span class="muted small">Works out keyframes, timeline thumbnails and the waveform for every recording in the library folder while nothing else is running, so they open instantly. Kept with the previews in AppData\Local\ClipCreator.</span></span></label>
       <p class="muted small" style="margin-top:18px">Closing the window closes Clip Creator completely. Anything still in the queue is paused and carries on the next time you open it. Your sections and markers are saved as you work.</p>
+      <div class="setsec" style="margin-top:18px">
+        <h4>Storage</h4>
+        <div id="storList" class="storlist muted small">Checking…</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="pillbtn" id="storRefresh">Refresh sizes</button><button class="pillbtn" id="storClearTemp">Clear temporary files</button></div>
+      </div>
+      <div class="setsec">
+        <h4>Diagnostics</h4>
+        <div class="muted small">If something goes wrong, copy these details (version, paths, log tail) or open the log folder.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="pillbtn" id="diagCopy">Copy diagnostics</button><button class="pillbtn" id="diagOpen">Open log folder</button></div>
+        <div class="status hidden" id="diagResult"></div>
+      </div>
     </div>
     <div data-pane="names" class="hidden">
       <div class="field"><div class="lab muted small">File name</div>
@@ -310,60 +346,79 @@
         <div class="muted small" style="margin-top:6px">Dates stored inside a file are saved in UTC, so they're converted to this time zone, and so are the Modified and Created dates. Dates in file names are used as they are. Europe/London switches between GMT and BST by itself.</div>
       </div>
     </div>
-    <div data-pane="transcripts" class="hidden">
+        <div data-pane="transcripts" class="hidden">
       <div class="status err hidden" id="trErr"></div>
       <div class="field"><label class="chk"><input type="checkbox" id="trOn"><span>Transcripts<br><span class="muted small" id="trOnNote"></span></span></label></div>
       <div id="trRest">
-      <div class="trbox" id="trWhisper"></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trAuto"><span>Transcribe clips automatically after they're saved<br><span class="muted small">In the background, one at a time. You can keep making and uploading clips. While a game is running, it waits.</span></span></label></div>
-      <div class="field csfield"><div>Check each clip after its export<br><span class="muted small csnote"></span></div><div class="segctl csmode"></div></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trWhole"><span>Whole recordings too<br><span class="muted small">Recordings exported whole from the Library, so you can search everything that was said. They can take a long time. You can always add one by hand instead.</span></span></label></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trOpen"><span>Transcribe every video in a folder when Clip Creator opens<br><span class="muted small">Videos that already have a transcript are skipped, and so is a video that's still being recorded. The newest go first. Clips you make yourself always go before these.</span></span></label>
-        <div class="folderf hidden" id="trOpenRow"><div class="path" id="trOpenPath"></div><button class="linkbtn" id="trOpenBtn">Change</button><button class="linkbtn" id="trOpenReset">Reset</button></div></div>
-      <div class="field"><div class="lab muted small">Audio tracks with voices</div>
-        <div class="segctl" id="trFindSeg"><button data-find="1">Find them in each video</button><button data-find="">Always the same tracks</button></div>
-        <div class="muted small" id="trFindNote" style="margin-top:8px">Goes by the names of the tracks, like Mic, Discord or Voice chat. A video with a single track, or with tracks that have no such names, is read from its first track, where everybody is together. If your recordings have separate tracks without names, choose Always the same tracks.</div></div>
-      <div class="trtwo" id="trFixed">
-        <div class="field"><div class="lab muted small">Your microphone</div><select id="trMic" class="sel"></select></div>
-        <div class="field"><div class="lab muted small">Voice chat (Discord or any other), or everybody</div><select id="trDiscord" class="sel"></select></div>
-      </div>
-      <details class="field" id="trListenWrap"><summary>Not sure which track is which? Listen to them</summary>
-        <div id="trTracks"></div><button class="linkbtn" id="trOther">Use another clip&hellip;</button><audio id="trAudio"></audio></details>
-      <div class="trtwo">
-        <div class="field"><div class="lab muted small">Whisper model</div><select id="trModel" class="sel"></select></div>
-        <div class="field"><div class="lab muted small">Graphics card use</div><select id="trGpu" class="sel"><option value="full">Full: fastest</option><option value="balanced">Balanced: pauses between pieces</option><option value="light">Light: longer pauses</option></select></div>
-      </div>
-      <div class="field"><div class="lab muted small">Language</div><select id="trLang" class="sel"></select>
-        <div class="muted small" style="margin-top:6px">If you always speak the same one, choose it. Finding it out can go wrong, above all in short clips.</div></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trSecond"><span>Second opinion: also run Parakeet (English only)<br><span class="muted small">Another program listens to each track after Whisper and writes what it hears in files of its own (<code>.parakeet.json</code>). Lines where the two differ are worth checking. Whisper's words stay as they are. If Parakeet hears a word that Whisper may have made up, that mark goes away, and the word's time is put right if it was off. It uses the processor, not the graphics card, so it works on one video while Whisper does the next.</span></span></label>
-        <div class="small" id="trSecondBox" style="margin-top:8px"></div></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="voOn"><span>Say who's talking<br><span class="muted small">After a clip is transcribed, everybody's lines from the voice chat track get the names of the people you've named in the Voices tab, or <code>unsure</code>. A readable .txt with everything is saved as well. It runs on the processor, after everything else, and saving and uploading never wait for it.</span></span></label></div>
-      <div id="voMore">
-        <div class="trbox" id="trVoices"></div>
-        <div class="trtwo">
-          <div class="field"><div class="lab muted small">Your name, for the microphone</div><input type="text" id="voMe" maxlength="40" spellcheck="false" autocomplete="off"></div>
-          <div class="field"><div class="lab muted small">Voice model</div><select id="voModel" class="sel"></select></div>
+        <div class="setsec">
+          <h4>Whisper</h4>
+          <div class="trbox" id="trWhisper"></div>
+          <div class="trtwo">
+            <div class="field"><div class="lab muted small">Whisper model</div><select id="trModel" class="sel"></select></div>
+            <div class="field"><div class="lab muted small">Graphics card use</div><select id="trGpu" class="sel"><option value="full">Full: fastest</option><option value="balanced">Balanced: pauses between pieces</option><option value="light">Light: longer pauses</option></select></div>
+          </div>
+          <div class="field"><div class="lab muted small">Language</div><select id="trLang" class="sel"></select>
+            <div class="muted small" style="margin-top:6px">If you always speak the same one, choose it. Finding it out can go wrong, above all in short clips.</div></div>
         </div>
-        <div class="field"><div class="lab muted small">Only give a name when it's at least this sure</div>
-          <div class="fixbright"><input type="range" id="voSure" min="50" max="99" step="1"><span id="voSureVal"></span></div>
-          <div class="muted small">Higher: more lines say unsure, and fewer have a wrong name. Lines where people talk over each other, or with under 0.4 seconds of a voice, are always unsure. A change is for new transcripts. Use "Check earlier clips again" in the Voices tab for the others.</div></div>
-      </div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trWordsOn"><span>Use my word list</span></label>
-        <textarea id="trWords" rows="3" spellcheck="false" placeholder="Friends' names, gamertags, game terms, slang. Separate them with commas or new lines."></textarea>
-        <div class="small" id="trWordCount"></div>
-        <div class="muted small">Helps Whisper spell these words, on every track. Keep it short. If it starts inserting words nobody said, switch it off and redo the clip to compare.</div></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trSrt"><span>Save subtitle files (.srt) too, with one word per subtitle</span></label></div>
-      <div class="field"><div class="lab muted small">Where transcripts go</div>
-        <div class="folderf"><div class="path" id="trFolderPath"></div><button class="linkbtn" id="trFolderBtn">Change</button><button class="linkbtn" id="trFolderReset">Reset</button></div>
-        <div class="muted small" style="margin-top:8px">Clips go into the folder Clips inside it, and whole recordings into Recordings. Transcripts you already have stay where they are.</div></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trZip"><span>Zip each video's transcripts together<br><span class="muted small">One zip file per video, with everything written about it. The video itself is never in it. Off: the same files, loose. This is for new transcripts only.</span></span></label></div>
-      <div class="field"><label class="chk"><input type="checkbox" id="trTidy"><span>Move clips' transcripts over 30 days old to the Recycle Bin<br><span class="muted small">Only in the folder above. Ones you've corrected or marked as checked stay, and so do whole recordings, so you can keep searching them. Videos are never touched. A clip whose transcript was cleared isn't transcribed again by itself.</span></span></label>
-        <div class="muted small" id="trCleared"></div></div>
-      <div class="trtwo">
-        <div class="field"><div class="lab muted small">Also wait for these programs</div><textarea id="trGames" rows="2" spellcheck="false" placeholder="mygame.exe"></textarea></div>
-        <div class="field"><div class="lab muted small">Don't wait for these</div><textarea id="trNotGames" rows="2" spellcheck="false" placeholder="notagame.exe"></textarea></div>
-      </div>
-      <div class="muted small">Games from Steam, Epic, Riot, GOG, Xbox, EA, Ubisoft and Rockstar are noticed by their folder, others if Windows knows them as games. Add any that are missed, one per line.</div>
+        <div class="setsec">
+          <h4>When to transcribe</h4>
+          <div class="field"><label class="chk"><input type="checkbox" id="trAuto"><span>Transcribe clips automatically after they're saved<br><span class="muted small">In the background, one at a time. You can keep making and uploading clips. While a game is running, it waits.</span></span></label></div>
+          <div class="field csfield"><div>Check each clip after its export<br><span class="muted small csnote"></span></div><div class="segctl csmode"></div></div>
+          <div class="field"><label class="chk"><input type="checkbox" id="trWhole"><span>Whole recordings too<br><span class="muted small">Recordings exported whole from the Library, so you can search everything that was said. They can take a long time. You can always add one by hand instead.</span></span></label></div>
+          <div class="field"><label class="chk"><input type="checkbox" id="trOpen"><span>Transcribe every video in a folder when Clip Creator opens<br><span class="muted small">Videos that already have a transcript are skipped, and so is a video that's still being recorded. The newest go first. Clips you make yourself always go before these.</span></span></label>
+            <div class="folderf hidden" id="trOpenRow"><div class="path" id="trOpenPath"></div><button class="linkbtn" id="trOpenBtn">Change</button><button class="linkbtn" id="trOpenReset">Reset</button></div></div>
+        </div>
+        <div class="setsec">
+          <h4>Audio tracks &amp; speakers</h4>
+          <div class="field"><div class="lab muted small">Audio tracks with voices</div>
+            <div class="segctl" id="trFindSeg"><button data-find="1">Find them in each video</button><button data-find="">Always the same tracks</button></div>
+            <div class="muted small" id="trFindNote" style="margin-top:8px">Goes by the names of the tracks, like Mic, Discord or Voice chat. A video with a single track, or with tracks that have no such names, is read from its first track, where everybody is together. If your recordings have separate tracks without names, choose Always the same tracks.</div></div>
+          <div class="trtwo" id="trFixed">
+            <div class="field"><div class="lab muted small">Your microphone</div><select id="trMic" class="sel"></select></div>
+            <div class="field"><div class="lab muted small">Voice chat (Discord or any other), or everybody</div><select id="trDiscord" class="sel"></select></div>
+          </div>
+          <details class="field" id="trListenWrap"><summary>Not sure which track is which? Listen to them</summary>
+            <div id="trTracks"></div><button class="linkbtn" id="trOther">Use another clip&hellip;</button><audio id="trAudio"></audio></details>
+          <div class="field"><label class="chk"><input type="checkbox" id="voOn"><span>Say who's talking<br><span class="muted small">After a clip is transcribed, everybody's lines from the voice chat track get the names of the people you've named in the Voices tab, or <code>unsure</code>. A readable .txt with everything is saved as well. It runs on the processor, after everything else, and saving and uploading never wait for it.</span></span></label></div>
+          <div id="voMore">
+            <div class="trbox" id="trVoices"></div>
+            <div class="trtwo">
+              <div class="field"><div class="lab muted small">Your name, for the microphone</div><input type="text" id="voMe" maxlength="40" spellcheck="false" autocomplete="off"></div>
+              <div class="field"><div class="lab muted small">Voice model</div><select id="voModel" class="sel"></select></div>
+            </div>
+            <div class="field"><div class="lab muted small">Only give a name when it's at least this sure</div>
+              <div class="fixbright"><input type="range" id="voSure" min="50" max="99" step="1"><span id="voSureVal"></span></div>
+              <div class="muted small">Higher: more lines say unsure, and fewer have a wrong name. Lines where people talk over each other, or with under 0.4 seconds of a voice, are always unsure. A change is for new transcripts. Use "Check earlier clips again" in the Voices tab for the others.</div></div>
+          </div>
+        </div>
+        <div class="setsec">
+          <h4>Saving &amp; cleanup</h4>
+          <div class="field"><div class="lab muted small">Where transcripts go</div>
+            <div class="folderf"><div class="path" id="trFolderPath"></div><button class="linkbtn" id="trFolderBtn">Change</button><button class="linkbtn" id="trFolderReset">Reset</button></div>
+            <div class="muted small" style="margin-top:8px">Clips go into the folder Clips inside it, and whole recordings into Recordings. Transcripts you already have stay where they are.</div></div>
+          <div class="field"><label class="chk"><input type="checkbox" id="trZip"><span>Zip each video's transcripts together<br><span class="muted small">One zip file per video, with everything written about it. The video itself is never in it. Off: the same files, loose. This is for new transcripts only.</span></span></label></div>
+          <div class="field"><label class="chk"><input type="checkbox" id="trDropSource"><span>Delete a recording's transcript after a clip is cut from it<br><span class="muted small">After a clip is exported from a recording that has a transcript, the recording's own transcript goes to the Recycle Bin (the clip keeps its copy). Only switch this on if you don't need later clips from the same recording to start with its words.</span></span></label></div>
+          <div class="field"><label class="chk"><input type="checkbox" id="trCaption"><span>Save caption SRT beside exported clips<br><span class="muted small">Writes a readable &lt;clip&gt;.captions.srt next to each exported clip, with speaker names and corrected words. Import it into DaVinci Resolve's subtitle track. Updated when you correct a transcript or name speakers.</span></span></label></div>
+          <div class="field"><label class="chk"><input type="checkbox" id="trSrt"><span>Also save word-by-word .srt files<br><span class="muted small">One word per subtitle, saved with the transcript files. Mostly useful for timing tools; the caption SRT above is the one for editors.</span></span></label></div>
+          <div class="field"><label class="chk"><input type="checkbox" id="trTidy"><span>Move clips' transcripts over 30 days old to the Recycle Bin<br><span class="muted small">Only in the folder above. Ones you've corrected or marked as checked stay, and so do whole recordings, so you can keep searching them. Videos are never touched. A clip whose transcript was cleared isn't transcribed again by itself.</span></span></label>
+            <div class="muted small" id="trCleared"></div></div>
+        </div>
+        <details class="setsec setmore">
+          <summary>Advanced: second opinion, word list and game detection</summary>
+          <div class="setsecbody">
+            <div class="field"><label class="chk"><input type="checkbox" id="trSecond"><span>Second opinion: also run Parakeet (English only)<br><span class="muted small">Another program listens to each track after Whisper and writes what it hears in files of its own (<code>.parakeet.json</code>). Lines where the two differ are worth checking. Whisper's words stay as they are. If Parakeet hears a word that Whisper may have made up, that mark goes away, and the word's time is put right if it was off. It uses the processor, not the graphics card, so it works on one video while Whisper does the next.</span></span></label>
+              <div class="small" id="trSecondBox" style="margin-top:8px"></div></div>
+            <div class="field"><label class="chk"><input type="checkbox" id="trWordsOn"><span>Use my word list</span></label>
+              <textarea id="trWords" rows="3" spellcheck="false" placeholder="Friends' names, gamertags, game terms, slang. Separate them with commas or new lines."></textarea>
+              <div class="small" id="trWordCount"></div>
+              <div class="muted small">Helps Whisper spell these words, on every track. Keep it short. If it starts inserting words nobody said, switch it off and redo the clip to compare.</div></div>
+            <div class="trtwo">
+              <div class="field"><div class="lab muted small">Also wait for these programs</div><textarea id="trGames" rows="2" spellcheck="false" placeholder="mygame.exe"></textarea></div>
+              <div class="field"><div class="lab muted small">Don't wait for these</div><textarea id="trNotGames" rows="2" spellcheck="false" placeholder="notagame.exe"></textarea></div>
+            </div>
+            <div class="muted small">Games from Steam, Epic, Riot, GOG, Xbox, EA, Ubisoft and Rockstar are noticed by their folder, others if Windows knows them as games. Add any that are missed, one per line.</div>
+          </div>
+        </details>
       </div>
     </div>
     <div data-pane="markers" class="hidden">
@@ -438,7 +493,7 @@
   <h3 id="imTitle"></h3>
   <div class="body"><video id="imVideo" controls playsinline preload="metadata"></video>
   <div class="muted small" id="imSub"></div></div>
-  <div class="foot"><button class="left" id="imOpen">Open in Immich</button><button class="primary" id="imClose">Close</button></div>
+  <div class="foot"><button class="left" id="imEdit">Download to edit</button><button id="imOpen">Open in Immich</button><button class="primary" id="imClose">Close</button></div>
 </div></div>
 
 <div class="cmenu hidden" id="cmenu"></div>

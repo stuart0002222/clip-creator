@@ -6,21 +6,23 @@
 'use strict';
 
 // voices: the sound without the game: '' (not asked for) | making | ready | none
-const MP = { out: '', length: 0, video: false, voices: '', solo: true, stopAt: null, playFrom: 0, own: false, seq: 0 };
+const MP = { out: '', length: 0, video: false, immich: '', voices: '', solo: true, stopAt: null, playFrom: 0, own: false, seq: 0 };
 const mpv = $('#mpVideo'), mpa = $('#mpAudio');
 const mpSolo = () => MP.solo && MP.voices === 'ready';
 
 // clip: false = there's nothing to play. whole: a long recording, where only the video's own sound is used.
-function mpLoad(out, clip, whole, length) {
+// immich: when there is no local file, the Immich asset to stream instead.
+function mpLoad(out, clip, whole, length, immich) {
   mpStop();
-  Object.assign(MP, { out, length: length || 0, video: clip, voices: whole ? 'none' : '', seq: MP.seq + 1 });
+  immich = immich || '';
+  Object.assign(MP, { out, length: length || 0, video: clip, immich, voices: whole || immich ? 'none' : '', seq: MP.seq + 1 });
   mpa.removeAttribute('src'); mpa.load();
-  if (clip) mpv.src = mediaSrc(`/media/said?out=${encodeURIComponent(out)}&t=${Date.now()}`);
+  if (clip) mpv.src = immich ? mediaSrc(`/immich/video/${encodeURIComponent(immich)}?t=${Date.now()}`) : mediaSrc(`/media/said?out=${encodeURIComponent(out)}&t=${Date.now()}`);
   else { mpv.removeAttribute('src'); mpv.load(); }
-  mpNote(clip || !out ? '' : 'The video isn\'t here any more, so it can\'t be played. The words can still be corrected.');
-  $('#mpSoloRow').classList.toggle('hidden', !!whole || !clip);
+  mpNote(immich ? 'Streaming from Immich.' : clip || !out ? '' : 'The video isn\'t here any more, so it can\'t be played. The words can still be corrected.');
+  $('#mpSoloRow').classList.toggle('hidden', !!whole || !clip || !!immich);
   mpApply(); mpShow();
-  if (clip && !whole && MP.solo) mpVoices();
+  if (clip && !whole && !immich && MP.solo) mpVoices();
 }
 function mpNote(text) { $('#mpNote').textContent = text; $('#mpNote').classList.toggle('hidden', !text); }
 async function mpVoices() {
@@ -81,8 +83,9 @@ mpv.addEventListener('timeupdate', () => { mpSync(false); mpShow(); });
 mpv.addEventListener('loadedmetadata', mpShow);
 mpv.addEventListener('error', () => {
   if (!mpv.getAttribute('src')) return;
+  const remote = !!MP.immich;
   MP.video = false; mpShow();
-  mpNote('This video can\'t be played here. Open it in the editor instead.');
+  mpNote(remote ? 'This video couldn\'t be streamed from Immich. Check the server and API key, or open it in Immich.' : 'This video can\'t be played here. Open it in the editor instead.');
 });
 function mpFrame() {
   const t = mpv.currentTime;

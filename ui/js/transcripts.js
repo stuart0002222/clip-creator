@@ -59,7 +59,7 @@ async function pollTranscripts() {
     renderTrNote();
     if (!$('#settingsModal').classList.contains('hidden')) renderWhisperBox();
     $('#trCount').textContent = v.toCheck; $('#trCount').classList.toggle('hidden', !v.toCheck);
-    updateQueueChips(); showAutoTranscribe(); ckJobs(); ewJobs(); svRender(); renderTrQueue();
+    updateQueueChips(); if (typeof updateWindowTitle === 'function') updateWindowTitle(); showAutoTranscribe(); ckJobs(); ewJobs(); svRender(); renderTrQueue();
   }
 }
 function pollTranscriptsSoon(ms) {
@@ -143,10 +143,11 @@ function trackOptions(sel, tracks, chosen, none) {
   $(sel).innerHTML = `<option value="0">${none}</option>` + list.map(t =>
     `<option value="${t.track}"${t.track === chosen ? ' selected' : ''}>Track ${t.track}${t.title ? ' · ' + esc(t.title) : ''}</option>`).join('');
 }
-async function openTranscribe(clips) {
+async function openTranscribe(clips, immich) {
   let r;
   const find = trSet().find !== false;
-  try { r = await api('/api/tr/scan', { clips, find }, 120000); } catch (e) { flash(e.message); return; }
+  TR.immich = immich ? Object.assign({ path: clips[0] }, immich) : null;
+  try { r = await api('/api/tr/scan', { clips, find }, 120000); } catch (e) { TR.immich = null; flash(e.message); return; }
   TR.add = toArr(r.clips); TR.tracks = toArr(r.tracks);
   $('#trAddFind').checked = find;
   trackOptions('#trAddMic', toArr(r.tracks), trSet().mic, "Don't transcribe");
@@ -198,7 +199,7 @@ function showTrAdd() {
   $('#trAddGo').textContent = n > 1 ? `Add ${n} to the queue` : 'Add to the queue';
 }
 for (const s of ['#trAddFind', '#trAddMic', '#trAddDiscord', '#trRedo', '#trReplace']) $(s).addEventListener('change', async () => { $('#trAddErr').textContent = ''; await trFindNow(); showTrAdd(); });
-const closeTrAdd = () => closeModal('#trModal');
+const closeTrAdd = () => { TR.immich = null; closeModal('#trModal'); };
 $('#trAddCancel').onclick = closeTrAdd;
 $('#trModal').addEventListener('mousedown', e => { if (e.target === $('#trModal')) closeTrAdd(); });
 document.addEventListener('keydown', e => {
@@ -208,6 +209,9 @@ $('#trAddGo').onclick = async () => {
   try {
     const r = await api('/api/tr/add', { clips: TR.add.map(c => c.path), find: $('#trAddFind').checked, mic: +$('#trAddMic').value, discord: +$('#trAddDiscord').value, redo: $('#trRedo').checked, replaceEdits: $('#trReplace').checked }, 120000);
     const first = TR.add[0];
+    if (TR.immich) {
+      try { await api('/api/tr/link-immich', { path: TR.immich.path, id: TR.immich.id, name: TR.immich.name }); } catch (e) { }
+    }
     closeTrAdd();
     const bits = [`${r.added} added to the queue`];
     if (r.skipped) bits.push(`${r.skipped} skipped`);
@@ -230,7 +234,7 @@ function openTranscriptsPane() {
   $('#trGpu').value = t.gpu || 'balanced';
   $('#trWords').value = t.words || ''; $('#trWordsOn').checked = t.wordsOn !== false;
   $('#trSrt').checked = !!t.srt; $('#trSecond').checked = !!t.second;
-  $('#trZip').checked = t.zip !== false; $('#trTidy').checked = t.clearOld !== false;
+  $('#trZip').checked = t.zip !== false; $('#trCaption').checked = t.caption !== false; $('#trDropSource').checked = !!t.dropSource; $('#trTidy').checked = t.clearOld !== false;
   TR.folder = t.folder || ''; TR.openFolder = t.openFolder || '';
   $('#trGames').value = toArr(t.games).join('\n'); $('#trNotGames').value = toArr(t.notGames).join('\n');
   $('#trErr').classList.add('hidden');
@@ -243,7 +247,7 @@ function transcriptsPaneValues() {
   return {
     on: $('#trOn').checked, find: TR.find, language: $('#trLang').value, auto: $('#trAuto').checked, whole: $('#trWhole').checked, onOpen: $('#trOpen').checked, openFolder: TR.openFolder, mic: +$('#trMic').value, discord: +$('#trDiscord').value,
     model: $('#trModel').value, gpu: $('#trGpu').value, words: $('#trWords').value, wordsOn: $('#trWordsOn').checked,
-    srt: $('#trSrt').checked, second: $('#trSecond').checked, folder: TR.folder, zip: $('#trZip').checked, clearOld: $('#trTidy').checked, games: lines('#trGames'), notGames: lines('#trNotGames'), ...voicesPaneValues(),
+    srt: $('#trSrt').checked, caption: $('#trCaption').checked, dropSource: $('#trDropSource').checked, second: $('#trSecond').checked, folder: TR.folder, zip: $('#trZip').checked, clearOld: $('#trTidy').checked, games: lines('#trGames'), notGames: lines('#trNotGames'), ...voicesPaneValues(),
   };
 }
 function showTrOn() {

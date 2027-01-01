@@ -17,7 +17,7 @@ function showTab(name) {
   document.querySelectorAll('.stab').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   document.querySelectorAll('[data-pane]').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== name));
   $('#testBtn').classList.toggle('hidden', name !== 'immich');
-  if (name === 'app') $('#scResult').classList.add('hidden');
+  if (name === 'app') { $('#scResult').classList.add('hidden'); loadStorage(); }
   $('#resetKeys').classList.toggle('hidden', name !== 'keys');
   stopCapture();
 }
@@ -82,6 +82,35 @@ async function makeShortcut(where) {
 }
 $('#scDesktop').onclick = () => makeShortcut('desktop');
 $('#scStart').onclick = () => makeShortcut('start');
+async function loadStorage() {
+  const box = $('#storList'); if (!box) return;
+  box.textContent = 'Checking…';
+  let r; try { r = await api('/api/storage'); } catch (e) { box.textContent = e.message; return; }
+  const rows = toArr(r.folders).map(f => `<div class="storrow"><span class="storname">${esc(f.label)}</span><span class="muted small">${f.files} file${f.files === 1 ? '' : 's'} · ${fmtBytes(f.bytes)}</span><button class="linkbtn" data-reveal="${esc(f.path)}">Open</button></div>`).join('');
+  box.innerHTML = rows || '<div class="muted small">Nothing stored yet.</div>';
+}
+$('#storRefresh').onclick = () => loadStorage();
+$('#storClearTemp').onclick = async () => {
+  if (!(await confirmBox('Clear temporary files?', 'Downloaded copies from Immich and temporary working files are deleted. Your recordings, exports and transcripts are not touched. An unfinished download loses its partial file.', 'Clear temporary files'))) return;
+  try {
+    const r = await api('/api/storage/clear-temp', {});
+    toast(`Cleared ${r.cleared} temporary item${r.cleared === 1 ? '' : 's'}.`, { kind: 'ok' });
+    loadStorage();
+  } catch (e) { flash(e.message, 'err'); }
+};
+$('#storList').addEventListener('click', e => {
+  const b = e.target.closest('[data-reveal]'); if (b) api('/api/reveal', { path: b.dataset.reveal }).catch(() => {});
+});
+$('#diagCopy').onclick = async () => {
+  const el = $('#diagResult'); el.className = 'status'; el.textContent = 'Reading…';
+  try { const r = await api('/api/diag'); await navigator.clipboard.writeText(r.text); el.className = 'status ok'; el.textContent = 'Copied.'; }
+  catch (e) { el.className = 'status err'; el.textContent = "Couldn't copy: " + e.message; }
+};
+$('#diagOpen').onclick = async () => {
+  const el = $('#diagResult'); el.className = 'status'; el.textContent = 'Opening…';
+  try { const r = await api('/api/storage'); await api('/api/reveal', { path: r.log }); el.className = 'status ok'; el.textContent = 'Opened.'; }
+  catch (e) { el.className = 'status err'; el.textContent = e.message; }
+};
 $('#setCancel').onclick = () => { stopCapture(); trStop(); closeModal('#settingsModal'); };
 $('#testBtn').onclick = async () => {
   const el = $('#testResult'); el.className = 'status'; el.textContent = 'Testing…';
@@ -112,9 +141,9 @@ $('#setSave').onclick = async () => {
     cfg.markerBefore = before; cfg.markerAfter = after; cfg.suggestBefore = suggestBefore; cfg.shortcuts = KEYS_EDIT;
     KEYS = JSON.parse(JSON.stringify(KEYS_EDIT)); rebuildBindings(); renderMarkers();
     applyImmichState();
-    // the server, key or album may have changed: the In Immich tab loads again
+    // the server, key or album may have changed: the Immich view loads again
     IM.loaded = false; IM.scope = '';
-    if (UI.screen === 'queue' && IM.tab === 'immich') showQueueTab('immich');
+    if (UI.screen === 'library' && typeof LIBSRC !== 'undefined' && LIBSRC === 'immich') setLibSource('immich');
     closeModal('#settingsModal');
   } catch (e) { showTab('immich'); const el = $('#testResult'); el.className = 'status err'; el.textContent = e.message; }
 };
