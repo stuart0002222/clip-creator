@@ -54,7 +54,7 @@ async function loadImmich(reset) {
 function imCardHTML(x) {
   const len = x.duration > 0 ? `<span class="imlen">${fmt(x.duration, 0)}</span>` : '';
   return `<div class="imcard" data-id="${esc(x.id)}" tabindex="0" title="Play">` +
-    `<div class="imthumb"><img src="/immich/thumb/${esc(x.id)}" alt="" loading="lazy" onerror="this.remove()">${len}<span class="implay">&#9654;</span></div>` +
+    `<div class="imthumb"><img src="${esc(authUrl('/immich/thumb/' + encodeURIComponent(x.id)))}" alt="" loading="lazy" data-remove-on-error>${len}<span class="implay">&#9654;</span></div>` +
     `<div class="imname">${esc(x.name || 'Video')}</div><div class="muted small">${esc(fmtDate(x.date || ''))}</div></div>`;
 }
 function renderImmich() {
@@ -110,7 +110,7 @@ function playImmich(x) {
   $('#imTitle').textContent = x.name || 'Video';
   $('#imSub').textContent = x.date ? fmtDate(x.date) : '';
   const v = $('#imVideo');
-  v.src = MEDIA + '/immich/video/' + encodeURIComponent(x.id);
+  v.src = mediaSrc('/immich/video/' + encodeURIComponent(x.id));
   v.onerror = () => { $('#imSub').textContent = "This video won't play here. If thumbnails are missing too, the API key needs the asset.view permission. Otherwise try Open in Immich."; };
   openModal('#imPlayer');
   v.play().catch(() => {});

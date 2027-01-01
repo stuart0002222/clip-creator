@@ -121,9 +121,43 @@ pub fn arr(v: &Value) -> Vec<Value> {
 }
 
 pub fn write_atomic(p: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
     let tmp = p.with_extension("tmp");
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, p)
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        // flush the bytes to disk before the rename, so a power cut can't leave a
+        // truncated settings/queue file replacing the last good one
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, p)?;
+    #[cfg(unix)]
+    if let Some(dir) = p.parent() {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
+}
+
+/// Writes an error to the log beside the app's data files (kept under ~2 MB) and to stderr
+/// when there is one. Used for problems the window can't show (panics, failed decryption).
+pub fn log_error(msg: &str) {
+    let line = format!("{} {}\n", now_str(), msg);
+    eprintln!("{}", line.trim_end());
+    let Some(dir) = paths().settings.parent() else {
+        return;
+    };
+    let p = dir.join("clip-creator.log");
+    if let Ok(m) = std::fs::metadata(&p) {
+        if m.len() > 2 * 1024 * 1024 {
+            let _ = std::fs::rename(&p, dir.join("clip-creator.old.log"));
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        use std::io::Write;
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 // Names, dates and files
@@ -224,14 +258,34 @@ pub fn now_str() -> String {
     Local::now().format("%Y-%m-%dT%H:%M:%S").to_string()
 }
 
+/// Files read for history: the rotated-out older file (if any), then the current one.
+pub fn history_read_paths() -> Vec<PathBuf> {
+    let cur = &paths().history;
+    let old = cur.with_extension("old.jsonl");
+    let mut v = Vec::new();
+    if old.is_file() {
+        v.push(old);
+    }
+    v.push(cur.clone());
+    v
+}
+
 pub fn add_history(mut entry: serde_json::Map<String, Value>) {
     use std::io::Write;
+    static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+    let _g = LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     entry.insert("time".into(), Value::String(now_str()));
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&paths().history)
-    {
+    let p = paths().history.clone();
+    // Keep the log from growing forever: after 5 MB move it aside. The previous file is
+    // still read (see history_read_paths), so the library's counts and uploaded badges stay.
+    const MAX: u64 = 5 * 1024 * 1024;
+    if std::fs::metadata(&p).map(|m| m.len() > MAX).unwrap_or(false) {
+        let _ = std::fs::rename(&p, p.with_extension("old.jsonl"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
         let _ = writeln!(f, "{}", Value::Object(entry));
     }
 }

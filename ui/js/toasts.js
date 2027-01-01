@@ -154,8 +154,9 @@ document.addEventListener('keydown', e => {
   if (ctrl && !e.shiftKey && !e.altKey) {
     if (k === '1') { e.preventDefault(); $('#tabLib').click(); return; }
     if (k === '2') { e.preventDefault(); if (S.file) showScreen('editor'); return; }
-    if (k === '3') { e.preventDefault(); if (trOn()) showScreen('transcripts'); return; }
+    if (k === '3') { e.preventDefault(); if (trOn()) $('#tabTr').click(); return; }
     if (k === '4') { e.preventDefault(); showScreen('queue'); return; }
+    if (k === '5') { e.preventDefault(); if (trOn()) $('#tabVo').click(); return; }
     if (k === 'f' && UI.screen === 'transcripts') { e.preventDefault(); $('#svQ').focus(); $('#svQ').select(); return; }
     if (k === ',') { e.preventDefault(); openSettings(); return; }
   }

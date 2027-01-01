@@ -43,7 +43,7 @@ function renderTrNote() {
   const v = TR.view; if (!v) return;
   const waiting = TR.jobs.some(j => j.state === 'waiting');
   let note = '';
-  if (v.whisper.installing) note = `${esc(v.whisper.phase)}${v.whisper.progress >= 0 ? ' · ' + Math.round(v.whisper.progress * 100) + '%' : ''}`;
+  if (v.whisper.installing) note = '';   // the queue strip shows the install progress
   else if (!v.ready) note = (v.whisper.outdated ? 'Whisper needs an update for this version of Clip Creator.' : v.whisper.installed ? `The ${esc(v.model)} model isn't downloaded yet.` : "Whisper isn't installed yet.") + ' <button class="linkbtn" data-tr="setup">Set up in Settings</button>';
   else if (v.game && waiting) note = `Waiting for <b>${esc(v.game)}</b> to close. <button class="linkbtn" data-tr="notgame">That's not a game</button>`;
   $('#trNote').innerHTML = note;
@@ -59,7 +59,7 @@ async function pollTranscripts() {
     renderTrNote();
     if (!$('#settingsModal').classList.contains('hidden')) renderWhisperBox();
     $('#trCount').textContent = v.toCheck; $('#trCount').classList.toggle('hidden', !v.toCheck);
-    updateQueueChips(); showAutoTranscribe(); ckJobs(); ewJobs(); svRender();
+    updateQueueChips(); showAutoTranscribe(); ckJobs(); ewJobs(); svRender(); renderTrQueue();
   }
 }
 function pollTranscriptsSoon(ms) {
@@ -135,7 +135,7 @@ async function trPick(what) {
 async function trShowAdded(c) {
   await pollTranscripts();
   const j = TR.jobs.find(x => x.clip === c.path);
-  if (j) openTranscript(j.out); else showScreen('transcripts');
+  if (j) openTranscript(j.out); else { showScreen('transcripts'); svView('list'); }
 }
 function trackOptions(sel, tracks, chosen, none) {
   const list = tracks.length ? tracks : [1, 2, 3, 4, 5, 6].map(track => ({ track, title: '' }));
@@ -373,6 +373,6 @@ $('#trTracks').addEventListener('click', async e => {
   $(`[data-peak="${n}"]`).textContent = r.peak < -50 ? 'Silent in this part' : '';
   if (TR.listening !== n) return;
   b.innerHTML = '&#9632; Stop';
-  const a = $('#trAudio'); a.src = `${MEDIA}/media/listen?track=${n}&t=${Date.now()}`; a.volume = AU.vol || 1; a.play().catch(() => {});
+  const a = $('#trAudio'); a.src = mediaSrc(`/media/listen?track=${n}&t=${Date.now()}`); a.volume = AU.vol || 1; a.play().catch(() => {});
 });
 $('#trAudio').addEventListener('ended', trStop);

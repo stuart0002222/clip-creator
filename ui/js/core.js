@@ -30,12 +30,27 @@ const ICONS = {
 function ico(name, size = 18) { return `<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; }
 
 // ---------- helpers ----------
+// This run's secret (put into the page by the app): the API asks for it in a header, and
+// media/thumbnail URLs get it as ?token= since <video> and <img> can't send headers.
+const CC_TOKEN = (document.querySelector('meta[name="cc-token"]') || {}).content || '';
+function authUrl(url) {
+  if (!CC_TOKEN) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(CC_TOKEN);
+}
+function mediaSrc(path) { return authUrl(MEDIA + path); }
+// Images with data-remove-on-error are removed if they fail to load (no inline onerror,
+// so the page can run under a strict Content-Security-Policy).
+document.addEventListener('error', e => {
+  const t = e.target;
+  if (t && t.tagName === 'IMG' && t.hasAttribute('data-remove-on-error')) t.remove();
+}, true);
+
 // Every request gives up after a while, so one stuck request can never freeze the app.
 // (Folder and file pickers wait for you, so they have no time limit.)
 const NO_TIMEOUT = new Set(['/api/pick-file', '/api/pick-folder', '/api/names', '/api/tr/pick', '/api/tr/zip']);
 async function api(path, body, timeoutMs) {
-  const opt = body === undefined ? { cache: 'no-store' }
-    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const opt = body === undefined ? { cache: 'no-store', headers: { 'X-CC-Token': CC_TOKEN } }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CC-Token': CC_TOKEN }, body: JSON.stringify(body) };
   const ms = timeoutMs || (NO_TIMEOUT.has(path) ? 0 : 30000);
   let timer = null;
   if (ms) { const ac = new AbortController(); opt.signal = ac.signal; timer = setTimeout(() => ac.abort(), ms); }
@@ -49,7 +64,7 @@ async function api(path, body, timeoutMs) {
   } finally { clearTimeout(timer); }
 }
 let MEDIA = '';   // video comes from its own port (see the server)
-function mediaUrl() { return MEDIA + '/media/preview?t=' + Date.now(); }
+function mediaUrl() { return mediaSrc('/media/preview?t=' + Date.now()); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

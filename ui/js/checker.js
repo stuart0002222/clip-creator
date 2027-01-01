@@ -227,7 +227,7 @@ function ckLineHTML(l, k, pattern) {
     ? `<textarea id="ckEdit" rows="1" spellcheck="true" aria-label="The words of this line">${esc(ckText(l))}</textarea><div class="muted small">Enter saves, Tab goes on to the next line, Esc cancels, Ctrl+Space plays the line.</div>`
     : `<div class="cktext">${ckWords(l, pattern)}</div>`;
   return `<div class="ckline ${l.role}${k === CK.sel ? ' sel' : ''}${picked ? ' picked' : ''}${k === CK.now ? ' now' : ''}${l.now ? '' : ' out'}" data-k="${k}"><div class="ckhead">${tick}` +
-    `<button class="cktime" data-ck="play" title="Play this line">${fmt((l.now || l).start, 0)}</button>${ckWho(l)}<span class="ckbtns">${b}</span></div>${body}${ckAskHTML(l)}</div>`;
+    `${ckWho(l)}<button class="cktime" data-ck="play" title="Play this line">${fmt((l.now || l).start, 0)}</button><span class="ckbtns">${b}</span></div>${body}${ckAskHTML(l)}</div>`;
 }
 function ckEmptyHTML() {
   const j = ckJob();

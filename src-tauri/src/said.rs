@@ -330,8 +330,9 @@ pub fn list() -> Value {
             None => None,
         };
         names.extend(d.iter().flat_map(|d| &d.lines).filter(|l| l.role == ROLES[1] && !l.speaker.is_empty()).map(|l| l.speaker.as_str()));
+        let thumb_id = if p.clip.is_empty() { String::new() } else { file_id_of(&p.clip).unwrap_or_default() };
         items.push(json!({
-            "out": p.out, "whole": p.whole,
+            "out": p.out, "whole": p.whole, "id": thumb_id,
             "name": if p.clip.is_empty() { d.map(|d| d.clip.clone()).filter(|c| !c.is_empty()).unwrap_or(file_name(&p.out)) } else { file_name(&p.clip) },
             "length": d.map_or(0.0, |d| d.duration), "doubts": d.map_or(0, |d| d.doubts), "unsure": d.map_or(0, |d| d.unsure), "lines": d.map_or(0, |d| d.lines.len()),
             "corrected": d.is_some_and(|d| d.corrected),

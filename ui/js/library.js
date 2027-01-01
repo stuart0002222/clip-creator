@@ -66,7 +66,7 @@ function groupHTML(f, files) {
 }
 function itemHTML(f) {
   const sel = L.sel.has(f.path);
-  const bg = f.thumb ? ` style="background-image:url('/thumb/${f.id}.jpg')"` : '';
+  const bg = f.thumb ? ` style="background-image:url('${authUrl('/thumb/' + f.id + '.jpg')}')"` : '';
   const inner = f.thumb ? '' : (f.thumbFailed ? '<div class="nothumb">No preview</div>' : '<div class="spin"></div>');
   const sub = [f.modified, fmtSize(f.size), f.height ? f.height + 'p' : '', f.codec ? f.codec.toUpperCase() : '', f.ext.slice(1).toUpperCase()].filter(Boolean).join(' · ');
   const d = new Date(f.mtime || 0);

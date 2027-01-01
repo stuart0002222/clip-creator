@@ -135,6 +135,8 @@ fn shutdown() {
 }
 
 fn main() {
+    // Do this first, before any ffmpeg/ffprobe/Whisper child is started.
+    platform::keep_children_in_job();
     let args: Vec<String> = std::env::args().collect();
     *lock(&st().pending_open) = file_arg(&args);
 
@@ -142,7 +144,7 @@ fn main() {
     if args.iter().any(|a| a == "--server") {
         start_background();
         let ports = server::start().expect("server");
-        println!("http://127.0.0.1:{}/", ports.main);
+        println!("{}", server::open_url(ports.main));
         loop {
             std::thread::sleep(Duration::from_secs(3600));
         }
@@ -158,7 +160,7 @@ fn main() {
             return;
         }
     };
-    let url = format!("http://127.0.0.1:{}/", ports.main);
+    let url = server::open_url(ports.main);
     println!("{url}");
 
     let app = tauri::Builder::default()

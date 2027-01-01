@@ -207,10 +207,12 @@ pub struct Kinds {
 impl Kinds {
     pub fn now() -> Kinds {
         let mut exported = HashMap::new();
-        for l in std::fs::read_to_string(&paths().history).unwrap_or_default().lines() {
-            let Ok(e) = serde_json::from_str::<Value>(l.trim().trim_start_matches('\u{feff}')) else { continue };
-            if let (Some(a @ ("clip" | "whole")), Some(o)) = (e["action"].as_str(), e["output"].as_str()) {
-                exported.insert(o.to_lowercase(), a == "whole");
+        for p in history_read_paths() {
+            for l in std::fs::read_to_string(&p).unwrap_or_default().lines() {
+                let Ok(e) = serde_json::from_str::<Value>(l.trim().trim_start_matches('\u{feff}')) else { continue };
+                if let (Some(a @ ("clip" | "whole")), Some(o)) = (e["action"].as_str(), e["output"].as_str()) {
+                    exported.insert(o.to_lowercase(), a == "whole");
+                }
             }
         }
         let c = lock(&st().cfg);
