@@ -39,6 +39,8 @@ pub struct Cfg {
     pub lib_filter: String,
     pub lib_scroll: f64,
     pub prep_bg: bool,
+    /// Clipper and the local assistant. Off hides him everywhere and stops the helper.
+    pub clipper_on: bool,
     /// Where a recording's date comes from, first to last (see naming::SOURCES).
     pub date_order: Vec<String>,
     pub name_template: String,
@@ -138,6 +140,7 @@ impl Default for Cfg {
             lib_filter: "all".into(),
             lib_scroll: 0.0,
             prep_bg: true,
+            clipper_on: true,
             date_order: crate::naming::SOURCES
                 .iter()
                 .map(|s| s.to_string())
@@ -268,6 +271,9 @@ impl Cfg {
         if let Some(x) = vbool(&v["PrepBg"]) {
             c.prep_bg = x;
         }
+        if let Some(x) = vbool(&v["ClipperOn"]) {
+            c.clipper_on = x;
+        }
         if let Some(x) = vnum(&v["LibScroll"]) {
             c.lib_scroll = x.max(0.0);
         }
@@ -388,7 +394,7 @@ impl Cfg {
             "View": self.view, "ThumbSize": self.thumb_size, "Shortcuts": self.shortcuts,
             "MarkerBefore": self.marker_before, "MarkerAfter": self.marker_after,
             "Volume": self.volume, "Muted": self.muted, "AutoNext": self.auto_next, "Suggest": self.suggest, "SuggestBefore": self.suggest_before,
-            "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg,
+            "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg, "ClipperOn": self.clipper_on,
             "DateOrder": self.date_order, "NameTemplate": self.name_template, "TimeZone": self.time_zone,
             "Transcripts": self.transcripts(), "TranscriptDefaults": 2, "WhisperDir": self.whisper_dir, "VoicesDir": self.voices_dir,
         })
@@ -452,7 +458,7 @@ pub fn get_state() -> Value {
         "view": c.view, "thumbSize": c.thumb_size,
         "shortcuts": c.shortcuts, "markerBefore": c.marker_before, "markerAfter": c.marker_after,
         "volume": c.volume, "muted": c.muted, "autoNext": c.auto_next, "suggest": c.suggest, "suggestBefore": c.suggest_before,
-        "libSort": c.lib_sort, "libFilter": c.lib_filter, "libScroll": c.lib_scroll, "prepBg": c.prep_bg,
+        "libSort": c.lib_sort, "libFilter": c.lib_filter, "libScroll": c.lib_scroll, "prepBg": c.prep_bg, "clipperOn": c.clipper_on,
         "immichUrl": c.immich_url, "immichAlbum": c.immich_album, "immichHasKey": !c.immich_key.is_empty(),
         "immichConfigured": !c.immich_url.is_empty() && !c.immich_key.is_empty(),
         "toolsOk": tools_ok(),
@@ -470,6 +476,9 @@ mod tests {
         let c = Cfg::from_json(&json!({ "Transcripts": { "auto": true, "mic": 2, "discord": 3, "me": "Sam" } }));
         assert_eq!((c.tr_on, c.tr_find, c.tr_mic, c.tr_discord), (true, false, 2, 3));
         assert_eq!((c.tr_language.as_str(), c.tr_me.as_str()), ("en", "Sam"));
+        // Clipper is on for old settings, and can be switched off in new ones
+        assert!(c.clipper_on);
+        assert!(!Cfg::from_json(&json!({ "ClipperOn": false })).clipper_on);
         // nothing was chosen yet
         assert!(Cfg::from_json(&json!({ "Transcripts": { "mic": 0, "discord": 0 } })).tr_find);
         // new

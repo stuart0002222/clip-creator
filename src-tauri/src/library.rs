@@ -214,6 +214,35 @@ pub fn file_list(folder: &str) -> Value {
             "datesLeft": dates_left })
 }
 
+/// A light look at the recordings folder for Clipper. It only lists .mkv and .mp4 files with
+/// their size and modified time, without touching thumbnails, history or background prep.
+pub fn watch(folder: &str) -> Value {
+    let mut files = vec![];
+    if let Ok(rd) = std::fs::read_dir(folder) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let ext = ext_lower(&p.display().to_string());
+            if ext != ".mkv" && ext != ".mp4" {
+                continue;
+            }
+            if let Ok(m) = e.metadata() {
+                if m.is_file() {
+                    let mtime = m
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    files.push(json!({
+                        "path": p.display().to_string(), "size": m.len(), "mtime": mtime,
+                    }));
+                }
+            }
+        }
+    }
+    json!({ "folder": folder, "files": files })
+}
+
 /// Removes everything cached for a recording (after it was deleted).
 pub fn forget_cache(id: &str) {
     if id.is_empty() {
@@ -445,5 +474,29 @@ mod tests {
     fn exports_empty_folder_no_history() {
         let items = exports_in("", &[]);
         assert!(items.is_empty());
+    }
+
+    #[test]
+    fn watch_lists_only_video_files_with_size_and_time() {
+        let root = temp_dir("watch");
+        touch(&root.join("b.MKV"), 1_700_000_200);
+        touch(&root.join("a.mp4"), 1_700_000_100);
+        touch(&root.join("notes.txt"), 1_700_000_300);
+        std::fs::create_dir_all(root.join("not-a-file.mp4")).unwrap();
+
+        let v = watch(&root.display().to_string());
+        let files = v["files"].as_array().unwrap();
+        let mut names: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap().rsplit(['\\', '/']).next().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, vec!["a.mp4", "b.MKV"]);
+        let a = files.iter().find(|f| f["path"].as_str().unwrap().ends_with("a.mp4")).unwrap();
+        assert_eq!(a["size"].as_u64(), Some(0));
+        assert_eq!(a["mtime"].as_i64(), Some(1_700_000_100_000));
+        let b = files.iter().find(|f| f["path"].as_str().unwrap().ends_with("b.MKV")).unwrap();
+        assert_eq!(b["mtime"].as_i64(), Some(1_700_000_200_000));
+
+        let missing = watch(&root.join("nope").display().to_string());
+        assert!(missing["files"].as_array().unwrap().is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -130,6 +130,7 @@ function updateQueueChips() {
 async function pollQueue() {
   let q; try { q = await api('/api/queue'); } catch (e) { return; }
   QS.jobs = toArr(q.jobs); QS.outputFree = q.outputFree;
+  if (typeof clipperQueue === 'function') clipperQueue(QS.jobs);
   if (UI.screen === 'queue') {
     // keep focus/hover stable: only redraw when something changed
     const sig = JSON.stringify(QS.jobs) + QS.outputFree;

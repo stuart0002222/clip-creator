@@ -53,6 +53,7 @@ async function pollTranscripts() {
   if (!trNeeded()) return;
   let v; try { v = await api('/api/tr/view'); } catch (e) { return; }
   TR.view = v; TR.jobs = toArr(v.jobs);
+  if (typeof clipperTranscripts === 'function') clipperTranscripts(TR.jobs);
   const sig = JSON.stringify(v);
   if (sig !== TR.sig) {
     TR.sig = sig;

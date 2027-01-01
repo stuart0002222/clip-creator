@@ -4,6 +4,7 @@
 
 mod api;
 mod app;
+mod assistant;
 mod bgprep;
 mod checker;
 mod editor;
@@ -84,6 +85,7 @@ fn shutdown() {
     }
     st().stop.store(true, Ordering::SeqCst);
     whisper::cancel_install();
+    assistant::shutdown();
     voices::stop_download();
     // stop whatever is running; interrupted items go back to waiting
     for (j, f) in queue::snapshot() {

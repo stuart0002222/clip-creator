@@ -204,6 +204,7 @@ function renderVoices() {
   const sel = all.find(v => v.id === VO.sel) || null;
   const h = `<div class="vomain"><aside class="voleft" data-vscroll="left">${voLeftHTML(fresh, people, skipped)}</aside><section class="vostage" data-vscroll="stage">${voStageHTML(sel)}</section><aside class="voinspect" data-vscroll="inspect">${voInspectHTML(sel)}</aside></div>`;
   voFill(box, h);
+  if (typeof clipPlacePanel === 'function') clipPlacePanel();
 }
 // Replaces the HTML without losing a name that's being typed, the search text, or where the lists were scrolled.
 function voFill(box, h) {

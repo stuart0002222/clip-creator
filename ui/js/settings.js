@@ -20,6 +20,7 @@ function showTab(name) {
   if (name === 'app') { $('#scResult').classList.add('hidden'); loadStorage(); }
   $('#resetKeys').classList.toggle('hidden', name !== 'keys');
   stopCapture();
+  if (name === 'assistant' && typeof assistantSettingsShow === 'function') assistantSettingsShow();
 }
 document.querySelectorAll('.stab').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 function openSettings(tab) {
@@ -32,6 +33,7 @@ function openSettings(tab) {
   $('#mkAfter').value = cfg.markerAfter ?? 5;
   $('#sugBefore').value = cfg.suggestBefore ?? 8;
   $('#prepBg').checked = cfg.prepBg !== false;
+  $('#asOn').checked = cfg.clipperOn !== false;
   KEYS_EDIT = JSON.parse(JSON.stringify(KEYS));
   $('#keyNote2').textContent = '';
   openNamesPane();
@@ -134,8 +136,10 @@ $('#setSave').onclick = async () => {
     const before = num($('#mkBefore').value, 10), after = num($('#mkAfter').value, 5);
     const suggestBefore = clamp(num($('#sugBefore').value, 8), 5, 10);
     const names = namesPaneValues();
-    await api('/api/save', { shortcuts: KEYS_EDIT, markerBefore: before, markerAfter: after, suggestBefore, ...names });
+    const clipOn = $('#asOn').checked;
+    await api('/api/save', { shortcuts: KEYS_EDIT, markerBefore: before, markerAfter: after, suggestBefore, clipperOn: clipOn, ...names });
     Object.assign(cfg, st); cfg.gameNames = toArr(st.gameNames);
+    cfg.clipperOn = clipOn;
     cfg.dateOrder = names.dateOrder; cfg.nameTemplate = names.nameTemplate; cfg.timeZone = names.timeZone;
     namesChanged();
     cfg.markerBefore = before; cfg.markerAfter = after; cfg.suggestBefore = suggestBefore; cfg.shortcuts = KEYS_EDIT;
@@ -144,6 +148,8 @@ $('#setSave').onclick = async () => {
     // the server, key or album may have changed: the Immich view loads again
     IM.loaded = false; IM.scope = '';
     if (UI.screen === 'library' && typeof LIBSRC !== 'undefined' && LIBSRC === 'immich') setLibSource('immich');
+    if (typeof clipperSetEnabled === 'function') clipperSetEnabled(clipOn);
+    if (typeof assistantRefresh === 'function') assistantRefresh();
     closeModal('#settingsModal');
   } catch (e) { showTab('immich'); const el = $('#testResult'); el.className = 'status err'; el.textContent = e.message; }
 };

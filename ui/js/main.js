@@ -64,6 +64,7 @@ async function init() {
   L.view = cfg.view === 'list' ? 'list' : 'grid';
   L.tw = cfg.thumbSize || 360; $('#tsize').value = L.tw;
   L.sort = cfg.libSort || 'new'; L.show = cfg.libFilter || 'all'; showSortFilter();
+  if (typeof clipperInit === 'function') clipperInit();
   showScreen('library');
   renderList();
   requestAnimationFrame(frame);
