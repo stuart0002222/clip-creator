@@ -1,0 +1,23 @@
+services:
+  clipcreator-db:
+    image: postgres:17-alpine
+    container_name: clipcreator-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${CLIPCREATOR_DB_NAME:-clipcreator}
+      POSTGRES_USER: ${CLIPCREATOR_DB_USER:-clipcreator}
+      POSTGRES_PASSWORD: ${CLIPCREATOR_DB_PASSWORD:?Set CLIPCREATOR_DB_PASSWORD in .env}
+    ports:
+      - "${CLIPCREATOR_DB_BIND:?Set CLIPCREATOR_DB_BIND to the server's LAN address}:${CLIPCREATOR_DB_PORT:-5433}:5432"
+    volumes:
+      - clipcreator-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+volumes:
+  clipcreator-db-data:
+    name: clipcreator-db-data

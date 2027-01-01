@@ -1,0 +1,100 @@
+# Clip Creator transcript database
+
+A small Postgres database for Clip Creator's clip transcripts and shared voices. It runs beside the Immich stack on the Debian server, in its own container and volume. It does not touch Immich's own database.
+
+This step only creates the database server. Clip Creator adds its tables through versioned migrations in the app.
+
+## What you need on the Debian server
+
+- Docker Engine and the Docker Compose plugin.
+- The server's LAN address, for example `192.168.1.50`.
+- A free port, `5433` by default.
+- A long random password.
+
+## Set it up
+
+Copy this folder to the server, for example to `/opt/clipcreator-db`.
+
+```sh
+sudo mkdir -p /opt/clipcreator-db
+sudo chown "$USER":"$USER" /opt/clipcreator-db
+# copy compose.yaml, .env.example and this README from the repo into /opt/clipcreator-db
+cd /opt/clipcreator-db
+cp .env.example .env
+openssl rand -hex 24
+```
+
+Put that password into `.env` as `CLIPCREATOR_DB_PASSWORD`. Find the server's LAN address and put it into `.env` as `CLIPCREATOR_DB_BIND`. Keep port `5433` unless something else uses it.
+
+Check the port is free:
+
+```sh
+ss -ltn | grep ':5433 '
+```
+
+Start it:
+
+```sh
+sudo docker compose up -d
+sudo docker compose ps
+```
+
+The service should show `healthy`. Check the log if it does not:
+
+```sh
+sudo docker compose logs clipcreator-db
+```
+
+## Check it works
+
+On the server:
+
+```sh
+sudo docker compose exec clipcreator-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select version();"'
+```
+
+On the Windows PC, check the port is reachable. This only tests the network connection, not the login:
+
+```powershell
+Test-NetConnection 192.168.1.50 -Port 5433
+```
+
+The login details for Clip Creator are:
+
+| Setting | Value |
+| --- | --- |
+| Host | the Debian server's LAN address |
+| Port | `5433`, or whatever you set |
+| Database | `clipcreator` |
+| User | `clipcreator` |
+| Password | the value in `.env` |
+
+## Keep it private
+
+- Bind it to the server's LAN address, not `0.0.0.0`.
+- Do not forward port `5433` on your router.
+- Postgres traffic is not encrypted. This is meant for the home LAN only.
+- Docker can publish ports around `ufw`. The bind address and your router are the boundary.
+- Use a long random password. Do not commit `.env`.
+
+## Options
+
+### Run it beside Immich
+
+The compose file is a separate project, so Immich updates do not touch it. It does not need to join Immich's Docker network. Run both on the same Debian server.
+
+### Add it to the Immich compose instead
+
+Copy the `clipcreator-db` service block and the `clipcreator-db-data` volume block from `compose.yaml` into Immich's compose file. Add the `CLIPCREATOR_DB_NAME`, `CLIPCREATOR_DB_USER`, `CLIPCREATOR_DB_PASSWORD`, `CLIPCREATOR_DB_BIND` and `CLIPCREATOR_DB_PORT` lines to Immich's `.env`. Then run `docker compose up -d clipcreator-db` from the Immich folder.
+
+Do not change Immich's own database service or use Immich's database user.
+
+## Backups
+
+The data is in the Docker volume `clipcreator-db-data`. Once Clip Creator is using it, keep it in your backups:
+
+```sh
+sudo docker compose exec -T clipcreator-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > clipcreator-db.sql
+```
+
+The container is pinned to Postgres 17. Do not change its major version without dumping and restoring the data.
