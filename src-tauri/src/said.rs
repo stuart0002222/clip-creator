@@ -88,15 +88,9 @@ pub fn to_check(out: &str, clip: Option<&str>) {
         m.kept.push((out.into(), c.into()));
     }
     save(&m);
-    drop(m);
-    if crate::transcriptdb::active().is_some() {
-        if let Err(e) = crate::transcriptdb::to_check_clip(out, &file_name(out)) {
-            log_error(&format!("couldn't mark {out} for checking on the transcript server: {e}"));
-        }
-    }
 }
 
-/// Make the server's checked state match the local fallback marks after a pending upload.
+/// Make the server's checked state match the local marks after a clip save or pending upload.
 pub fn sync_mark_from_local(out: &str) {
     let (checked, to_check) = {
         let m = lock(&MARKS);
@@ -105,13 +99,8 @@ pub fn sync_mark_from_local(out: &str) {
             m.to_check.iter().any(|o| same(o, out)),
         )
     };
-    if crate::transcriptdb::active().is_none() {
-        return;
-    }
-    if checked {
-        let _ = crate::transcriptdb::mark_clips(&[out.to_string()], true);
-    } else if to_check {
-        let _ = crate::transcriptdb::to_check_clip(out, &file_name(out));
+    if checked || to_check {
+        let _ = crate::transcriptdb::sync_clip_mark(out, checked, to_check);
     }
 }
 
@@ -206,21 +195,22 @@ struct ImportState {
     total: usize,
     done: usize,
     failed: usize,
+    skipped: usize,
     error: String,
 }
-static IMPORT: Mutex<ImportState> = Mutex::new(ImportState { running: false, started: false, total: 0, done: 0, failed: 0, error: String::new() });
+static IMPORT: Mutex<ImportState> = Mutex::new(ImportState { running: false, started: false, total: 0, done: 0, failed: 0, skipped: 0, error: String::new() });
 
 pub fn import_status() -> Value {
     let s = lock(&IMPORT).clone();
-    json!({ "running": s.running, "started": s.started, "total": s.total, "done": s.done, "failed": s.failed, "error": s.error })
+    json!({ "running": s.running, "started": s.started, "total": s.total, "done": s.done, "failed": s.failed, "skipped": s.skipped, "error": s.error })
 }
 
 pub fn server_view() -> Value {
     let s = lock(&IMPORT).clone();
     json!({
-        "enabled": crate::transcriptdb::active().is_some(),
+        "enabled": crate::transcriptdb::server_on(),
         "pending": crate::transcriptdb::pending_count(),
-        "import": { "running": s.running, "started": s.started, "total": s.total, "done": s.done, "failed": s.failed, "error": s.error },
+        "import": { "running": s.running, "started": s.started, "total": s.total, "done": s.done, "failed": s.failed, "skipped": s.skipped, "error": s.error },
     })
 }
 
@@ -232,8 +222,11 @@ struct ImportItem {
 
 /// Send every clip transcript already on this PC to the server. Whole recordings are skipped.
 pub fn import_start() -> Result<Value, String> {
-    if crate::transcriptdb::active().is_none() {
+    if !crate::transcriptdb::server_on() {
         return Err("Set up and switch on the transcript server first".into());
+    }
+    if crate::transcriptdb::active().is_none() {
+        return Err(crate::transcriptdb::missing_owner_message());
     }
     crate::transcriptdb::ensure_editing()?;
     {
@@ -241,13 +234,15 @@ pub fn import_start() -> Result<Value, String> {
         if s.running {
             return Err("Existing transcripts are already being sent to the server".into());
         }
-        *s = ImportState { running: true, started: true, total: 0, done: 0, failed: 0, error: String::new() };
+        *s = ImportState { running: true, started: true, total: 0, done: 0, failed: 0, skipped: 0, error: String::new() };
     }
     let (items, total) = {
         let m = lock(&MARKS);
         let mut items = vec![];
         for p in places() {
-            if p.whole || store::gather_local(&p.out).is_empty() {
+            // Never upload whole recordings, and leave old clips alone when nothing proves which
+            // kind of transcript they are.
+            if p.whole || (p.clip.is_empty() && !shelf::in_clips_folder(&p.out)) || store::gather_local(&p.out).is_empty() {
                 continue;
             }
             items.push(ImportItem {
@@ -265,24 +260,30 @@ pub fn import_start() -> Result<Value, String> {
             if stopping() {
                 break;
             }
-            let files = store::gather_local(&item.out);
-            let r = if files.is_empty() {
-                Err("no transcript files were found on this PC".to_string())
-            } else {
-                crate::transcriptdb::save_clip_files(&item.out, &files).and_then(|_was_new| {
-                    if let Some(clip) = video(&item.out) {
-                        let _ = crate::transcriptdb::set_clip_video(&item.out, &clip);
-                    }
-                    Ok(())
-                })
-            };
+            let r: Result<bool, String> = (|| {
+                if crate::transcriptdb::clip_exists(&item.out)? {
+                    return Ok(false); // already on the server: don't overwrite newer server content
+                }
+                let files = store::gather_local(&item.out);
+                if files.is_empty() {
+                    return Err("no transcript files were found on this PC".to_string());
+                }
+                let clip = video(&item.out);
+                {
+                    let _files = lock(&crate::checker::FILES);
+                    crate::transcriptdb::save_clip_files(&item.out, &files)?;
+                    crate::transcriptdb::clear_pending(&item.out);
+                }
+                if let Some(c) = clip {
+                    let _ = crate::transcriptdb::set_clip_video(&item.out, &c);
+                }
+                let _ = crate::transcriptdb::sync_clip_mark(&item.out, item.checked, !item.checked && item.to_check);
+                Ok(true)
+            })();
             match r {
-                Ok(()) => {
-                    if item.checked {
-                        let _ = crate::transcriptdb::mark_clips(&[item.out.clone()], true);
-                    } else if item.to_check {
-                        let _ = crate::transcriptdb::to_check_clip(&item.out, &file_name(&item.out));
-                    }
+                Ok(true) => {}
+                Ok(false) => {
+                    lock(&IMPORT).skipped += 1;
                 }
                 Err(e) => {
                     let mut s = lock(&IMPORT);
@@ -454,11 +455,14 @@ fn server_info(enabled: bool, online: bool, error: String) -> Value {
     })
 }
 
-fn server_load() -> (Option<crate::transcriptdb::RemoteState>, Value) {
-    if crate::transcriptdb::active().is_none() {
+fn server_load(include_lines: bool) -> (Option<crate::transcriptdb::RemoteState>, Value) {
+    if !crate::transcriptdb::server_on() {
         return (None, server_info(false, true, String::new()));
     }
-    match crate::transcriptdb::remote_state() {
+    if crate::transcriptdb::active().is_none() {
+        return (None, server_info(true, false, crate::transcriptdb::missing_owner_message()));
+    }
+    match crate::transcriptdb::remote_state(include_lines) {
         Ok(Some(state)) => (Some(state), server_info(true, true, String::new())),
         Ok(None) => (None, server_info(true, true, String::new())),
         Err(e) => (None, server_info(true, false, e)),
@@ -468,7 +472,7 @@ fn server_load() -> (Option<crate::transcriptdb::RemoteState>, Value) {
 /// Every transcript there is.
 pub fn list() -> Value {
     let _one = lock(&ONE);
-    let (remote, sinfo) = server_load();
+    let (remote, sinfo) = server_load(false);
     let remote_outs: HashSet<String> = remote
         .as_ref()
         .map(|r| r.clips.iter().map(|c| c.out.to_lowercase()).collect())
@@ -568,7 +572,7 @@ fn wanted(q: &str) -> Vec<String> {
 pub fn search(q: &str, kind: &str, who: &str) -> Value {
     const MOST: usize = 300;
     let _one = lock(&ONE);
-    let (remote, sinfo) = server_load();
+    let (remote, sinfo) = server_load(true);
     let remote_outs: HashSet<String> = remote
         .as_ref()
         .map(|r| r.clips.iter().map(|c| c.out.to_lowercase()).collect())
@@ -796,15 +800,18 @@ pub fn restore(out: &str) -> Result<(), String> {
 }
 
 /// A video's transcripts go to the Recycle Bin. The video stays, and isn't transcribed again by itself.
-pub fn delete(out: &str) -> Result<(), String> {
+/// Returns true when a server row was soft-deleted and can be restored with `restore`.
+pub fn delete(out: &str) -> Result<bool, String> {
     if crate::transcribe::in_use(out) {
         return Err("This is still being transcribed. Cancel that first".into());
     }
     let server_clip = crate::transcriptdb::is_server_clip_out(out);
+    let mut server_deleted = false;
     if server_clip {
         match crate::transcriptdb::delete_clip(out) {
             Ok(deleted) => {
-                let _deleted = deleted;
+                server_deleted = deleted;
+                crate::transcriptdb::clear_pending(out);
             }
             Err(e) => return Err(format!("The transcript server couldn't delete this clip. {e}")),
         }
@@ -819,9 +826,12 @@ pub fn delete(out: &str) -> Result<(), String> {
     for f in files {
         crate::platform::recycle(&f).map_err(|e| format!("Couldn't move {} to the Recycle Bin: {e}", f.display()))?;
     }
+    if !server_clip {
+        crate::transcriptdb::clear_pending(out);
+    }
     crate::transcribe::drop_done(out);
     forget(out);
-    Ok(())
+    Ok(server_deleted)
 }
 
 #[cfg(test)]

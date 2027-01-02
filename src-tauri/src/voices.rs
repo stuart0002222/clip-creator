@@ -692,8 +692,12 @@ fn save_clip(c: &Clip) -> Res<()> {
     write_atomic(&f, &serde_json::to_vec(c).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
-/// Forgets the voiceprints of clips whose transcripts are gone.
+/// Forgets the voiceprints of clips whose transcripts are gone. Never deletes when a
+/// transcript server is configured but off or unreachable; it cannot confirm the clip is gone.
 pub fn tidy() {
+    if crate::transcriptdb::configured() {
+        return;
+    }
     for c in clips() {
         if !c.outs.iter().any(|o| crate::store::taken(o)) {
             // only when the folder itself is there: a drive can be unplugged

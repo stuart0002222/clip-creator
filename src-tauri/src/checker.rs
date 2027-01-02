@@ -553,9 +553,14 @@ fn read(b: &[u8]) -> Result<Transcript, String> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("This transcript can't be read: {e}"))
 }
 
+/// Has this transcript been corrected by hand? An unreachable server is an error, not "no".
+pub fn corrected_result(out: &str, role: &str) -> Result<bool, String> {
+    Ok(store::read_result(out, &tail(role, "json"))?.is_some_and(|b| has_corrections(&b)))
+}
+
 /// Has this transcript been corrected by hand?
 pub fn corrected(out: &str, role: &str) -> bool {
-    store::read(out, &tail(role, "json")).is_some_and(|b| has_corrections(&b))
+    corrected_result(out, role).unwrap_or(false)
 }
 
 /// The same for a transcript that's been read.

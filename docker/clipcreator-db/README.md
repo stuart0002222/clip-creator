@@ -93,7 +93,7 @@ Do not change Immich's own database service or use Immich's database user.
 
 ## Connect Clip Creator
 
-In Clip Creator, open **Settings > Transcripts > Transcript server**. Fill in the host, port, database, user and password from `.env`, then click **Test connection**. This also creates or updates the database tables. Tick **Store clip transcripts on the server**, save, then use **Send existing clip transcripts** to upload clips already made. Whole recordings stay local.
+In Clip Creator, open **Settings > Transcripts > Transcript server**. Fill in the host, port, database, user and password from `.env`, then click **Test connection**. This also creates or updates the database tables. Tick **Store clip transcripts on the server**, save, then use **Send existing clip transcripts** to upload clips already made. Whole recordings stay local. Clips already on the server are skipped so an older local copy cannot overwrite newer server text.
 
 Clip Creator also checks and updates the tables when it starts with server storage on. The Immich API key needs the `user.read` permission so Clip Creator can tell which Immich account owns the clips.
 
@@ -101,10 +101,10 @@ Clip Creator also checks and updates the tables when it starts with server stora
 
 To start with an empty database, for example after moving to a new server or a new Postgres major version:
 
-1. Close Clip Creator. In Transcripts, open any clip whose local file may be missing; opening it fetches the mirror from the old server. The backup below is also a fallback.
-2. Stop the old database container. Do not delete its volume yet.
+1. Before closing Clip Creator, open any clip whose local transcript file may be missing; opening it fetches the mirror from the old server. The backup below is also a fallback.
+2. Close Clip Creator and stop the old database container. Do not delete its volume yet.
 3. Use the compose file with a new volume mounted at `/var/lib/postgresql`, then start it. This creates an empty database and user from `.env`.
-4. Open Clip Creator, click **Test connection** in Settings > Transcripts to create schema versions 1 and 2, then click **Send existing clip transcripts**.
+4. Open Clip Creator, click **Test connection** in Settings > Transcripts to create schema versions 1 and 2, then click **Send existing clip transcripts**. Clips already on the server are skipped so a stale local copy cannot overwrite newer server text.
 5. Check the counts and table checks below. Keep the old volume until you are sure nothing is missing.
 
 Use a new volume name when starting a new major version, so the old data stays available for rollback. Never reuse a Postgres 17 volume with Postgres 19.

@@ -172,8 +172,9 @@ queue.
   format, file names and zip default do not change, so the Resolve caption script keeps working.
 - In **Settings > Transcripts > Transcript server**, enter the host, port, database, user and password and click
   **Test connection**. Then tick **Store clip transcripts on the server** and save. **Send existing clip transcripts**
-  uploads clips already on this PC; whole recordings are skipped. Clip files in `Transcripts\Clips` become local
-  mirrors, and a missing mirror is fetched again when the clip is opened.
+  uploads clips already on this PC; whole recordings are skipped and clips already on the server are left alone.
+  Clip files in `Transcripts\Clips` become local mirrors, and a missing mirror is fetched again when the clip is
+  opened.
 - The Transcripts tab and search combine server clips with local whole recordings. If the server can't be reached,
   cached clip transcripts can still be read and searched, caption SRT still works, and a warning appears. Changing,
   checking or deleting clip transcripts and naming speakers is blocked until it is back. Automatic transcription

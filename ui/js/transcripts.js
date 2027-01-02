@@ -269,7 +269,13 @@ function renderDbImport() {
   let txt = '';
   if (!s.enabled) txt = 'Switch on the transcript server and save first.';
   else if (im.running) txt = `Sending existing clip transcripts: ${im.done} of ${im.total}...`;
-  else if (im.started) txt = (im.failed ? `${im.done - im.failed} of ${im.done} sent, ${im.failed} failed${im.error ? ': ' + im.error : ''}.` : `Sent ${im.done} clip transcript${im.done === 1 ? '' : 's'}.`) + (s.pending ? ` ${s.pending} still waiting to upload.` : '');
+  else if (im.started) {
+    const sent = Math.max(0, im.done - im.failed - (im.skipped || 0));
+    const parts = [`Sent ${sent} clip transcript${sent === 1 ? '' : 's'}.`];
+    if (im.skipped) parts.push(`${im.skipped} already on the server, left as they were.`);
+    if (im.failed) parts.push(`${im.failed} failed${im.error ? ': ' + im.error : ''}.`);
+    txt = parts.join(' ') + (s.pending ? ` ${s.pending} still waiting to upload.` : '');
+  }
   else if (s.pending) txt = `${s.pending} change${s.pending === 1 ? '' : 's'} waiting to upload.`;
   el.textContent = txt;
   const b = $('#trDbImport');

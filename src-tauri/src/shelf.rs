@@ -36,6 +36,29 @@ pub fn is_whole(out: &str) -> bool {
     Path::new(out).parent() == Some(&part(true))
 }
 
+/// Is this place in the current Clips folder?
+pub fn in_clips_folder(out: &str) -> bool {
+    Path::new(out).parent().is_some_and(|p| p.display().to_string().to_lowercase() == part(false).display().to_string().to_lowercase())
+}
+
+/// Is this place a whole recording's transcript, including older places outside Recordings?
+pub fn place_is_whole(out: &str) -> bool {
+    if is_whole(out) {
+        return true;
+    }
+    let Some(parent) = Path::new(out).parent() else { return false };
+    if parent.display().to_string().to_lowercase() == part(false).display().to_string().to_lowercase() {
+        return false; // anything in Clips is a clip
+    }
+    if let Some((clip, _)) = done().into_iter().find(|(_, o)| same(o, out)) {
+        return Kinds::now().whole(&clip);
+    }
+    // from an older version, and nothing says which it is: a recording with its name in the
+    // library folder makes it a recording's transcript
+    let source = lock(&st().cfg).source_folder.clone();
+    !source.is_empty() && [".mp4", ".mkv"].iter().any(|e| Path::new(&source).join(format!("{}{e}", file_name(out))).is_file())
+}
+
 /// Everywhere in it that transcripts can be.
 pub fn all_parts() -> [PathBuf; 3] {
     [part(false), part(true), folder()]
@@ -138,8 +161,18 @@ pub fn made_from(out: &str, role: &str) -> Option<String> {
     Some(v["clip"].as_str().unwrap_or_default().to_string())
 }
 
-fn has_any(out: &str) -> bool {
-    ROLES.iter().any(|r| store::exists(out, &format!("{r}.json")))
+/// Like `has_any`, but tells "the server couldn't be asked" apart from "there is no transcript".
+pub fn has_any_result(out: &str) -> Result<bool, String> {
+    if ROLES.iter().any(|r| store::exists_local(out, &format!("{r}.json"))) {
+        return Ok(true);
+    }
+    if !crate::transcriptdb::server_on() {
+        return Ok(false);
+    }
+    if crate::transcriptdb::active().is_none() {
+        return Err(crate::transcriptdb::missing_owner_message());
+    }
+    crate::transcriptdb::has_any_clip_files(out)
 }
 
 fn remember_video(out: &str, clip: &str) {
@@ -148,16 +181,23 @@ fn remember_video(out: &str, clip: &str) {
     }
 }
 
-/// Where this video's transcripts are, if it has any.
-pub fn existing(clip: &str) -> Option<String> {
-    if let Some(d) = known(clip).filter(|d| !d.out.is_empty() && has_any(&d.out)) {
-        return Some(d.out);
+/// Where this video's transcripts are, if it has any. An unreachable transcript server is an
+/// error, not "there is no transcript", so callers don't start a new transcript over an old one.
+pub fn existing_result(clip: &str) -> Result<Option<String>, String> {
+    if let Some(d) = known(clip).filter(|d| !d.out.is_empty()) {
+        if has_any_result(&d.out)? {
+            return Ok(Some(d.out));
+        }
     }
-    if let Some(o) = crate::transcribe::outs_of(clip).into_iter().find(|o| has_any(o)) {
-        return Some(o);
+    for o in crate::transcribe::outs_of(clip) {
+        if has_any_result(&o)? {
+            return Ok(Some(o));
+        }
     }
-    if let Some(o) = crate::transcriptdb::out_for_clip(clip).filter(|o| has_any(o)) {
-        return Some(o);
+    if let Some(o) = crate::transcriptdb::out_for_clip_result(clip)? {
+        if has_any_result(&o)? {
+            return Ok(Some(o));
+        }
     }
     // made before there was a list, so by name
     let (name, dir) = (file_name(clip), Path::new(clip).parent().unwrap_or(Path::new("")));
@@ -168,12 +208,18 @@ pub fn existing(clip: &str) -> Option<String> {
         .filter(|o| !others.contains(&o.to_lowercase()))
         .collect();
     let made_for = |out: &str, ok: &dyn Fn(&str) -> bool| ROLES.iter().any(|r| made_from(out, r).is_some_and(|c| ok(&c)));
-    places
+    Ok(places
         .iter()
         .find(|p| made_for(p, &|c| c == name))
         // or for the same recording with another ending (.mkv, .mp4)
         .or(places.iter().find(|p| made_for(p, &|c| !dir.join(c).is_file())))
-        .cloned()
+        .cloned())
+}
+
+/// Where this video's transcripts are, if it has any. Use `existing_result` where an offline
+/// server must not look like a missing transcript.
+pub fn existing(clip: &str) -> Option<String> {
+    existing_result(clip).ok().flatten()
 }
 
 /// Where a clip's transcripts are, without the ".mic.json" at the end.

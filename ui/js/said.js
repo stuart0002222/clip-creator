@@ -71,7 +71,7 @@ function svRender() {
   if (sw) {
     const show = !!srv.enabled && srv.online === false;
     sw.classList.toggle('hidden', !show);
-    sw.textContent = show ? 'The transcript server cannot be reached. Cached clip transcripts can still be read, but changing, checking or deleting clip transcripts and naming speakers are blocked until it is back. Whole recordings can still be searched.' : '';
+    sw.textContent = show ? 'The transcript server cannot be used. Cached clip transcripts can still be read, but changing, checking or deleting clip transcripts and naming speakers are blocked until it is back. Whole recordings can still be searched.' + (srv.error ? ' ' + srv.error : '') : '';
   }
   const all = svAllRows(), searching = svSearching(), seg = (act, id, label, on, n) => `<button data-${act}="${esc(id)}" class="${on ? 'on' : ''}" aria-pressed="${on}">${esc(label)}${n === undefined || n === '' ? '' : `<span class="cnt">${n}</span>`}</button>`;
   svFill('#svFilter', searching
@@ -417,13 +417,13 @@ function svMenu(x, y) {
   if (item && !active) items.push('sep', { icon: '&#128465;', label: 'Delete transcript…', danger: true, run: async () => {
     const lost = item.corrected ? ' Your corrections and the names you gave go with it.' : '';
     if (!(await confirmBox('Delete this transcript?', `The transcript of <b>${esc(r.name)}</b> goes to the Recycle Bin.${lost} The video itself is not touched.`, 'Delete transcript'))) return;
-    const server = !!(SV.server && SV.server.enabled);
-    try { await api('/api/said/delete', { out: r.out }); } catch (e) { flash(e.message, 'err'); return; }
+    let deleted;
+    try { deleted = await api('/api/said/delete', { out: r.out }); } catch (e) { flash(e.message, 'err'); return; }
     if (svSame(CK.out, r.out)) ckOpen('');
     if (svSame(SV.sel, r.out)) SV.sel = '';
     if (svSearching()) svSearch(0);
     await pollTranscripts(); await pollSaid();
-    if (server) toast('Transcript deleted.', { kind: 'ok', action: 'Undo', onAction: async () => {
+    if (deleted && deleted.undo) toast('Transcript deleted.', { kind: 'ok', action: 'Undo', onAction: async () => {
       try { await api('/api/said/restore', { out: r.out }); } catch (e) { flash(e.message, 'err'); return; }
       await pollTranscripts(); await pollSaid();
     } });

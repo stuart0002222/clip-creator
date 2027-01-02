@@ -23,7 +23,7 @@ use crate::app::*;
 use crate::media::*;
 use crate::tools::*;
 use crate::util::*;
-use crate::shelf::{existing, new_out, remember, stem, Kinds};
+use crate::shelf::{existing, existing_result, new_out, remember, stem, Kinds};
 use crate::store;
 use crate::whisper::Whisper;
 
@@ -469,9 +469,15 @@ fn places(job: &Job) -> Vec<(String, String)> {
     places
 }
 
-/// Would this job replace a transcript that was corrected by hand?
-fn has_corrections(job: &Job, role: &str) -> bool {
-    places(job).iter().any(|(out, _)| crate::checker::corrected(out, role))
+/// Would this job replace a transcript that was corrected by hand? An unreachable server is
+/// an error, not "no corrections", so a redo never overwrites corrections it couldn't check.
+fn has_corrections(job: &Job, role: &str) -> Result<bool, String> {
+    for (out, _) in places(job) {
+        if crate::checker::corrected_result(&out, role)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 const CORRECTED: &str = "you've corrected this transcript, so it wasn't replaced. Press Redo to choose what happens to it";
@@ -509,8 +515,9 @@ pub fn corrected_again(out: &str) {
 /// Which of a job's transcripts were corrected by hand.
 pub fn corrected_parts(id: &str) -> Result<Value, String> {
     let job = lock(&find(id).ok_or("That item is no longer in the list")?.0).clone();
-    let has = |i: usize| job.parts[i].track > 0 && has_corrections(&job, ROLES[i]);
-    Ok(json!({ "mic": has(0), "discord": has(1) }))
+    let mic = job.parts[0].track > 0 && has_corrections(&job, ROLES[0])?;
+    let discord = job.parts[1].track > 0 && has_corrections(&job, ROLES[1])?;
+    Ok(json!({ "mic": mic, "discord": discord }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -582,12 +589,12 @@ pub fn add(clips: &[String], tracks: Option<[i64; 2]>, redo: bool, replace_edits
         }
         let mut j = new_job(c, tracks);
         // transcripts that are already there stay where they are, also when they're redone
-        j.out = existing(c).unwrap_or_else(|| new_out(c, kinds.whole(c), &[]));
+        j.out = existing_result(c)?.unwrap_or_else(|| new_out(c, kinds.whole(c), &[]));
         j.redo = redo;
         j.replace_edits = redo && replace_edits;
         if redo && !replace_edits {
             for i in 0..2 {
-                j.parts[i].done = tracks[i] > 0 && has_corrections(&j, ROLES[i]);
+                j.parts[i].done = tracks[i] > 0 && has_corrections(&j, ROLES[i])?;
             }
         }
         let missing = (0..2).any(|i| {
@@ -1421,7 +1428,7 @@ fn run(
             lock(jr).parts[i].done = true;
             continue;
         }
-        if !job.replace_edits && has_corrections(&job, role) {
+        if !job.replace_edits && has_corrections(&job, role)? {
             problems.push(format!("{label}: {CORRECTED}"));
             continue;
         }
@@ -1565,11 +1572,14 @@ fn write(
 ) -> Result<(), String> {
     let _files = lock(&crate::checker::FILES);
     let main = format!("{role}.json");
-    match second {
-        // it may have been corrected while Whisper was listening
-        None if !job.replace_edits && has_corrections(job, role) => return Err(CORRECTED.into()),
-        Some(Second::Whispers(was)) if has_corrections(job, role) || store::read(&job.out, &main).as_deref() != Some(was) => return Ok(()),
-        _ => {}
+    // it may have been corrected while Whisper was listening
+    if second.is_none() && !job.replace_edits && has_corrections(job, role)? {
+        return Err(CORRECTED.into());
+    }
+    if let Some(Second::Whispers(was)) = &second {
+        if has_corrections(job, role)? || store::read_result(&job.out, &main)?.as_deref() != Some(*was) {
+            return Ok(());
+        }
     }
     for (out, clip) in places(job) {
         let t = Transcript {
@@ -1743,7 +1753,7 @@ pub fn action(id: &str, what: &str, replace_edits: bool) -> Result<(), String> {
             j.voices = false;
             for i in 0..2 {
                 // corrected ones stay, unless they're to be replaced
-                let kept = !replace_edits && j.parts[i].track > 0 && has_corrections(&j, ROLES[i]);
+                let kept = !replace_edits && j.parts[i].track > 0 && has_corrections(&j, ROLES[i])?;
                 j.parts[i].done = kept;
                 j.parts[i].second = false;
             }

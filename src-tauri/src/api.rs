@@ -436,9 +436,15 @@ pub fn handle(mut req: Request) {
                     }
                 }
             };
+            let (old_url, was_server, old_owner) = {
+                let c = lock(&st().cfg);
+                (c.immich_url.clone(), c.tr_server, c.tr_db_owner.clone())
+            };
+            let new_url = b["url"].as_str().unwrap_or("").trim().to_string();
+            let key_changed = b["clearKey"].as_bool() == Some(true) || !new_key.is_empty();
             {
                 let mut c = lock(&st().cfg);
-                c.immich_url = b["url"].as_str().unwrap_or("").trim().to_string();
+                c.immich_url = new_url.clone();
                 c.immich_album = b["album"].as_str().unwrap_or("").trim().to_string();
                 if b["clearKey"].as_bool() == Some(true) {
                     c.immich_key.clear();
@@ -448,6 +454,24 @@ pub fn handle(mut req: Request) {
                 c.save();
             }
             settings::update_creds();
+            if was_server && (old_url != new_url || key_changed) {
+                // Clip ownership comes from the Immich account. Switching accounts must not move
+                // clips under the old owner or upload old local mirrors under the new one.
+                let creds = lock(&st().creds).clone();
+                let me = crate::immich::me(&creds.url, &creds.key);
+                let same = matches!(&me, Ok((id, _)) if id == &old_owner);
+                let mut c = lock(&st().cfg);
+                if same {
+                    if let Ok((_, name)) = me {
+                        c.tr_db_owner_name = name;
+                    }
+                } else {
+                    c.tr_server = false;
+                    c.tr_db_owner.clear();
+                    c.tr_db_owner_name.clear();
+                }
+                c.save();
+            }
             send_json(req, settings::get_state(), 200)
         }
         "/api/immich/videos" => {
@@ -1570,13 +1594,15 @@ fn said(mut req: Request, what: &str) {
             crate::transcriptdb::ensure_mirror(&out)?;
             Ok(said::open(&out, b["lines"] == true))
         })(),
-        "find" => Ok(json!({ "out": crate::shelf::existing(&text("clip")) })),
+        "find" => (|| -> Result<Value, String> {
+            Ok(json!({ "out": crate::shelf::existing_result(&text("clip"))? }))
+        })(),
         "voices" => said::voices_only(&text("out")).map(|_| json!({ "ok": true })),
         "mark" => {
             let outs: Vec<String> = arr(&b["outs"]).iter().filter_map(|x| x.as_str().map(String::from)).collect();
             said::mark(&outs, b["checked"] != false).map(|_| json!({ "ok": true }))
         }
-        "delete" => said::delete(&text("out")).map(|_| json!({ "ok": true })),
+        "delete" => said::delete(&text("out")).map(|undo| json!({ "ok": true, "undo": undo })),
         "restore" => said::restore(&text("out")).map(|_| json!({ "ok": true })),
         "immich-find" => {
             let out = text("out");

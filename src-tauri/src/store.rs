@@ -81,17 +81,21 @@ pub fn zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     Ok(z.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
-/// One of a video's files, exactly as it was written. None if it isn't there.
+/// One of a video's files, exactly as it was written. None if it isn't there. A server that
+/// couldn't be asked is also None; use `read_result` when that distinction matters.
 pub fn read(out: &str, tail: &str) -> Option<Vec<u8>> {
+    read_result(out, tail).ok().flatten()
+}
+
+/// Like `read`, but an unreachable server is an error rather than "no file".
+pub fn read_result(out: &str, tail: &str) -> Result<Option<Vec<u8>>, String> {
     if let Some(b) = read_local(out, tail) {
-        return Some(b);
+        return Ok(Some(b));
     }
     if crate::transcriptdb::is_server_clip_out(out) {
-        if let Ok(Some(b)) = crate::transcriptdb::read_clip_file(out, tail) {
-            return Some(b);
-        }
+        return crate::transcriptdb::read_clip_file(out, tail);
     }
-    None
+    Ok(None)
 }
 
 fn read_local(out: &str, tail: &str) -> Option<Vec<u8>> {
@@ -105,12 +109,14 @@ fn read_local(out: &str, tail: &str) -> Option<Vec<u8>> {
     std::fs::read(loose_for(out, tail)).ok()
 }
 
-pub fn exists(out: &str, tail: &str) -> bool {
+pub fn exists_local(out: &str, tail: &str) -> bool {
     let p = zip_for(out);
-    if loose_for(out, tail).is_file() || (p.is_file() && unzip(&p).is_ok_and(|f| f.iter().any(|(n, _)| *n == inside(out, tail)))) {
-        return true;
-    }
-    crate::transcriptdb::is_server_clip_out(out) && crate::transcriptdb::has_clip_file(out, tail).unwrap_or(false)
+    loose_for(out, tail).is_file() || (p.is_file() && unzip(&p).is_ok_and(|f| f.iter().any(|(n, _)| *n == inside(out, tail))))
+}
+
+pub fn exists(out: &str, tail: &str) -> bool {
+    exists_local(out, tail)
+        || (crate::transcriptdb::is_server_clip_out(out) && crate::transcriptdb::has_clip_file(out, tail).unwrap_or(false))
 }
 
 /// Everything a video has, by tail. Opens a zip only once.
@@ -156,10 +162,20 @@ fn taken_local(out: &str) -> bool {
     zip_for(out).exists() || TAILS.iter().any(|t| loose_for(out, t).exists())
 }
 
-/// Is there anything at this place?
+/// Is there anything at this place? An unreachable server is an error, not "nothing".
+pub fn taken_result(out: &str) -> Result<bool, String> {
+    if taken_local(out) {
+        return Ok(true);
+    }
+    if crate::transcriptdb::is_server_clip_out(out) {
+        return crate::transcriptdb::has_any_clip_files(out);
+    }
+    Ok(false)
+}
+
+/// Is there anything at this place? Errors are treated as no.
 pub fn taken(out: &str) -> bool {
-    taken_local(out)
-        || (crate::transcriptdb::is_server_clip_out(out) && crate::transcriptdb::has_any_clip_files(out).unwrap_or(false))
+    taken_result(out).unwrap_or(false)
 }
 
 /// Put a complete set of files beside the transcript place (after fetching from the server or
@@ -195,12 +211,57 @@ pub fn shown(out: &str, tail: &str) -> PathBuf {
 /// Writes and deletes (None) some of a video's files, in this order. In a zip that's all or nothing.
 pub fn change(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String> {
     if crate::transcriptdb::is_server_clip_out(out) {
-        let pending = crate::transcriptdb::is_pending(out);
+        use crate::transcriptdb::PendingEntry;
+        let pending = crate::transcriptdb::pending_entry(out);
+        let had_pending = pending.is_some();
+        let pending_rev = match &pending {
+            Some(PendingEntry::Changes(p)) => Some(p.rev),
+            _ => None,
+        };
         let mut offline: Option<String> = None;
-        let mut base = if pending {
-            gather_local(out)
-        } else {
-            match crate::transcriptdb::clip_files(out) {
+        let mut base = match pending {
+            Some(PendingEntry::Changes(p)) => match crate::transcriptdb::clip_files(out) {
+                Ok(files) => {
+                    let mut b = files.unwrap_or_default();
+                    for (tail, data) in &p.changes {
+                        match data {
+                            Some(d) => {
+                                b.insert(tail.clone(), d.clone());
+                            }
+                            None => {
+                                b.remove(tail);
+                            }
+                        }
+                    }
+                    b
+                }
+                Err(e) => {
+                    if !pending_allowed() {
+                        return Err(format!("The transcript server couldn't save this change: {e}"));
+                    }
+                    offline = Some(e);
+                    HashMap::new()
+                }
+            },
+            Some(PendingEntry::Legacy) => {
+                let local = gather_local(out);
+                if !local.is_empty() {
+                    local
+                } else {
+                    match crate::transcriptdb::clip_files(out) {
+                        Ok(Some(f)) => f,
+                        Ok(None) => HashMap::new(),
+                        Err(e) => {
+                            if !pending_allowed() {
+                                return Err(format!("The transcript server couldn't save this change: {e}"));
+                            }
+                            offline = Some(e);
+                            HashMap::new()
+                        }
+                    }
+                }
+            }
+            None => match crate::transcriptdb::clip_files(out) {
                 Ok(Some(f)) => f,
                 Ok(None) => gather_local(out),
                 Err(e) => {
@@ -208,9 +269,9 @@ pub fn change(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String
                         return Err(format!("The transcript server couldn't save this change: {e}"));
                     }
                     offline = Some(e);
-                    gather_local(out)
+                    HashMap::new()
                 }
-            }
+            },
         };
         for (tail, data) in changes {
             match data {
@@ -227,14 +288,14 @@ pub fn change(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String
             None => crate::transcriptdb::save_clip_files(out, &base),
         };
         match saved {
-            Ok(was_new) => {
-                if pending {
+            Ok(_) => {
+                if let Some(rev) = pending_rev {
+                    crate::transcriptdb::clear_pending_rev(out, rev);
+                } else if had_pending {
                     crate::transcriptdb::clear_pending(out);
                 }
-                if was_new || pending {
-                    crate::said::sync_mark_from_local(out);
-                }
-                let w = if taken_local(out) || pending { change_local(out, changes) } else { write_fresh_mirror(out, &base) };
+                crate::said::sync_mark_from_local(out);
+                let w = if had_pending || !taken_local(out) { write_fresh_mirror(out, &base) } else { change_local(out, changes) };
                 if let Err(e) = w {
                     log_error(&format!("couldn't update the transcript mirror {out}: {e}"));
                 }
@@ -244,17 +305,8 @@ pub fn change(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String
                 if !pending_allowed() {
                     return Err(format!("The transcript server couldn't save this change: {e}"));
                 }
-                let local = gather_local(out);
-                let has_main = changes.iter().any(|(tail, data)| {
-                    data.is_some() && matches!(*tail, "mic.json" | "discord.json")
-                });
-                // Don't make a partial mirror into the pending copy for an older clip whose files
-                // were cleared from this PC. A new clip's first write brings its main transcript.
-                if local.is_empty() && !has_main {
-                    return Err(format!("The transcript server couldn't save this change: {e}"));
-                }
                 change_local(out, changes)?;
-                crate::transcriptdb::mark_pending(out);
+                crate::transcriptdb::record_pending_changes(out, changes);
                 Ok(())
             }
         }

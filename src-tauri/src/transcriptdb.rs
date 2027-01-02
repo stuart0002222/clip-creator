@@ -6,8 +6,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use postgres::{Client, NoTls};
 use serde_json::{json, Value};
@@ -77,6 +78,11 @@ fn friendly_error(e: &postgres::Error, c: &DbConfig) -> String {
             "28P01" | "28000" => return "The database rejected the username or password.".into(),
             "3D000" => return format!("The database \"{}\" does not exist. Create it first or check its name.", c.database),
             "42501" => return "The database user is not allowed to do that.".into(),
+            "42P01" | "42703" => {
+                // The database was replaced or its tables are missing. Let the worker prepare it again.
+                SCHEMA_READY.store(false, Ordering::SeqCst);
+                return "The transcript database tables are not ready yet. They will be prepared again shortly.".into();
+            }
             _ => return format!("The database answered: {}", db.message()),
         }
     }
@@ -88,16 +94,52 @@ fn friendly_error(e: &postgres::Error, c: &DbConfig) -> String {
     }
 }
 
-fn connect(c: &DbConfig) -> Result<Client, String> {
+fn raw_connect(c: &DbConfig) -> Result<Client, String> {
     let mut cfg = postgres::Config::new();
     cfg.host(c.host.trim())
         .port(c.port)
         .dbname(c.database.trim())
         .user(c.user.trim())
         .password(&c.password)
-        .connect_timeout(Duration::from_secs(5))
+        .connect_timeout(Duration::from_secs(3))
+        .options("-c statement_timeout=10000")
         .application_name("clip-creator");
     cfg.connect(NoTls).map_err(|e| friendly_error(&e, c))
+}
+
+/// A failed database is not retried on every probe for a few seconds. This keeps an outage from
+/// adding a connect timeout to every clip, export or list refresh.
+static DOWN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+static SCHEMA_BLOCK: Mutex<Option<String>> = Mutex::new(None);
+static SCHEMA_READY: AtomicBool = AtomicBool::new(false);
+
+fn mark_down() {
+    *lock(&DOWN_UNTIL) = Some(Instant::now() + Duration::from_secs(5));
+    SCHEMA_READY.store(false, Ordering::SeqCst);
+}
+
+fn connect(c: &DbConfig) -> Result<Client, String> {
+    if let Some(msg) = lock(&SCHEMA_BLOCK).clone() {
+        return Err(msg);
+    }
+    if !SCHEMA_READY.load(Ordering::SeqCst) {
+        return Err("The transcript server is not ready yet. It will be checked again shortly.".into());
+    }
+    if let Some(until) = *lock(&DOWN_UNTIL) {
+        if Instant::now() < until {
+            return Err("The transcript server is unavailable. It will be tried again shortly.".into());
+        }
+    }
+    match raw_connect(c) {
+        Ok(client) => {
+            *lock(&DOWN_UNTIL) = None;
+            Ok(client)
+        }
+        Err(e) => {
+            mark_down();
+            Err(e)
+        }
+    }
 }
 
 struct Status {
@@ -118,9 +160,11 @@ fn prepare_schema(client: &mut Client, c: &DbConfig) -> Result<i32, String> {
     let applied: Vec<(i32, String)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
     if let Some((v, _)) = applied.last() {
         if *v > LATEST_SCHEMA {
-            return Err(format!(
+            let msg = format!(
                 "The database is at schema version {v}, but this version of Clip Creator only understands {LATEST_SCHEMA}. Update Clip Creator before using it."
-            ));
+            );
+            *lock(&SCHEMA_BLOCK) = Some(msg.clone());
+            return Err(msg);
         }
     }
     for m in MIGRATIONS {
@@ -132,6 +176,7 @@ fn prepare_schema(client: &mut Client, c: &DbConfig) -> Result<i32, String> {
             .map_err(|e| friendly_error(&e, c))?;
     }
     tx.commit().map_err(|e| friendly_error(&e, c))?;
+    *lock(&SCHEMA_BLOCK) = None;
     Ok(LATEST_SCHEMA)
 }
 
@@ -148,25 +193,36 @@ fn status(client: &mut Client, c: &DbConfig) -> Result<Status, String> {
     })
 }
 
-/// Connect, apply any pending schema changes and describe the database.
+/// Connect, apply any pending schema changes and describe the database. A manual test bypasses
+/// the short offline cache so it always tries the real server.
 pub fn test_and_prepare(c: &DbConfig) -> Value {
     if let Err(msg) = c.validate() {
         return json!({ "ok": false, "msg": msg });
     }
-    let mut client = match connect(c) {
+    let mut client = match raw_connect(c) {
         Ok(c) => c,
-        Err(msg) => return json!({ "ok": false, "msg": msg }),
+        Err(msg) => {
+            mark_down();
+            return json!({ "ok": false, "msg": msg });
+        }
     };
     match status(&mut client, c) {
-        Ok(s) => json!({
-            "ok": true,
-            "msg": format!("Connected to PostgreSQL {}. Database ready at schema version {}.", s.server_version, s.schema),
-            "serverVersion": s.server_version,
-            "database": s.database,
-            "user": s.user,
-            "schemaVersion": s.schema,
-        }),
-        Err(msg) => json!({ "ok": false, "msg": msg }),
+        Ok(s) => {
+            *lock(&DOWN_UNTIL) = None;
+            SCHEMA_READY.store(true, Ordering::SeqCst);
+            json!({
+                "ok": true,
+                "msg": format!("Connected to PostgreSQL {}. Database ready at schema version {}.", s.server_version, s.schema),
+                "serverVersion": s.server_version,
+                "database": s.database,
+                "user": s.user,
+                "schemaVersion": s.schema,
+            })
+        }
+        Err(msg) => {
+            SCHEMA_READY.store(false, Ordering::SeqCst);
+            json!({ "ok": false, "msg": msg })
+        }
     }
 }
 
@@ -184,7 +240,34 @@ pub fn db_config(c: &Cfg) -> DbConfig {
     }
 }
 
-/// The server is switched on and has an owner and connection details. A missing or unreadable
+/// Server storage is switched on and has a server address. An owner id or password may still
+/// be missing or unreadable; callers report that instead of silently using local storage.
+pub fn server_on() -> bool {
+    #[cfg(test)]
+    {
+        return false;
+    }
+    #[cfg(not(test))]
+    {
+        let c = lock(&st().cfg).clone();
+        c.tr_server && !c.tr_db_host.trim().is_empty()
+    }
+}
+
+/// Was a transcript server ever set up, even if it is switched off now?
+pub fn configured() -> bool {
+    #[cfg(test)]
+    {
+        return false;
+    }
+    #[cfg(not(test))]
+    {
+        let c = lock(&st().cfg).clone();
+        !c.tr_db_host.trim().is_empty()
+    }
+}
+
+/// The server is switched on with an owner and connection details. A missing or unreadable
 /// password still counts as switched on, so the app reports the failure rather than silently
 /// falling back to local storage.
 pub fn active() -> Option<(DbConfig, String)> {
@@ -202,6 +285,10 @@ pub fn active() -> Option<(DbConfig, String)> {
         let db = db_config(&c);
         Some((db, c.tr_db_owner.trim().to_string()))
     }
+}
+
+pub fn missing_owner_message() -> String {
+    "The transcript server is switched on, but its Immich account owner is missing. Open Settings > Transcripts and save it again.".into()
 }
 
 #[allow(dead_code)]
@@ -241,12 +328,12 @@ pub struct RemoteState {
 }
 
 /// True when this transcript place belongs to a clip stored on the server.
-/// Whole recordings stay local. Everything else is a clip transcript.
+/// Whole recordings stay local, including ones in older folders.
 pub fn is_server_clip_out(out: &str) -> bool {
-    if out.trim().is_empty() || active().is_none() {
+    if out.trim().is_empty() || !server_on() {
         return false;
     }
-    !crate::shelf::is_whole(out)
+    !crate::shelf::place_is_whole(out)
 }
 
 fn active_id(tx: &mut postgres::Transaction<'_>, owner: &str, out: &str) -> Result<Option<String>, postgres::Error> {
@@ -259,7 +346,10 @@ fn active_id(tx: &mut postgres::Transaction<'_>, owner: &str, out: &str) -> Resu
 
 /// Both the artifacts and the easy-to-list details of one clip. Returns None if no row exists.
 pub fn clip_files(out: &str) -> Result<Option<HashMap<String, Vec<u8>>>, String> {
-    let Some((db, owner)) = active() else { return Ok(None) };
+    if !server_on() {
+        return Ok(None);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let row = client
         .query_opt(
@@ -280,7 +370,10 @@ pub fn clip_files(out: &str) -> Result<Option<HashMap<String, Vec<u8>>>, String>
 }
 
 pub fn read_clip_file(out: &str, tail: &str) -> Result<Option<Vec<u8>>, String> {
-    let Some((db, owner)) = active() else { return Ok(None) };
+    if !server_on() {
+        return Ok(None);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let row = client
         .query_opt(
@@ -292,7 +385,10 @@ pub fn read_clip_file(out: &str, tail: &str) -> Result<Option<Vec<u8>>, String> 
 }
 
 pub fn has_clip_file(out: &str, tail: &str) -> Result<bool, String> {
-    let Some((db, owner)) = active() else { return Ok(false) };
+    if !server_on() {
+        return Ok(false);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let row = client
         .query_opt(
@@ -303,8 +399,27 @@ pub fn has_clip_file(out: &str, tail: &str) -> Result<bool, String> {
     Ok(row.is_some())
 }
 
+/// Is there an active row for this clip on the server?
+pub fn clip_exists(out: &str) -> Result<bool, String> {
+    if !server_on() {
+        return Ok(false);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
+    let mut client = connect(&db)?;
+    let row = client
+        .query_opt(
+            "SELECT 1 FROM clips WHERE owner_id = $1 AND lower(out_path) = lower($2) AND deleted_at IS NULL LIMIT 1",
+            &[&owner, &out],
+        )
+        .map_err(|e| friendly_error(&e, &db))?;
+    Ok(row.is_some())
+}
+
 pub fn has_any_clip_files(out: &str) -> Result<bool, String> {
-    let Some((db, owner)) = active() else { return Ok(false) };
+    if !server_on() {
+        return Ok(false);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let row = client
         .query_opt(
@@ -396,8 +511,11 @@ pub fn save_clip_files(out: &str, files: &HashMap<String, Vec<u8>>) -> Result<bo
     Ok(was_new)
 }
 
-pub fn remote_state() -> Result<Option<RemoteState>, String> {
-    let Some((db, owner)) = active() else { return Ok(None) };
+pub fn remote_state(include_lines: bool) -> Result<Option<RemoteState>, String> {
+    if !server_on() {
+        return Ok(None);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let rows = client
         .query(
@@ -425,29 +543,45 @@ pub fn remote_state() -> Result<Option<RemoteState>, String> {
             immich_asset_id: r.get(14),
         });
     }
-    let lrows = client
-        .query(
-            "SELECT c.out_path, l.role, l.start_sec, l.end_sec, l.speaker, l.text FROM clip_lines l JOIN clips c ON c.id = l.clip_id WHERE c.owner_id = $1 AND c.deleted_at IS NULL ORDER BY c.out_path, l.start_sec",
-            &[&owner],
-        )
-        .map_err(|e| friendly_error(&e, &db))?;
-    let mut lines = Vec::with_capacity(lrows.len());
-    let mut names: HashSet<String> = HashSet::new();
-    for r in &lrows {
-        let role: String = r.get(1);
-        let speaker: String = r.get(4);
-        if role == crate::transcribe::ROLES[1] && !speaker.is_empty() {
-            names.insert(speaker.clone());
+    let (lines, names) = if include_lines {
+        let lrows = client
+            .query(
+                "SELECT c.out_path, l.role, l.start_sec, l.end_sec, l.speaker, l.text FROM clip_lines l JOIN clips c ON c.id = l.clip_id WHERE c.owner_id = $1 AND c.deleted_at IS NULL ORDER BY c.out_path, l.start_sec",
+                &[&owner],
+            )
+            .map_err(|e| friendly_error(&e, &db))?;
+        let mut lines = Vec::with_capacity(lrows.len());
+        let mut names: HashSet<String> = HashSet::new();
+        for r in &lrows {
+            let role: String = r.get(1);
+            let speaker: String = r.get(4);
+            if role == crate::transcribe::ROLES[1] && !speaker.is_empty() {
+                names.insert(speaker.clone());
+            }
+            lines.push(RemoteLine { out: r.get(0), role, start: r.get(2), end: r.get(3), speaker, text: r.get(5) });
         }
-        lines.push(RemoteLine { out: r.get(0), role, start: r.get(2), end: r.get(3), speaker, text: r.get(5) });
-    }
-    let mut names: Vec<String> = names.into_iter().collect();
-    names.sort();
+        let mut names: Vec<String> = names.into_iter().collect();
+        names.sort();
+        (lines, names)
+    } else {
+        // The list only needs speaker names, not every line. Loading all lines on every poll was
+        // expensive for large libraries.
+        let nrows = client
+            .query(
+                "SELECT DISTINCT l.speaker FROM clip_lines l JOIN clips c ON c.id = l.clip_id WHERE c.owner_id = $1 AND c.deleted_at IS NULL AND l.role = $2 AND l.speaker <> '' ORDER BY l.speaker",
+                &[&owner, &crate::transcribe::ROLES[1]],
+            )
+            .map_err(|e| friendly_error(&e, &db))?;
+        (Vec::new(), nrows.iter().map(|r| r.get::<_, String>(0)).collect())
+    };
     Ok(Some(RemoteState { clips, lines, names }))
 }
 
 pub fn mark_clips(outs: &[String], checked: bool) -> Result<(), String> {
-    let Some((db, owner)) = active() else { return Ok(()) };
+    if !server_on() {
+        return Ok(());
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let mut tx = client.transaction().map_err(|e| friendly_error(&e, &db))?;
     for out in outs {
@@ -464,22 +598,39 @@ pub fn mark_clips(outs: &[String], checked: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn to_check_clip(out: &str, _name: &str) -> Result<(), String> {
-    let Some((db, owner)) = active() else { return Ok(()) };
+/// Make the server's checked state match local marks without moving an existing To check
+/// position or refreshing an existing checked time.
+pub fn sync_clip_mark(out: &str, checked: bool, to_check: bool) -> Result<(), String> {
+    if !server_on() {
+        return Ok(());
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let mut tx = client.transaction().map_err(|e| friendly_error(&e, &db))?;
     if let Some(id) = active_id(&mut tx, &owner, out).map_err(|e| friendly_error(&e, &db))? {
-        tx.execute("UPDATE clips SET checked_at = NULL, to_check_at = now() WHERE id = $1", &[&id])
+        if checked {
+            tx.execute(
+                "UPDATE clips SET checked_at = COALESCE(checked_at, now()), to_check_at = NULL WHERE id = $1 AND (checked_at IS NULL OR to_check_at IS NOT NULL)",
+                &[&id],
+            )
             .map_err(|e| friendly_error(&e, &db))?;
-        tx.commit().map_err(|e| friendly_error(&e, &db))?;
-    } else {
-        tx.commit().map_err(|e| friendly_error(&e, &db))?;
+        } else if to_check {
+            tx.execute(
+                "UPDATE clips SET checked_at = NULL, to_check_at = COALESCE(to_check_at, now()) WHERE id = $1 AND (checked_at IS NOT NULL OR to_check_at IS NULL)",
+                &[&id],
+            )
+            .map_err(|e| friendly_error(&e, &db))?;
+        }
     }
+    tx.commit().map_err(|e| friendly_error(&e, &db))?;
     Ok(())
 }
 
 pub fn waiting_count() -> Result<usize, String> {
-    let Some((db, owner)) = active() else { return Ok(0) };
+    if !server_on() {
+        return Ok(0);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let row = client
         .query_one(
@@ -492,7 +643,10 @@ pub fn waiting_count() -> Result<usize, String> {
 }
 
 pub fn clip_checked(out: &str) -> Result<Option<bool>, String> {
-    let Some((db, owner)) = active() else { return Ok(None) };
+    if !server_on() {
+        return Ok(None);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let row = client
         .query_opt(
@@ -505,7 +659,10 @@ pub fn clip_checked(out: &str) -> Result<Option<bool>, String> {
 
 /// True if a row was deleted.
 pub fn delete_clip(out: &str) -> Result<bool, String> {
-    let Some((db, owner)) = active() else { return Ok(false) };
+    if !server_on() {
+        return Ok(false);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let mut tx = client.transaction().map_err(|e| friendly_error(&e, &db))?;
     let Some(id) = active_id(&mut tx, &owner, out).map_err(|e| friendly_error(&e, &db))? else {
@@ -520,7 +677,10 @@ pub fn delete_clip(out: &str) -> Result<bool, String> {
 
 /// Undo a soft delete. True if a deleted row was put back.
 pub fn restore_clip(out: &str) -> Result<bool, String> {
-    let Some((db, owner)) = active() else { return Ok(false) };
+    if !server_on() {
+        return Ok(false);
+    }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     let mut tx = client.transaction().map_err(|e| friendly_error(&e, &db))?;
     let active = tx
@@ -551,18 +711,44 @@ pub fn restore_clip(out: &str) -> Result<bool, String> {
 }
 
 pub fn ensure_editing() -> Result<(), String> {
-    let Some((db, _)) = active() else { return Ok(()) };
+    if !server_on() {
+        return Ok(());
+    }
+    let Some((db, _)) = active() else {
+        return Err(missing_owner_message());
+    };
+    if !SCHEMA_READY.load(Ordering::SeqCst) {
+        let out = test_and_prepare(&db);
+        if out["ok"].as_bool() != Some(true) {
+            return Err(format!(
+                "The transcript server can't be reached, so clip transcripts can't be changed right now. {}",
+                out["msg"].as_str().unwrap_or("")
+            ));
+        }
+    }
     let mut client = connect(&db)
         .map_err(|e| format!("The transcript server can't be reached, so clip transcripts can't be changed right now. {e}"))?;
-    client.batch_execute("SELECT 1").map_err(|e| friendly_error(&e, &db))?;
-    Ok(())
+    match client.query_opt("SELECT 1 FROM schema_migrations LIMIT 1", &[]) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            SCHEMA_READY.store(false, Ordering::SeqCst);
+            let fallback = friendly_error(&e, &db);
+            let out = test_and_prepare(&db);
+            if out["ok"].as_bool() == Some(true) {
+                Ok(())
+            } else {
+                let msg = out["msg"].as_str().unwrap_or(&fallback);
+                Err(format!("The transcript server can't be reached, so clip transcripts can't be changed right now. {msg}"))
+            }
+        }
+    }
 }
 
 pub fn set_clip_video(out: &str, clip: &str) -> Result<(), String> {
-    let Some((db, owner)) = active() else { return Ok(()) };
-    if clip.trim().is_empty() {
+    if !server_on() || clip.trim().is_empty() {
         return Ok(());
     }
+    let Some((db, owner)) = active() else { return Err(missing_owner_message()) };
     let mut client = connect(&db)?;
     client
         .execute(
@@ -586,26 +772,33 @@ pub fn video_for_out(out: &str) -> Option<String> {
     (!path.is_empty()).then_some(path)
 }
 
-pub fn out_for_clip(clip: &str) -> Option<String> {
-    let (db, owner) = active()?;
-    let mut client = connect(&db).ok()?;
+pub fn out_for_clip_result(clip: &str) -> Result<Option<String>, String> {
+    if !server_on() {
+        return Ok(None);
+    }
+    let Some((db, owner)) = active() else {
+        return Err(missing_owner_message());
+    };
+    let mut client = connect(&db)?;
     let row = client
         .query_opt(
             "SELECT out_path FROM clips WHERE owner_id = $1 AND lower(local_path) = lower($2) AND deleted_at IS NULL LIMIT 1",
             &[&owner, &clip],
         )
-        .ok()??;
-    let out: String = row.get(0);
-    (!out.is_empty()).then_some(out)
+        .map_err(|e| friendly_error(&e, &db))?;
+    Ok(row.map(|r| r.get::<_, String>(0)).filter(|o| !o.is_empty()))
 }
 
 /// Put the server's files back on the PC when a mirror was cleared. A local copy is left alone.
 pub fn ensure_mirror(out: &str) -> Result<bool, String> {
-    if active().is_none() || !is_server_clip_out(out) {
+    if !is_server_clip_out(out) {
         return Ok(false);
     }
     if !crate::store::gather_local(out).is_empty() {
         return Ok(true);
+    }
+    if active().is_none() {
+        return Err(missing_owner_message());
     }
     let files = clip_files(out)
         .map_err(|e| format!("This transcript isn't stored on this PC and the transcript server couldn't be reached. {e}"))?
@@ -621,84 +814,262 @@ pub fn ensure_mirror(out: &str) -> Result<bool, String> {
 // Writes waiting for the server
 // ---------------------------------------------------------------------------------------------
 
-static PENDING: Mutex<Option<Vec<String>>> = Mutex::new(None);
+pub type Changes = HashMap<String, Option<Vec<u8>>>;
+
+#[derive(Clone)]
+pub struct PendingClip {
+    pub out: String,
+    pub owner: String,
+    pub rev: u64,
+    pub changes: Changes,
+}
+
+#[derive(Default, Clone)]
+struct PendingState {
+    clips: HashMap<String, PendingClip>,
+    legacy: Vec<String>,
+}
+
+pub enum PendingEntry {
+    Changes(PendingClip),
+    Legacy,
+}
+
+static PENDING: Mutex<Option<PendingState>> = Mutex::new(None);
 
 fn pending_file() -> PathBuf {
     paths().transcripts.with_file_name("ClipCreator.db-pending.json")
 }
 
-fn load_pending() -> Vec<String> {
-    let mut g = lock(&PENDING);
-    if let Some(v) = g.as_ref() {
-        return v.clone();
+fn decode_changes(v: &Value) -> Changes {
+    let mut out = Changes::new();
+    if let Some(map) = v.as_object() {
+        for (tail, data) in map {
+            if data.is_null() {
+                out.insert(tail.clone(), None);
+            } else if let Some(d) = data.as_str() {
+                if let Ok(bytes) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, d) {
+                    out.insert(tail.clone(), Some(bytes));
+                }
+            }
+        }
     }
+    out
+}
+
+fn encode_changes(changes: &Changes) -> Value {
+    let mut map = serde_json::Map::new();
+    for (tail, data) in changes {
+        let v = match data {
+            Some(b) => json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)),
+            None => Value::Null,
+        };
+        map.insert(tail.clone(), v);
+    }
+    Value::Object(map)
+}
+
+fn read_pending_file() -> PendingState {
     let v = read_json(&pending_file()).unwrap_or(Value::Null);
-    let list: Vec<String> = arr(&v["outs"]).iter().filter_map(|x| x.as_str().map(String::from)).collect();
-    *g = Some(list.clone());
-    list
+    let mut state = PendingState::default();
+    if let Some(map) = v["clips"].as_object() {
+        for (k, entry) in map {
+            let out = entry["out"].as_str().unwrap_or(k).to_string();
+            let owner = entry["owner"].as_str().unwrap_or("").to_string();
+            let rev = entry["rev"].as_u64().unwrap_or(1).max(1);
+            let changes = decode_changes(&entry["changes"]);
+            state.clips.insert(out.to_lowercase(), PendingClip { out, owner, rev, changes });
+        }
+    }
+    // Entries from before changes were stored separately. They uploaded the complete local mirror.
+    for x in arr(&v["outs"]) {
+        if let Some(out) = x.as_str() {
+            if !state.clips.contains_key(&out.to_lowercase()) && !state.legacy.iter().any(|o| o.eq_ignore_ascii_case(out)) {
+                state.legacy.push(out.to_string());
+            }
+        }
+    }
+    state
 }
 
-fn save_pending(list: &[String]) {
-    let _ = write_atomic(&pending_file(), json!({ "outs": list }).to_string().as_bytes());
-    *lock(&PENDING) = Some(list.to_vec());
+fn write_pending_file(state: &PendingState) {
+    let mut clips = serde_json::Map::new();
+    for (k, p) in &state.clips {
+        clips.insert(k.clone(), json!({ "out": p.out, "owner": p.owner, "rev": p.rev, "changes": encode_changes(&p.changes) }));
+    }
+    let v = json!({ "clips": clips, "outs": state.legacy });
+    let _ = write_atomic(&pending_file(), v.to_string().as_bytes());
 }
 
-pub fn is_pending(out: &str) -> bool {
-    load_pending().iter().any(|o| o.eq_ignore_ascii_case(out))
+fn pending_state() -> PendingState {
+    let mut g = lock(&PENDING);
+    if g.is_none() {
+        *g = Some(read_pending_file());
+    }
+    g.as_ref().cloned().unwrap_or_default()
+}
+
+fn update_pending<R>(f: impl FnOnce(&mut PendingState) -> R) -> R {
+    let mut g = lock(&PENDING);
+    if g.is_none() {
+        *g = Some(read_pending_file());
+    }
+    let mut state = g.take().unwrap_or_default();
+    let r = f(&mut state);
+    write_pending_file(&state);
+    *g = Some(state);
+    r
+}
+
+fn find_entry(state: &PendingState, out: &str) -> Option<PendingEntry> {
+    if let Some(p) = state.clips.get(&out.to_lowercase()) {
+        return Some(PendingEntry::Changes(p.clone()));
+    }
+    if state.legacy.iter().any(|o| o.eq_ignore_ascii_case(out)) {
+        return Some(PendingEntry::Legacy);
+    }
+    None
+}
+
+pub fn pending_entry(out: &str) -> Option<PendingEntry> {
+    find_entry(&pending_state(), out)
 }
 
 pub fn pending_count() -> usize {
-    load_pending().len()
+    let s = pending_state();
+    s.clips.len() + s.legacy.len()
 }
 
-pub fn mark_pending(out: &str) {
-    let mut list = load_pending();
-    if list.iter().any(|o| o.eq_ignore_ascii_case(out)) {
-        return;
-    }
-    list.push(out.to_string());
-    save_pending(&list);
+/// Remember only what changed while the server was away. The rest of the clip comes from the
+/// database when it returns, so a missing or partial local mirror cannot erase other files.
+pub fn record_pending_changes(out: &str, changes: &[(&str, Option<&[u8]>)]) {
+    let owner = active().map(|(_, o)| o).unwrap_or_default();
+    update_pending(|state| {
+        if state.legacy.iter().any(|o| o.eq_ignore_ascii_case(out)) {
+            return; // the old format already uploads the complete local mirror
+        }
+        let key = out.to_lowercase();
+        let p = state.clips.entry(key).or_insert_with(|| PendingClip {
+            out: out.to_string(),
+            owner: owner.clone(),
+            rev: 1,
+            changes: Changes::new(),
+        });
+        p.out = out.to_string();
+        if p.owner.is_empty() {
+            p.owner = owner.clone();
+        }
+        p.rev = p.rev.saturating_add(1);
+        for (tail, data) in changes {
+            p.changes.insert((*tail).to_string(), data.map(|b| b.to_vec()));
+        }
+    });
 }
 
 pub fn clear_pending(out: &str) {
-    let mut list = load_pending();
-    let before = list.len();
-    list.retain(|o| !o.eq_ignore_ascii_case(out));
-    if list.len() != before {
-        save_pending(&list);
+    update_pending(|state| {
+        state.clips.remove(&out.to_lowercase());
+        state.legacy.retain(|o| !o.eq_ignore_ascii_case(out));
+    });
+}
+
+pub fn clear_pending_rev(out: &str, rev: u64) {
+    update_pending(|state| {
+        let key = out.to_lowercase();
+        if state.clips.get(&key).is_some_and(|p| p.rev == rev) {
+            state.clips.remove(&key);
+        }
+        state.legacy.retain(|o| !o.eq_ignore_ascii_case(out));
+    });
+}
+
+fn apply_changes(base: &mut HashMap<String, Vec<u8>>, changes: &Changes) {
+    for (tail, data) in changes {
+        match data {
+            Some(b) => {
+                base.insert(tail.clone(), b.clone());
+            }
+            None => {
+                base.remove(tail);
+            }
+        }
     }
 }
 
-/// Upload saved pending clips. Errors leave them in the list for next time.
+/// Upload saved pending clips. Entries that fail stay queued for next time.
 pub fn flush_pending() {
-    if active().is_none() {
+    if active().is_none() || !SCHEMA_READY.load(Ordering::SeqCst) {
         return;
     }
-    for out in load_pending() {
+    let state = pending_state();
+    let Some((_, owner)) = active() else { return };
+    let mut outs: Vec<String> = state.clips.values().map(|p| p.out.clone()).collect();
+    outs.extend(state.legacy.iter().cloned());
+    for out in outs {
         if stopping() {
             return;
         }
-        let files = crate::store::gather_local(&out);
-        if files.is_empty() {
-            clear_pending(&out);
-            continue;
+        if active().is_none() {
+            return;
         }
-        match save_clip_files(&out, &files) {
-            Ok(_) => {
-                clear_pending(&out);
+        let entry = find_entry(&state, &out);
+        let pending_rev = match &entry {
+            Some(PendingEntry::Changes(p)) => Some(p.rev),
+            _ => None,
+        };
+        let _files = lock(&crate::checker::FILES);
+        let result = match &entry {
+            Some(PendingEntry::Changes(p)) => {
+                if !p.owner.is_empty() && p.owner != owner {
+                    continue; // waiting for its own Immich account
+                }
+                match clip_files(&out) {
+                    Ok(files) => {
+                        let mut base = files.unwrap_or_default();
+                        apply_changes(&mut base, &p.changes);
+                        if base.is_empty() {
+                            Err("no transcript files were stored for this clip".to_string())
+                        } else {
+                            save_clip_files(&out, &base).map(|_| ())
+                        }
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            Some(PendingEntry::Legacy) => {
+                let files = crate::store::gather_local(&out);
+                if files.is_empty() {
+                    Err("the pending transcript files are missing from this PC".to_string())
+                } else {
+                    save_clip_files(&out, &files).map(|_| ())
+                }
+            }
+            None => Ok(()),
+        };
+        match result {
+            Ok(()) => {
+                if let Some(rev) = pending_rev {
+                    clear_pending_rev(&out, rev);
+                } else {
+                    clear_pending(&out);
+                }
                 crate::said::sync_mark_from_local(&out);
             }
-            Err(_) => return,
+            Err(e) => {
+                log_error(&format!("transcript pending upload for {out} failed: {e}"));
+            }
         }
     }
 }
 
 pub fn sync_worker() {
-    // If the server was replaced or emptied, make sure its tables exist before the window asks.
-    if let Some((db, _)) = active() {
-        let _ = test_and_prepare(&db);
-    }
     while !stopping() {
+        // If the server was replaced, emptied or missed at startup, prepare it as soon as it is back.
+        if let Some((db, _)) = active() {
+            if !SCHEMA_READY.load(Ordering::SeqCst) {
+                let _ = test_and_prepare(&db);
+            }
+        }
         if pending_count() > 0 {
             flush_pending();
         }
@@ -728,6 +1099,30 @@ mod tests {
             expected += 1;
         }
         assert_eq!(LATEST_SCHEMA, MIGRATIONS.last().unwrap().version);
+    }
+
+    #[test]
+    fn pending_changes_are_deltas_over_the_server_copy() {
+        let base = HashMap::from([
+            ("mic.json".to_string(), b"old mic".to_vec()),
+            ("discord.json".to_string(), b"old discord".to_vec()),
+            ("mic.original.json".to_string(), b"kept mic".to_vec()),
+            ("mic.parakeet.json".to_string(), b"parakeet".to_vec()),
+        ]);
+        let changes = Changes::from([
+            ("discord.json".to_string(), Some(b"new discord".to_vec())),
+            ("mic.original.json".to_string(), None),
+        ]);
+        let round = decode_changes(&encode_changes(&changes));
+        assert_eq!(round.len(), 2);
+        assert_eq!(round.get("discord.json").and_then(|x| x.as_deref()), Some(&b"new discord"[..]));
+        assert!(matches!(round.get("mic.original.json"), Some(None)));
+        let mut after = base;
+        apply_changes(&mut after, &round);
+        assert_eq!(after.get("mic.json").map(Vec::as_slice), Some(&b"old mic"[..]));
+        assert_eq!(after.get("discord.json").map(Vec::as_slice), Some(&b"new discord"[..]));
+        assert_eq!(after.get("mic.parakeet.json").map(Vec::as_slice), Some(&b"parakeet"[..]));
+        assert!(!after.contains_key("mic.original.json"));
     }
 
     #[test]
