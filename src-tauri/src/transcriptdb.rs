@@ -188,12 +188,20 @@ pub fn db_config(c: &Cfg) -> DbConfig {
 /// password still counts as switched on, so the app reports the failure rather than silently
 /// falling back to local storage.
 pub fn active() -> Option<(DbConfig, String)> {
-    let c = lock(&st().cfg).clone();
-    if !c.tr_server || c.tr_db_owner.trim().is_empty() || c.tr_db_host.trim().is_empty() {
+    // Unit tests must never touch a real server saved in the user's settings.
+    #[cfg(test)]
+    {
         return None;
     }
-    let db = db_config(&c);
-    Some((db, c.tr_db_owner.trim().to_string()))
+    #[cfg(not(test))]
+    {
+        let c = lock(&st().cfg).clone();
+        if !c.tr_server || c.tr_db_owner.trim().is_empty() || c.tr_db_host.trim().is_empty() {
+            return None;
+        }
+        let db = db_config(&c);
+        Some((db, c.tr_db_owner.trim().to_string()))
+    }
 }
 
 #[allow(dead_code)]
@@ -684,6 +692,10 @@ pub fn flush_pending() {
 }
 
 pub fn sync_worker() {
+    // If the server was replaced or emptied, make sure its tables exist before the window asks.
+    if let Some((db, _)) = active() {
+        let _ = test_and_prepare(&db);
+    }
     while !stopping() {
         if pending_count() > 0 {
             flush_pending();

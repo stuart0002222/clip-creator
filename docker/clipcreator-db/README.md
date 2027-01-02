@@ -1,8 +1,10 @@
 # Clip Creator transcript database
 
-A small Postgres database for Clip Creator's clip transcripts and shared voices. It runs beside the Immich stack on the Debian server, in its own container and volume. It does not touch Immich's own database.
+A small Postgres 19 database for Clip Creator's clip transcripts and shared voices. It runs beside the Immich stack on the Debian server, in its own container and volume. It does not touch Immich's own database.
 
 This step only creates the database server. Clip Creator adds its tables through versioned migrations in the app.
+
+The volume is mounted at `/var/lib/postgresql`, not `/var/lib/postgresql/data`. Postgres 18 and later keep their data in a version folder under that path (`19/docker`), so changing the image tag alone cannot upgrade an older volume.
 
 ## What you need on the Debian server
 
@@ -85,7 +87,7 @@ The compose file is a separate project, so Immich updates do not touch it. It do
 
 ### Add it to the Immich compose instead
 
-Copy the `clipcreator-db` service block and the `clipcreator-db-data` volume block from `compose.yaml` into Immich's compose file. Add the `CLIPCREATOR_DB_NAME`, `CLIPCREATOR_DB_USER`, `CLIPCREATOR_DB_PASSWORD`, `CLIPCREATOR_DB_BIND` and `CLIPCREATOR_DB_PORT` lines to Immich's `.env`. Then run `docker compose up -d clipcreator-db` from the Immich folder.
+Copy the `clipcreator-db` service block and the `clipcreator-db-data-19` volume block from `compose.yaml` into Immich's compose file. Add the `CLIPCREATOR_DB_NAME`, `CLIPCREATOR_DB_USER`, `CLIPCREATOR_DB_PASSWORD`, `CLIPCREATOR_DB_BIND` and `CLIPCREATOR_DB_PORT` lines to Immich's `.env`. Then run `docker compose up -d clipcreator-db` from the Immich folder.
 
 Do not change Immich's own database service or use Immich's database user.
 
@@ -97,10 +99,28 @@ The Immich API key needs the `user.read` permission so Clip Creator can tell whi
 
 ## Backups
 
-The data is in the Docker volume `clipcreator-db-data`. Once Clip Creator is using it, keep it in your backups:
+The data is in the Docker volume `clipcreator-db-data-19`. Once Clip Creator is using it, keep it in your backups:
 
 ```sh
 sudo docker compose exec -T clipcreator-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > clipcreator-db.sql
 ```
 
-The container is pinned to Postgres 17. Do not change its major version without dumping and restoring the data.
+The container is pinned to Postgres 19. Do not change its major version without dumping and restoring the data.
+
+## Upgrading from Postgres 17 or earlier
+
+Postgres 19 cannot read an older major version's data files, and Postgres 18 and later mount the volume at `/var/lib/postgresql` rather than `/var/lib/postgresql/data`. Do not just change the image tag on an existing volume.
+
+The safe route is a dump and restore into a new volume. Close Clip Creator first, then on the server run:
+
+```sh
+sudo docker exec -T clipcreator-db sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > ~/clipcreator-17.dump
+```
+
+Update the compose file to the Postgres 19 image and the new `clipcreator-db-data-19` volume at `/var/lib/postgresql`, then start it. Restore the dump into the fresh database:
+
+```sh
+sudo docker exec -i clipcreator-db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --exit-on-error' < ~/clipcreator-17.dump
+```
+
+Keep the old volume until the counts and Clip Creator's Test connection look right. Do not run `docker compose down -v`.
