@@ -1,6 +1,6 @@
 # Clip Creator transcript database
 
-A small Postgres 19 database for Clip Creator's clip transcripts and shared voices. It runs beside the Immich stack on the Debian server, in its own container and volume. It does not touch Immich's own database.
+A small Postgres 19 database for Clip Creator's clip transcripts. It runs beside the Immich stack on the Debian server, in its own container and volume. It does not touch Immich's own database. Whole-recording transcripts, voice profiles and voice samples stay on the PC.
 
 This step only creates the database server. Clip Creator adds its tables through versioned migrations in the app.
 
@@ -95,7 +95,57 @@ Do not change Immich's own database service or use Immich's database user.
 
 In Clip Creator, open **Settings > Transcripts > Transcript server**. Fill in the host, port, database, user and password from `.env`, then click **Test connection**. This also creates or updates the database tables. Tick **Store clip transcripts on the server**, save, then use **Send existing clip transcripts** to upload clips already made. Whole recordings stay local.
 
-The Immich API key needs the `user.read` permission so Clip Creator can tell which Immich account owns the clips.
+Clip Creator also checks and updates the tables when it starts with server storage on. The Immich API key needs the `user.read` permission so Clip Creator can tell which Immich account owns the clips.
+
+## Starting fresh
+
+To start with an empty database, for example after moving to a new server or a new Postgres major version:
+
+1. Close Clip Creator. In Transcripts, open any clip whose local file may be missing; opening it fetches the mirror from the old server. The backup below is also a fallback.
+2. Stop the old database container. Do not delete its volume yet.
+3. Use the compose file with a new volume mounted at `/var/lib/postgresql`, then start it. This creates an empty database and user from `.env`.
+4. Open Clip Creator, click **Test connection** in Settings > Transcripts to create schema versions 1 and 2, then click **Send existing clip transcripts**.
+5. Check the counts and table checks below. Keep the old volume until you are sure nothing is missing.
+
+Use a new volume name when starting a new major version, so the old data stays available for rollback. Never reuse a Postgres 17 volume with Postgres 19.
+
+## Testing the setup
+
+Basic counts on the server:
+
+```sh
+sudo docker exec -it clipcreator-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select (select count(*) from clips where deleted_at is null) active_clips, (select count(*) from clip_files) files, (select count(*) from clip_lines) lines;"'
+```
+
+```sh
+sudo docker exec -it clipcreator-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select version, name from schema_migrations order by version;"'
+```
+
+Expected: your active clip count, files and lines, and schema versions `1 clips` and `2 clip_paths`. The file count includes files kept by soft-deleted clips for Undo.
+
+Check that every active clip agrees with its stored lines and files:
+
+```sql
+SELECT c.name, c.line_count, count(l.*) AS actual_lines
+FROM clips c LEFT JOIN clip_lines l ON l.clip_id = c.id
+WHERE c.deleted_at IS NULL
+GROUP BY c.id
+HAVING c.line_count <> count(l.*);
+
+SELECT c.name, f.tail
+FROM clip_files f JOIN clips c ON c.id = f.clip_id
+WHERE c.deleted_at IS NULL AND f.tail LIKE '%.json'
+  AND NOT pg_input_is_valid(convert_from(f.data, 'UTF8'), 'jsonb');
+```
+
+Expected: no rows from either query. You can run them inside `psql` in the container.
+
+In Clip Creator:
+
+- Move one clip's files from `Transcripts\Clips` to a backup folder, then open that clip in Transcripts. Expected: it is still listed and its lines load from the server; the local files are written back.
+- Stop the database container and open Transcripts. Expected: a warning, cached transcripts still readable, and correcting, checking, naming speakers and deleting are refused. Start it again and confirm the warning clears.
+- Delete a server clip and click **Undo**. Expected: it returns. The deleted row stays in the database until restored or deliberately cleaned.
+- Use **Send existing clip transcripts** after a fresh database. Expected: clip transcripts are sent, whole recordings and voice files are skipped.
 
 ## Backups
 

@@ -1,7 +1,7 @@
 ---
 description: Reviews code changes for bugs, data loss and security problems. Read-only. Use after a change is finished and before it is committed.
 mode: subagent
-model: claude-agent/opus#high
+model: opencode-go/deepseek-v4.1-flash
 permissions:
   - action: edit
     resource: "*"

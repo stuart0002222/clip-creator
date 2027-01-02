@@ -1157,7 +1157,7 @@ pub fn names(mut req: Request) {
 fn voices(mut req: Request, what: &str) {
     use crate::{voices as v, voicetest};
     if crate::transcriptdb::active().is_some()
-        && matches!(what, "name" | "rename" | "merge" | "delete" | "move-sample" | "sort-sample" | "learn")
+        && matches!(what, "name" | "rename" | "merge" | "delete" | "move-sample" | "sort-sample" | "learn" | "again")
     {
         if let Err(e) = crate::transcriptdb::ensure_editing() {
             return fail(req, e, 400);

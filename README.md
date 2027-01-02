@@ -92,7 +92,8 @@ queue.
   recordings into `Recordings`. Each video gets one zip with everything written about it, never the video itself.
   Switch zipping off in Settings to get the same files loose, for example for a program that reads the `.json`
   files. Videos with the same name get `-1`, `-2` and so on. Transcripts that are beside videos from older
-  versions stay there and still open.
+  versions stay there and still open. With the optional transcript server on, clip files in `Clips` are mirrors of
+  the database copy; whole recordings in `Recordings` stay on the PC.
 - **The Transcripts tab** lists every transcript: clips **To check**, **All clips** and whole **Recordings**. Pick one to
   read it, with a small player beside it. **Search** finds what anybody said in all of them. Every word has to be in the
   line, in any order, and quotes find an exact phrase. Pick a name to see only their lines. From a line in a recording,
@@ -105,7 +106,9 @@ queue.
 - Clips' transcripts in that folder that are over 30 days old go to the Recycle Bin (you can switch that off). Ones you've
   corrected or marked as checked stay, and so do whole recordings, so they can be searched, and every file Clip Creator
   didn't write. Nothing is cleared on network drives and memory sticks. A clip whose transcript was cleared isn't
-  transcribed again by itself.
+  transcribed again by itself. When clip transcripts are stored on the server, this only removes the local mirror;
+  the database copy stays and the mirror is fetched again when the clip is opened. Whole recording transcripts stay
+  in `Recordings` until you delete them or the optional drop-after-cut setting moves them.
 - A line is split wherever there's more than a second between two words. A word where nobody speaks gets
   `"timing_suspect": true`, and one with almost no sound under it `"possibly_invented": true`. Both are
   only there when they're true.
@@ -158,6 +161,26 @@ queue.
   Videos that already have a transcript are skipped. It says how many there are before it starts.
 - **Immich only** clips have their sound copied out before the upload. While one waits to be checked, the clip itself is
   kept as well, in AppData, so it can be played. It's deleted when you mark it as checked, or after 30 days.
+
+**Transcript server (optional)**
+- Clip transcripts can be kept in a Postgres 19 database on your own server, such as the Debian machine running
+  Immich. It runs in its own container and does not touch Immich's database. Set it up with
+  [`docker/clipcreator-db/README.md`](docker/clipcreator-db/README.md).
+- Stored on the server: clip transcripts and their files, including corrections, speaker names, checked state,
+  Parakeet second opinions, original JSON, SRT and the readable report. Whole-recording transcripts stay local and
+  are never uploaded. Voice profiles, voice samples and recordings also stay local for now. The transcript JSON
+  format, file names and zip default do not change, so the Resolve caption script keeps working.
+- In **Settings > Transcripts > Transcript server**, enter the host, port, database, user and password and click
+  **Test connection**. Then tick **Store clip transcripts on the server** and save. **Send existing clip transcripts**
+  uploads clips already on this PC; whole recordings are skipped. Clip files in `Transcripts\Clips` become local
+  mirrors, and a missing mirror is fetched again when the clip is opened.
+- The Transcripts tab and search combine server clips with local whole recordings. If the server can't be reached,
+  cached clip transcripts can still be read and searched, caption SRT still works, and a warning appears. Changing,
+  checking or deleting clip transcripts and naming speakers is blocked until it is back. Automatic transcription
+  and speaker results wait locally and upload on their own when the server returns.
+- Deleting a clip transcript on the server is a soft delete with **Undo**. The 30-day cleanup only removes local
+  clip mirrors and never the server copy.
+- The Immich API key needs `user.read` so Clip Creator can tell which Immich account owns the clips.
 
 **Look and feel**
 - A dark "Cinema" design: floating panels, one violet accent, and short fades for screens,
@@ -266,9 +289,10 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `immich.rs` | Immich uploads and albums |
 | `transcribe.rs` | Transcripts: their queue, the Whisper and Parakeet lanes, reading one track |
 | `tracks.rs` | Which of a video's audio tracks have voices on them |
-| `store.rs` | A video's transcript files, in one zip or loose |
+| `store.rs` | A video's transcript files, in one zip or loose, and the local mirror of server clips |
 | `shelf.rs` | The Transcripts folder: where each video's go, which videos are done, clearing out old ones |
 | `said.rs` | The list of every transcript, searching them, which clips still have to be checked |
+| `transcriptdb.rs` | Optional Postgres transcript server: connection, schema, clip storage, pending uploads |
 | `checker.rs` | The transcript checker: saving corrections, times for corrected words, comparing with Parakeet |
 | `voices.rs` | Speaker recognition: the voice program, the people, labelling clips |
 | `speakers.rs` | Who said what: cutting lines and comparing voiceprints, without files |
@@ -282,6 +306,9 @@ A new file in `ui/` also needs a line in `UI_FILES` in `src-tauri/src/server.rs`
 | `naming.rs` | Recording dates (file name, inside the file, Modified, Created), time zone, name template |
 | `util.rs` | Folders, JSON files, file ids, moving files, history |
 | `platform.rs` | Windows bits: API key encryption, Recycle Bin, Explorer, shortcuts, notifications |
+
+`src-tauri/sql/` has the numbered database migrations. `docker/clipcreator-db/` has the optional Postgres 19
+compose file and setup guide.
 
 `vendor/tiny_http/` is the web server library tiny_http 0.12.0 (MIT or Apache-2.0) with one fix, so the window can't
 hang when it opens several connections at once.

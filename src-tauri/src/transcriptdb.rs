@@ -336,7 +336,9 @@ fn main_meta(files: &HashMap<String, Vec<u8>>) -> (String, String) {
 
 /// Write every artifact, line and summary of one clip to the server. True when the clip was new.
 pub fn save_clip_files(out: &str, files: &HashMap<String, Vec<u8>>) -> Result<bool, String> {
-    let Some((db, owner)) = active() else { return Ok(false) };
+    let Some((db, owner)) = active() else {
+        return Err("The transcript server is switched off".into());
+    };
     let mut client = connect(&db)?;
     let mut tx = client.transaction().map_err(|e| friendly_error(&e, &db))?;
     let gist = crate::checker::digest(files, true);

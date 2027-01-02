@@ -6,6 +6,7 @@ If this file and the code disagree, trust the code and tell the owner. This repo
 
 ## What the app is for
 - A portable Windows desktop app that turns long game recordings into short, well-named clips without re-encoding. It can upload them to Immich (a self-hosted photo and video library) and make local transcripts for captions.
+- Clip transcripts can optionally be stored in a Postgres 19 database on the user's own server, with local transcript files kept as mirrors. Whole-recording transcripts stay local.
 - Built first for the owner (Windows, NVIDIA card, 4K screen), then shared publicly. Features should work with anyone's recordings, not only the owner's track layout.
 
 ## The owner's workflow
@@ -45,7 +46,8 @@ Ask before removing any feature. Adapting one to fit a redesign is fine.
 - Transcription waits while a game runs, with a "Transcribe now" override, and frees graphics memory afterwards.
 - Hand corrections and hand-set names are never overwritten by automatic work. Redo asks first, and the original is kept as `.original.json`.
 - JSON changes are additive: keep existing fields and file names, and keep loading old files. The owner's Resolve script depends on them.
-- The 30-day clear-out (on by default, can be switched off) uses the Recycle Bin and spares corrected or checked transcripts and whole recordings.
+- The 30-day clear-out (on by default, can be switched off) uses the Recycle Bin and spares corrected or checked transcripts and whole recordings. When clip transcripts are stored on the server, the clear-out only removes local clip mirrors and never the database copy.
+- Optional transcript server: when switched on, Postgres is the main copy for clip transcripts and local clip files are mirrors. Whole recordings stay local and are never uploaded. If the server is unreachable, cached clip transcripts stay readable and automatic results wait locally, but manual clip edits, checking, speaker naming, deletion and importing are blocked with a clear warning.
 - Use "unsure" for weak voice matches. A wrong name is worse than no name. Ask before using a line as a voice sample, and never remove unnamed voice cards automatically.
 - Speaker names can be changed quickly: number keys, the unsure filter, and Quick label (Q).
 - Recordings, voice samples and voice profiles are never sent to a transcription or voice service. Only chosen clips go to the user's own Immich server.
@@ -92,8 +94,17 @@ Not current work. Do not start these without a request.
 - **DaVinci Resolve handoff:** eventually a Resolve plugin or script could pull a clip from Immich and build captions from the transcript server. Keep the data tool-agnostic: stable clip ids, transcript revisions, output variants with Immich asset ids, exact frame rate as a ratio, audio track roles, cut ranges, markers, caption SRT and the unchanged transcript JSON. A future caption package should come from a versioned owner-scoped read-only API or view, not the shared database login. No plugin in this project for now.
 - **Local AI clip summaries:** small clips could be summarised locally on the PC (for example a local vision model plus the transcript) and the descriptions stored in Postgres for search later. No AI code, tables, embeddings or model choices now. If added, summaries must be a separate derived layer: clip id, transcript revision, start/end, model and prompt version, status, stale on change. They must never overwrite hand corrections, and nothing is sent to a remote service.
 
+## Transcript server (optional)
+- Setup lives in `docker/clipcreator-db/` and its README. It is Postgres 19 in its own container, volume and database, never Immich's database. Postgres 18 and later mount the volume at `/var/lib/postgresql`; do not change a major image version without a dump and restore. Keep server addresses, passwords and real clip names out of the repo.
+- Schema migrations are numbered files in `src-tauri/sql/` (`000N_name.sql`). Never edit an applied migration. Add a new file and bump `LATEST_SCHEMA` in `transcriptdb.rs`. Current schema version: 2. Migrations run under an advisory lock, run at app start in server mode and on Test connection, and refuse a database newer than the app.
+- Clips are owned by the Immich user id from `/users/me`. One shared database login is deliberate, so every clip query must filter by owner. Voice data is still local; shared voices on the server are not implemented yet.
+- The database password is DPAPI-encrypted, never returned to the window and never logged. A saved password is only used for the exact saved host, port, database and user. Unit tests must never contact a configured real server (`active()` returns None under `cfg(test)`).
+- Automatic transcription and speaker work save locally as pending and upload later when the server is down, without blocking saving, uploads or exports. Manual clip edits, checking, speaker naming, deletes and imports are blocked while it is unreachable.
+- Server delete is a soft delete with Undo; files and rows stay until deliberately cleaned. Do not add automatic deletion of whole-recording transcripts.
+
 ## Technical rules
 - `src-tauri/src` is the app, `voices/` is the speaker program, `src-tauri/whisper/` is the Python worker, and `ui/` is plain HTML, CSS and JavaScript with no build step.
+- All primary agents and subagents use `opencode-go/deepseek-v4.1-flash`. Do not add Claude or Anthropic model references to `.opencode/agents/`.
 - The interface is built into the exe, so changes to `ui/` only appear after a rebuild.
 - UI scripts share one global scope and load in order from `ui/index.html`. A new file also needs an entry in `UI_FILES` in `src-tauri/src/server.rs`. Keep existing element IDs and hooks.
 - Put user, file, transcript and Immich text through `esc()` or `textContent`. Never weaken the token, Host, Origin or CSP checks.
@@ -117,7 +128,8 @@ Run from the repo root in PowerShell on Windows. Needs stable Rust. The JavaScri
 - Add a test for any change that deletes, overwrites or moves files. Use temporary folders, never real recordings.
 
 ## Current state
-As of 2027-01-01, `main` includes the Ctrl+K search, safer transcript cleanup and download clearing, and the close-time save and queue-message fixes. The automated Rust tests and the JavaScript syntax checks pass.
+As of 2027-01-02, `main` includes the Ctrl+K search, safer transcript cleanup and download clearing, the close-time save and queue-message fixes, and the optional Postgres 19 transcript server for clip transcripts (schema version 2). The automated Rust tests and the JavaScript syntax checks pass. Live Postgres behaviour is tested by hand because CI has no database.
+- Shared voice data on the transcript server is not implemented yet. Voices stay local; clip transcripts and the shared database connection are in place.
 - Clipper and the local assistant are kept on draft PR #36 only. They are not part of `main` or the portable zip.
 - `README.md` and its screenshots are behind the code. Update them in a focused pass before a release, as well as `README-portable.txt` if its steps changed.
 - This file is the single project context for people and AI agents. Earlier branch notes live in git history.

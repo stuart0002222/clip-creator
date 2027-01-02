@@ -196,6 +196,7 @@ pub fn shown(out: &str, tail: &str) -> PathBuf {
 pub fn change(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String> {
     if crate::transcriptdb::is_server_clip_out(out) {
         let pending = crate::transcriptdb::is_pending(out);
+        let mut offline: Option<String> = None;
         let mut base = if pending {
             gather_local(out)
         } else {
@@ -206,6 +207,7 @@ pub fn change(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String
                     if !pending_allowed() {
                         return Err(format!("The transcript server couldn't save this change: {e}"));
                     }
+                    offline = Some(e);
                     gather_local(out)
                 }
             }
@@ -220,7 +222,11 @@ pub fn change(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String
                 }
             }
         }
-        match crate::transcriptdb::save_clip_files(out, &base) {
+        let saved = match offline {
+            Some(e) => Err(e),
+            None => crate::transcriptdb::save_clip_files(out, &base),
+        };
+        match saved {
             Ok(was_new) => {
                 if pending {
                     crate::transcriptdb::clear_pending(out);

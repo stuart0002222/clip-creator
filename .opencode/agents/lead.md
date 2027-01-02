@@ -1,7 +1,7 @@
 ---
 description: Plans a feature or fix, hands small steps to the builder and checks the results. Doesn't write code itself.
 mode: primary
-model: claude-agent/opus#high
+model: opencode-go/deepseek-v4.1-flash
 permissions:
   - action: edit
     resource: "*"
