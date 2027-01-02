@@ -91,7 +91,7 @@ Do not bring these back without new evidence or a request.
 
 ## Parked ideas for later
 Not current work. Do not start these without a request.
-- **DaVinci Resolve handoff:** eventually a Resolve plugin or script could pull a clip from Immich and build captions from the transcript server. Keep the data tool-agnostic: stable clip ids, transcript revisions, output variants with Immich asset ids, exact frame rate as a ratio, audio track roles, cut ranges, markers, caption SRT and the unchanged transcript JSON. A future caption package should come from a versioned owner-scoped read-only API or view, not the shared database login. No plugin in this project for now.
+- **DaVinci Resolve handoff:** the Resolve plugin itself remains parked, but the next features section below prepares its data. Eventually a Resolve plugin or script could pull a clip from Immich and build captions from the transcript server. Keep the data tool-agnostic: stable clip ids, transcript revisions, output variants with Immich asset ids, exact frame rate as a ratio, audio track roles, cut ranges, markers, caption SRT and the unchanged transcript JSON. A future caption package should come from a versioned owner-scoped read-only API or view, not the shared database login. No plugin in this project for now.
 - **Local AI clip summaries:** small clips could be summarised locally on the PC (for example a local vision model plus the transcript) and the descriptions stored in Postgres for search later. No AI code, tables, embeddings or model choices now. If added, summaries must be a separate derived layer: clip id, transcript revision, start/end, model and prompt version, status, stale on change. They must never overwrite hand corrections, and nothing is sent to a remote service.
 
 ## Transcript server (optional)
@@ -134,6 +134,18 @@ As of 2027-01-02, `main` includes the Ctrl+K search, safer transcript cleanup an
 - Clipper and the local assistant are kept on draft PR #36 only. They are not part of `main` or the portable zip.
 - `README.md` and its screenshots are behind the code. Update them in a focused pass before a release, as well as `README-portable.txt` if its steps changed.
 - This file is the single project context for people and AI agents. Earlier branch notes live in git history.
+
+## Next features to build (handoff)
+The transcript server is already on main. Schema version 2 stores clip transcripts and checked state in Postgres. Whole recordings, voice data and clip edit/output details are not covered yet. Read the Transcript server section, `transcriptdb.rs`, `store.rs`, `said.rs`, and the SQL migrations before starting. Live Postgres checks are manual; unit tests must not contact a server. Build these one phase at a time on separate branches.
+
+### 1. Reconcile local transcript edits
+When server storage is off, edits stay in local mirrors and Send existing skips clips already on the server. Detect local/server differences by comparing local artifact SHA-256 values with `clip_files.sha256`. When storage is turned back on, show a reconciliation choice: upload the local version or refresh it from the server for each differing clip, and skip identical clips. Never silently overwrite a differing copy. Pending outage deltas must merge first. Opening a server clip must not read an older local mirror unless the user chose to keep local changes. Include keyboard and plain inline UI rather than native popups. Add tests for identical, local-only, server-only and changed copies.
+
+### 2. Clip edit and output records for Resolve handoff
+`clip_edits` and `clip_outputs` exist from migration 1 but are never populated. Fill them on export and upload: clip game, recording date and time zone; source recording identity; ordered cut sections with snapped times; markers/moments; technical media facts; audio track roles; every output variant (clip, SDR, HDR, remux, Immich-only); sizes, paths, Immich asset ids and SDR/HDR stack groups. Update Immich ids after upload/link. Backfill existing clips only where history or links prove the data; leave unknown fields blank. Do not build the Resolve plugin yet. Keep stored data tool-agnostic and keep transcript JSON, file names and zip default unchanged. Remember output rows can outlive deleted local files when the clip is Immich-only.
+
+### 3. Shared voice data
+Only named people sync to the server, with samples, per-model voiceprints, revisions and ownership. Models, unnamed voices, skipped choices and local seen history stay local. Local Voices files become a cache of the shared book pulled before voice work. Both people can edit with revision conflict prompts; new samples append and never overwrite; no automatic merge by voiceprint. Store per-clip voiceprints in Postgres so shared renames and merges can relabel older clips on each owner's PC while keeping hand corrections protected. Manual voice edits are blocked when the server is unreachable; automatic speaker work continues with pending changes. Existing named voices upload once; duplicates wait for manual merge. Never upload voice models or unnamed voices.
 
 ## How the owner likes to work
 - Be direct. Lead with the answer, point out weak ideas, separate evidence from judgement, and give a confidence level when it matters.
