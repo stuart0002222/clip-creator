@@ -7,12 +7,32 @@
 //! What's already there stays as it is: the setting only decides about new transcripts. Hold
 //! `checker::FILES` while changing anything.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::app::lock;
 use crate::util::*;
+
+thread_local! {
+    static PENDING_ALLOWED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Automatic work (transcription, speaker labels, carrying a recording's words onto a clip)
+/// may save locally and sync later when the server is away. Manual changes may not.
+pub struct PendingGuard(bool);
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        PENDING_ALLOWED.with(|c| c.set(self.0));
+    }
+}
+pub fn pending_guard() -> PendingGuard {
+    PendingGuard(PENDING_ALLOWED.with(|c| c.replace(true)))
+}
+fn pending_allowed() -> bool {
+    PENDING_ALLOWED.with(|c| c.get())
+}
 
 /// Every file that can belong to a video.
 pub const TAILS: [&str; 9] = [
@@ -63,6 +83,18 @@ pub fn zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
 
 /// One of a video's files, exactly as it was written. None if it isn't there.
 pub fn read(out: &str, tail: &str) -> Option<Vec<u8>> {
+    if let Some(b) = read_local(out, tail) {
+        return Some(b);
+    }
+    if crate::transcriptdb::is_server_clip_out(out) {
+        if let Ok(Some(b)) = crate::transcriptdb::read_clip_file(out, tail) {
+            return Some(b);
+        }
+    }
+    None
+}
+
+fn read_local(out: &str, tail: &str) -> Option<Vec<u8>> {
     let p = zip_for(out);
     if p.is_file() {
         let name = inside(out, tail);
@@ -75,11 +107,30 @@ pub fn read(out: &str, tail: &str) -> Option<Vec<u8>> {
 
 pub fn exists(out: &str, tail: &str) -> bool {
     let p = zip_for(out);
-    loose_for(out, tail).is_file() || (p.is_file() && unzip(&p).is_ok_and(|f| f.iter().any(|(n, _)| *n == inside(out, tail))))
+    if loose_for(out, tail).is_file() || (p.is_file() && unzip(&p).is_ok_and(|f| f.iter().any(|(n, _)| *n == inside(out, tail)))) {
+        return true;
+    }
+    crate::transcriptdb::is_server_clip_out(out) && crate::transcriptdb::has_clip_file(out, tail).unwrap_or(false)
 }
 
 /// Everything a video has, by tail. Opens a zip only once.
 pub fn gather(out: &str) -> HashMap<String, Vec<u8>> {
+    let local = gather_local(out);
+    if !local.is_empty() {
+        return local;
+    }
+    if crate::transcriptdb::is_server_clip_out(out) {
+        if let Ok(Some(f)) = crate::transcriptdb::clip_files(out) {
+            if !f.is_empty() {
+                return f;
+            }
+        }
+    }
+    local
+}
+
+/// The files on this PC only, without asking the server.
+pub fn gather_local(out: &str) -> HashMap<String, Vec<u8>> {
     let start = format!("{}.", file_name(out));
     let mut all: HashMap<String, Vec<u8>> = TAILS.iter().filter_map(|t| Some((t.to_string(), std::fs::read(loose_for(out, t)).ok()?))).collect();
     if zip_for(out).is_file() {
@@ -92,7 +143,8 @@ pub fn gather(out: &str) -> HashMap<String, Vec<u8>> {
 /// Every file a video has, with its name.
 pub fn all(out: &str) -> Files {
     let _files = lock(&crate::checker::FILES);
-    TAILS.iter().filter_map(|t| Some((inside(out, t), read(out, t)?))).collect()
+    let files = gather(out);
+    TAILS.iter().filter_map(|t| Some((inside(out, t), files.get(*t)?.clone()))).collect()
 }
 
 /// Saves a copy of them as a zip file.
@@ -100,9 +152,38 @@ pub fn save_zip(files: &[(String, Vec<u8>)], to: &Path) -> Result<(), String> {
     zip(files).and_then(|b| write_atomic(to, &b).map_err(|e| e.to_string())).map_err(|e| format!("Couldn't save {}: {e}", to.display()))
 }
 
+fn taken_local(out: &str) -> bool {
+    zip_for(out).exists() || TAILS.iter().any(|t| loose_for(out, t).exists())
+}
+
 /// Is there anything at this place?
 pub fn taken(out: &str) -> bool {
-    zip_for(out).exists() || TAILS.iter().any(|t| loose_for(out, t).exists())
+    taken_local(out)
+        || (crate::transcriptdb::is_server_clip_out(out) && crate::transcriptdb::has_any_clip_files(out).unwrap_or(false))
+}
+
+/// Put a complete set of files beside the transcript place (after fetching from the server or
+/// rebuilding a cleared mirror).
+pub fn write_fresh_mirror(out: &str, files: &HashMap<String, Vec<u8>>) -> Result<(), String> {
+    let p = zip_for(out);
+    let zipped = p.is_file() || (!taken_local(out) && lock(&crate::app::st().cfg).tr_zip);
+    if zipped {
+        let entries: Vec<(String, Vec<u8>)> = files.iter().map(|(tail, data)| (inside(out, tail), data.clone())).collect();
+        let bytes = zip(&entries)?;
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+        }
+        write_atomic(&p, &bytes).map_err(|e| format!("Couldn't save {}: {e}", p.display()))?;
+        return Ok(());
+    }
+    for (tail, data) in files {
+        let f = loose_for(out, tail);
+        if let Some(dir) = f.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+        }
+        write_atomic(&f, data).map_err(|e| format!("Couldn't save {}: {e}", f.display()))?;
+    }
+    Ok(())
 }
 
 /// The file to show in Explorer for one of a video's files.
@@ -113,12 +194,76 @@ pub fn shown(out: &str, tail: &str) -> PathBuf {
 
 /// Writes and deletes (None) some of a video's files, in this order. In a zip that's all or nothing.
 pub fn change(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String> {
+    if crate::transcriptdb::is_server_clip_out(out) {
+        let pending = crate::transcriptdb::is_pending(out);
+        let mut base = if pending {
+            gather_local(out)
+        } else {
+            match crate::transcriptdb::clip_files(out) {
+                Ok(Some(f)) => f,
+                Ok(None) => gather_local(out),
+                Err(e) => {
+                    if !pending_allowed() {
+                        return Err(format!("The transcript server couldn't save this change: {e}"));
+                    }
+                    gather_local(out)
+                }
+            }
+        };
+        for (tail, data) in changes {
+            match data {
+                Some(d) => {
+                    base.insert((*tail).to_string(), d.to_vec());
+                }
+                None => {
+                    base.remove(*tail);
+                }
+            }
+        }
+        match crate::transcriptdb::save_clip_files(out, &base) {
+            Ok(was_new) => {
+                if pending {
+                    crate::transcriptdb::clear_pending(out);
+                }
+                if was_new || pending {
+                    crate::said::sync_mark_from_local(out);
+                }
+                let w = if taken_local(out) || pending { change_local(out, changes) } else { write_fresh_mirror(out, &base) };
+                if let Err(e) = w {
+                    log_error(&format!("couldn't update the transcript mirror {out}: {e}"));
+                }
+                Ok(())
+            }
+            Err(e) => {
+                if !pending_allowed() {
+                    return Err(format!("The transcript server couldn't save this change: {e}"));
+                }
+                let local = gather_local(out);
+                let has_main = changes.iter().any(|(tail, data)| {
+                    data.is_some() && matches!(*tail, "mic.json" | "discord.json")
+                });
+                // Don't make a partial mirror into the pending copy for an older clip whose files
+                // were cleared from this PC. A new clip's first write brings its main transcript.
+                if local.is_empty() && !has_main {
+                    return Err(format!("The transcript server couldn't save this change: {e}"));
+                }
+                change_local(out, changes)?;
+                crate::transcriptdb::mark_pending(out);
+                Ok(())
+            }
+        }
+    } else {
+        change_local(out, changes)
+    }
+}
+
+fn change_local(out: &str, changes: &[(&str, Option<&[u8]>)]) -> Result<(), String> {
     let p = zip_for(out);
     let failed = |p: &Path, e: String| format!("Couldn't save {}: {e}", p.display());
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| failed(dir, e.to_string()))?;
     }
-    let zipped = p.is_file() || (!taken(out) && lock(&crate::app::st().cfg).tr_zip);
+    let zipped = p.is_file() || (!taken_local(out) && lock(&crate::app::st().cfg).tr_zip);
     if !zipped {
         for (tail, data) in changes {
             let f = loose_for(out, tail);

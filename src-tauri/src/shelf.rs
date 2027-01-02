@@ -108,6 +108,8 @@ pub fn remember(clip: &str, out: &str) {
         .map(|d| json!({ "Clip": d.clip, "Size": d.size, "Modified": d.modified, "Out": d.out }))
         .collect();
     let _ = write_atomic(&list_file(), json!({ "videos": v }).to_string().as_bytes());
+    drop(l);
+    remember_video(out, clip);
 }
 
 /// Every video in that list with its place, except the ones that weren't wanted.
@@ -140,12 +142,21 @@ fn has_any(out: &str) -> bool {
     ROLES.iter().any(|r| store::exists(out, &format!("{r}.json")))
 }
 
+fn remember_video(out: &str, clip: &str) {
+    if crate::transcriptdb::is_server_clip_out(out) {
+        let _ = crate::transcriptdb::set_clip_video(out, clip);
+    }
+}
+
 /// Where this video's transcripts are, if it has any.
 pub fn existing(clip: &str) -> Option<String> {
     if let Some(d) = known(clip).filter(|d| !d.out.is_empty() && has_any(&d.out)) {
         return Some(d.out);
     }
     if let Some(o) = crate::transcribe::outs_of(clip).into_iter().find(|o| has_any(o)) {
+        return Some(o);
+    }
+    if let Some(o) = crate::transcriptdb::out_for_clip(clip).filter(|o| has_any(o)) {
         return Some(o);
     }
     // made before there was a list, so by name

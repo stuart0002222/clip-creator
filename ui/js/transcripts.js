@@ -60,6 +60,7 @@ async function pollTranscripts() {
     if (!$('#settingsModal').classList.contains('hidden')) renderWhisperBox();
     $('#trCount').textContent = v.toCheck; $('#trCount').classList.toggle('hidden', !v.toCheck);
     updateQueueChips(); if (typeof updateWindowTitle === 'function') updateWindowTitle(); showAutoTranscribe(); ckJobs(); ewJobs(); svRender(); renderTrQueue();
+    if (!$('#settingsModal').classList.contains('hidden')) renderDbImport();
   }
 }
 function pollTranscriptsSoon(ms) {
@@ -244,7 +245,9 @@ function openTranscriptsPane() {
   $('#trDbPass').value = '';
   $('#trDbPass').placeholder = t.dbHasPass ? 'Saved password. Leave empty to keep.' : 'Database password';
   $('#trDbPassNote').textContent = t.dbHasPass ? 'A password is saved for these server details. Leave empty to keep it. It is encrypted for your Windows user.' : 'Encrypted for your Windows user.';
+  $('#trServer').checked = !!t.server;
   const dbr = $('#trDbResult'); dbr.classList.add('hidden'); dbr.textContent = '';
+  renderDbImport();
   $('#trErr').classList.add('hidden');
   $('#trTracks').innerHTML = '';
   $('#trListenWrap').open = false;
@@ -257,7 +260,20 @@ function transcriptsPaneValues() {
     model: $('#trModel').value, gpu: $('#trGpu').value, words: $('#trWords').value, wordsOn: $('#trWordsOn').checked,
     srt: $('#trSrt').checked, caption: $('#trCaption').checked, dropSource: $('#trDropSource').checked, second: $('#trSecond').checked, folder: TR.folder, zip: $('#trZip').checked, clearOld: $('#trTidy').checked, games: lines('#trGames'), notGames: lines('#trNotGames'), ...voicesPaneValues(),
     dbHost: $('#trDbHost').value.trim(), dbPort: +$('#trDbPort').value, dbName: $('#trDbName').value.trim(), dbUser: $('#trDbUser').value.trim(), dbPass: $('#trDbPass').value,
+    server: $('#trServer').checked,
   };
+}
+function renderDbImport() {
+  const el = $('#trDbImportNote'); if (!el) return;
+  const s = (TR.view && TR.view.server) || {}, im = s.import || {};
+  let txt = '';
+  if (!s.enabled) txt = 'Switch on the transcript server and save first.';
+  else if (im.running) txt = `Sending existing clip transcripts: ${im.done} of ${im.total}...`;
+  else if (im.started) txt = (im.failed ? `${im.done - im.failed} of ${im.done} sent, ${im.failed} failed${im.error ? ': ' + im.error : ''}.` : `Sent ${im.done} clip transcript${im.done === 1 ? '' : 's'}.`) + (s.pending ? ` ${s.pending} still waiting to upload.` : '');
+  else if (s.pending) txt = `${s.pending} change${s.pending === 1 ? '' : 's'} waiting to upload.`;
+  el.textContent = txt;
+  const b = $('#trDbImport');
+  if (b) b.disabled = !s.enabled || !!im.running;
 }
 function showTrOn() {
   const on = $('#trOn').checked;
@@ -328,6 +344,16 @@ function renderWhisperBox() {
     : 'Parakeet isn\'t downloaded yet. <button data-w="parakeet">Download it (0.65 GB)</button>';
   showTrFolder();
 }
+$('#trDbImport').onclick = async () => {
+  const note = $('#trDbImportNote');
+  try {
+    const r = await api('/api/tr/db-import', {});
+    note.textContent = `Sending ${r.total || 0} existing clip transcript${r.total === 1 ? '' : 's'}...`;
+    pollTranscriptsSoon(0);
+  } catch (e) {
+    note.textContent = e.message;
+  }
+};
 $('#trDbTest').onclick = async () => {
   const el = $('#trDbResult'), b = $('#trDbTest');
   el.classList.remove('hidden'); el.className = 'status'; el.textContent = 'Testing...';

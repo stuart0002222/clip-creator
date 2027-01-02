@@ -730,6 +730,7 @@ pub fn videos_in(folder: &Path) -> Vec<String> {
 
 /// Called when an export has just been saved.
 pub fn after_export(jr: &crate::queue::JobRef) {
+    let _pending = crate::store::pending_guard();
     lock(jr).transcript = String::new();
     let (kind, source, pieces, output, twin, out_name, local) = {
         let j = lock(jr);
@@ -1056,6 +1057,7 @@ pub fn second_lane() {
 }
 
 fn work(second: bool) {
+    let _pending = crate::store::pending_guard();
     let mut whisper: Option<Whisper> = None;
     let nap = || {
         for _ in 0..4 {
@@ -1191,6 +1193,7 @@ fn voices_again(j: &mut Job) {
 /// Finds out who said what, with a program of its own. It never holds up the other lanes, and
 /// trouble here only leaves a note: the transcripts are already there.
 pub fn voices_lane() {
+    let _pending = crate::store::pending_guard();
     // not LOW_PRIORITY: ffmpeg would count as getting recordings ready then, and be stopped whenever
     // a clip is opened (see bgprep.rs). The voice program itself does run at low priority.
     let mut program = None;

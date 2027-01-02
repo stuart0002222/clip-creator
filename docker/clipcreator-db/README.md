@@ -89,6 +89,12 @@ Copy the `clipcreator-db` service block and the `clipcreator-db-data` volume blo
 
 Do not change Immich's own database service or use Immich's database user.
 
+## Connect Clip Creator
+
+In Clip Creator, open **Settings > Transcripts > Transcript server**. Fill in the host, port, database, user and password from `.env`, then click **Test connection**. This also creates or updates the database tables. Tick **Store clip transcripts on the server**, save, then use **Send existing clip transcripts** to upload clips already made. Whole recordings stay local.
+
+The Immich API key needs the `user.read` permission so Clip Creator can tell which Immich account owns the clips.
+
 ## Backups
 
 The data is in the Docker volume `clipcreator-db-data`. Once Clip Creator is using it, keep it in your backups:

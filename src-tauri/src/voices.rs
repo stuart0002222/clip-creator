@@ -846,6 +846,7 @@ pub fn check_again(renamed: Option<(String, String)>) {
     // counted straight away, so the window sees it's busy
     *lock(&AGAIN) += 1;
     spawn_named("checking names", move || {
+        let _pending = crate::store::pending_guard();
         static ONE: Mutex<()> = Mutex::new(());
         let _one = lock(&ONE);
         let all = clips();

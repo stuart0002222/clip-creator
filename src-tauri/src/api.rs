@@ -1156,6 +1156,13 @@ pub fn names(mut req: Request) {
 /// The Voices view and the names in the transcript checker (see voices.rs).
 fn voices(mut req: Request, what: &str) {
     use crate::{voices as v, voicetest};
+    if crate::transcriptdb::active().is_some()
+        && matches!(what, "name" | "rename" | "merge" | "delete" | "move-sample" | "sort-sample" | "learn")
+    {
+        if let Err(e) = crate::transcriptdb::ensure_editing() {
+            return fail(req, e, 400);
+        }
+    }
     let b = body(&mut req);
     let text = |k: &str| b[k].as_str().unwrap_or("").to_string();
     let line = |x: &Value| x.as_u64().unwrap_or(u64::MAX) as usize;
@@ -1215,8 +1222,14 @@ fn transcripts(mut req: Request, what: &str) {
     };
     let model = || lock(&st().cfg).tr_model.clone();
     let r: Result<Value, String> = match what {
-        "view" => Ok(tr::view()),
+        "view" => {
+            let mut v = tr::view();
+            v["server"] = crate::said::server_view();
+            Ok(v)
+        }
         "action" => tr::action(&text("id"), &text("action"), b["replaceEdits"] == true).map(|_| json!({ "ok": true })),
+        "db-import" => crate::said::import_start(),
+        "db-status" => Ok(crate::said::server_view()),
         "zip" => {
             let out = if text("out").is_empty() { tr::find_out(&text("clip")) } else { text("out") };
             let files = crate::store::all(&out);
@@ -1265,7 +1278,13 @@ fn transcripts(mut req: Request, what: &str) {
             }
         }
         "corrected" => tr::corrected_parts(&text("id")),
-        "check" => Ok(crate::checker::load(&text("clip"), &text("out"))),
+        "check" => (|| -> Result<Value, String> {
+            let out = text("out");
+            if !out.is_empty() {
+                let _ = crate::transcriptdb::ensure_mirror(&out);
+            }
+            Ok(crate::checker::load(&text("clip"), &out))
+        })(),
         "immich-check" => {
             let id = text("id");
             let existing = crate::immich::links_snapshot().get(&format!("assetout:{id}")).cloned().unwrap_or_default();
@@ -1546,15 +1565,19 @@ fn said(mut req: Request, what: &str) {
     let r: Result<Value, String> = match what {
         "list" => Ok(said::list()),
         "search" => Ok(said::search(&text("q"), &text("kind"), &text("who"))),
-        "open" => Ok(said::open(&text("out"), b["lines"] == true)),
+        "open" => (|| -> Result<Value, String> {
+            let out = text("out");
+            crate::transcriptdb::ensure_mirror(&out)?;
+            Ok(said::open(&out, b["lines"] == true))
+        })(),
         "find" => Ok(json!({ "out": crate::shelf::existing(&text("clip")) })),
         "voices" => said::voices_only(&text("out")).map(|_| json!({ "ok": true })),
         "mark" => {
             let outs: Vec<String> = arr(&b["outs"]).iter().filter_map(|x| x.as_str().map(String::from)).collect();
-            said::mark(&outs, b["checked"] != false);
-            Ok(json!({ "ok": true }))
+            said::mark(&outs, b["checked"] != false).map(|_| json!({ "ok": true }))
         }
         "delete" => said::delete(&text("out")).map(|_| json!({ "ok": true })),
+        "restore" => said::restore(&text("out")).map(|_| json!({ "ok": true })),
         "immich-find" => {
             let out = text("out");
             let name = said::clip_names(&out).into_iter().next().unwrap_or_default();
@@ -1684,18 +1707,45 @@ fn db_test(b: &Value) -> Value {
 fn save_transcript_settings(b: &Value) -> Result<Value, String> {
     let mut c = lock(&st().cfg).clone();
     let old_db = db_identity(&c);
+    let old_owner = c.tr_db_owner.clone();
     let old_pass = c.tr_db_pass.clone();
+    let was_server = c.tr_server;
     c.read_transcripts(b);
     let given = b["dbPass"].as_str().unwrap_or("");
+    let mut pass_changed = false;
     if b["clearDbPass"].as_bool() == Some(true) {
         c.tr_db_pass.clear();
+        pass_changed = true;
     } else if !given.is_empty() {
         c.tr_db_pass = crate::platform::protect(given).map_err(|e| format!("Couldn't save the database password: {e}"))?;
+        pass_changed = true;
     } else if db_identity(&c) != old_db && !old_pass.is_empty() {
         return Err("Enter the database password for the changed server details.".into());
     }
+    let db_changed = db_identity(&c) != old_db || pass_changed;
     if c.tr_on && !c.tr_find && (c.tr_auto || c.tr_open) {
         crate::transcribe::check_tracks([c.tr_mic, c.tr_discord])?;
+    }
+    if c.tr_server && (!was_server || db_changed || old_owner.is_empty()) {
+        let db = crate::transcriptdb::db_config(&c);
+        let out = crate::transcriptdb::test_and_prepare(&db);
+        if out["ok"].as_bool() != Some(true) {
+            return Err(out["msg"].as_str().unwrap_or("Couldn't connect to the transcript server").to_string());
+        }
+        let creds = lock(&st().creds).clone();
+        match crate::immich::me(&creds.url, &creds.key) {
+            Ok((id, name)) => {
+                c.tr_db_owner = id;
+                c.tr_db_owner_name = name;
+            }
+            Err(e) => {
+                return Err(format!("Couldn't identify your Immich account: {e}. Add user.read to the API key in Immich and update it in Settings > Immich."));
+            }
+        }
+    } else if db_changed && !c.tr_server {
+        // a different connection needs checking before it is used again
+        c.tr_db_owner.clear();
+        c.tr_db_owner_name.clear();
     }
     // a list that's too long would be cut off without a word, so it isn't accepted
     if c.tr_on && b["words"].is_string() {
@@ -1714,6 +1764,8 @@ fn save_transcript_settings(b: &Value) -> Result<Value, String> {
     let on = now.tr_on;
     now.read_transcripts(b);
     now.tr_db_pass = c.tr_db_pass.clone();
+    now.tr_db_owner = c.tr_db_owner.clone();
+    now.tr_db_owner_name = c.tr_db_owner_name.clone();
     if on && !now.tr_on {
         // the lanes stop by themselves
         crate::whisper::cancel_install();

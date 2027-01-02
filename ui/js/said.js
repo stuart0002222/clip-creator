@@ -6,7 +6,7 @@
 
 // view: list | voices. filter: check | clips | recordings. kind: the same for search results ('' = everything).
 // sel: the transcript that's showing (its place). items: every transcript, as the app lists them.
-const SV = { view: 'list', filter: 'check', kind: '', who: '', q: '', sel: '', at: null, items: [], names: [], unread: 0, hits: null, found: {}, sig: '', loaded: false, timer: 0, wait: 0, seq: 0 };
+const SV = { view: 'list', filter: 'check', kind: '', who: '', q: '', sel: '', at: null, items: [], names: [], unread: 0, hits: null, found: {}, sig: '', loaded: false, timer: 0, wait: 0, seq: 0, server: null };
 const SV_SVG = {
   play: '<path d="M7 4.5v15l12.5-7.5Z" fill="currentColor"/>', cut: '<path d="M10 4H6v16h4M14 4h4v16h-4"/>',
   tick: '<path d="m5 12 5 5L20 7"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
@@ -67,6 +67,12 @@ function svStatus(r) {
 const svFill = (sel, h) => { const el = $(sel); if (el.dataset.html !== h) { el.dataset.html = h; el.innerHTML = h; } };
 function svRender() {
   if (UI.screen !== 'transcripts' || SV.view !== 'list') return;
+  const sw = $('#svServerWarn'), srv = SV.server || {};
+  if (sw) {
+    const show = !!srv.enabled && srv.online === false;
+    sw.classList.toggle('hidden', !show);
+    sw.textContent = show ? 'The transcript server cannot be reached. Cached clip transcripts can still be read, but changing, checking or deleting clip transcripts and naming speakers are blocked until it is back. Whole recordings can still be searched.' : '';
+  }
   const all = svAllRows(), searching = svSearching(), seg = (act, id, label, on, n) => `<button data-${act}="${esc(id)}" class="${on ? 'on' : ''}" aria-pressed="${on}">${esc(label)}${n === undefined || n === '' ? '' : `<span class="cnt">${n}</span>`}</button>`;
   svFill('#svFilter', searching
     ? [['', 'Everything', SV.found.clips + SV.found.recordings], ['clips', 'Clips', SV.found.clips], ['recordings', 'Recordings', SV.found.recordings]].map(([id, l, n]) => seg('kind', id, l, SV.kind === id, SV.hits ? n : '')).join('')
@@ -182,7 +188,7 @@ async function openChecker(path, out) {
 async function pollSaid() {
   let v; try { v = await api('/api/said/list'); } catch (e) { return; }
   const sig = JSON.stringify(v), had = SV.unread;
-  SV.items = toArr(v.items); SV.names = toArr(v.names); SV.unread = v.unread; SV.loaded = true;
+  SV.items = toArr(v.items); SV.names = toArr(v.names); SV.unread = v.unread; SV.loaded = true; SV.server = v.server || null;
   if (sig !== SV.sig) { SV.sig = sig; if (svSearching() && had) svSearch(0); svRender(); }
 }
 function pollSaidSoon(ms) {
@@ -196,7 +202,7 @@ function svSearch(ms) {
   SV.wait = setTimeout(async () => {
     let r; try { r = await api('/api/said/search', { q: SV.q, kind: SV.kind, who: SV.who }); } catch (e) { flash(e.message, 'err'); return; }
     if (seq !== SV.seq) return;
-    SV.hits = toArr(r.hits); SV.found = { clips: r.clips, recordings: r.recordings }; SV.unread = r.unread;
+    SV.hits = toArr(r.hits); SV.found = { clips: r.clips, recordings: r.recordings }; SV.unread = r.unread; if (r.server) SV.server = r.server;
     svRender();
   }, ms);
 }
@@ -411,11 +417,16 @@ function svMenu(x, y) {
   if (item && !active) items.push('sep', { icon: '&#128465;', label: 'Delete transcript…', danger: true, run: async () => {
     const lost = item.corrected ? ' Your corrections and the names you gave go with it.' : '';
     if (!(await confirmBox('Delete this transcript?', `The transcript of <b>${esc(r.name)}</b> goes to the Recycle Bin.${lost} The video itself is not touched.`, 'Delete transcript'))) return;
+    const server = !!(SV.server && SV.server.enabled);
     try { await api('/api/said/delete', { out: r.out }); } catch (e) { flash(e.message, 'err'); return; }
     if (svSame(CK.out, r.out)) ckOpen('');
     if (svSame(SV.sel, r.out)) SV.sel = '';
     if (svSearching()) svSearch(0);
     await pollTranscripts(); await pollSaid();
+    if (server) toast('Transcript deleted.', { kind: 'ok', action: 'Undo', onAction: async () => {
+      try { await api('/api/said/restore', { out: r.out }); } catch (e) { flash(e.message, 'err'); return; }
+      await pollTranscripts(); await pollSaid();
+    } });
   } });
   openMenu(x, y, items);
 }

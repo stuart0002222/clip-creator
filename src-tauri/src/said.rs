@@ -88,10 +88,38 @@ pub fn to_check(out: &str, clip: Option<&str>) {
         m.kept.push((out.into(), c.into()));
     }
     save(&m);
+    drop(m);
+    if crate::transcriptdb::active().is_some() {
+        if let Err(e) = crate::transcriptdb::to_check_clip(out, &file_name(out)) {
+            log_error(&format!("couldn't mark {out} for checking on the transcript server: {e}"));
+        }
+    }
+}
+
+/// Make the server's checked state match the local fallback marks after a pending upload.
+pub fn sync_mark_from_local(out: &str) {
+    let (checked, to_check) = {
+        let m = lock(&MARKS);
+        (
+            m.checked.iter().any(|o| same(o, out)),
+            m.to_check.iter().any(|o| same(o, out)),
+        )
+    };
+    if crate::transcriptdb::active().is_none() {
+        return;
+    }
+    if checked {
+        let _ = crate::transcriptdb::mark_clips(&[out.to_string()], true);
+    } else if to_check {
+        let _ = crate::transcriptdb::to_check_clip(out, &file_name(out));
+    }
 }
 
 /// The transcript has been looked through (or not after all).
-pub fn mark(outs: &[String], checked: bool) {
+pub fn mark(outs: &[String], checked: bool) -> Result<(), String> {
+    if crate::transcriptdb::active().is_some() {
+        crate::transcriptdb::mark_clips(outs, checked).map_err(|e| format!("The transcript server couldn't save this change: {e}"))?;
+    }
     let mut m = lock(&MARKS);
     for out in outs {
         m.to_check.retain(|o| !same(o, out));
@@ -104,9 +132,15 @@ pub fn mark(outs: &[String], checked: bool) {
         }
     }
     save(&m);
+    Ok(())
 }
 
 pub fn is_checked(out: &str) -> bool {
+    if crate::transcriptdb::active().is_some() {
+        if let Ok(Some(b)) = crate::transcriptdb::clip_checked(out) {
+            return b;
+        }
+    }
     lock(&MARKS).checked.iter().any(|o| same(o, out))
 }
 
@@ -156,8 +190,113 @@ pub fn drop_old_kept() {
 
 /// How many clips have a transcript that's waiting to be checked.
 pub fn waiting() -> usize {
+    if crate::transcriptdb::active().is_some() {
+        if let Ok(n) = crate::transcriptdb::waiting_count() {
+            return n;
+        }
+    }
     let all = lock(&MARKS).to_check.clone();
     all.iter().filter(|o| store::taken(o)).count()
+}
+
+#[derive(Default, Clone)]
+struct ImportState {
+    running: bool,
+    started: bool,
+    total: usize,
+    done: usize,
+    failed: usize,
+    error: String,
+}
+static IMPORT: Mutex<ImportState> = Mutex::new(ImportState { running: false, started: false, total: 0, done: 0, failed: 0, error: String::new() });
+
+pub fn import_status() -> Value {
+    let s = lock(&IMPORT).clone();
+    json!({ "running": s.running, "started": s.started, "total": s.total, "done": s.done, "failed": s.failed, "error": s.error })
+}
+
+pub fn server_view() -> Value {
+    let s = lock(&IMPORT).clone();
+    json!({
+        "enabled": crate::transcriptdb::active().is_some(),
+        "pending": crate::transcriptdb::pending_count(),
+        "import": { "running": s.running, "started": s.started, "total": s.total, "done": s.done, "failed": s.failed, "error": s.error },
+    })
+}
+
+struct ImportItem {
+    out: String,
+    checked: bool,
+    to_check: bool,
+}
+
+/// Send every clip transcript already on this PC to the server. Whole recordings are skipped.
+pub fn import_start() -> Result<Value, String> {
+    if crate::transcriptdb::active().is_none() {
+        return Err("Set up and switch on the transcript server first".into());
+    }
+    crate::transcriptdb::ensure_editing()?;
+    {
+        let mut s = lock(&IMPORT);
+        if s.running {
+            return Err("Existing transcripts are already being sent to the server".into());
+        }
+        *s = ImportState { running: true, started: true, total: 0, done: 0, failed: 0, error: String::new() };
+    }
+    let (items, total) = {
+        let m = lock(&MARKS);
+        let mut items = vec![];
+        for p in places() {
+            if p.whole || store::gather_local(&p.out).is_empty() {
+                continue;
+            }
+            items.push(ImportItem {
+                checked: m.checked.iter().any(|o| same(o, &p.out)),
+                to_check: m.to_check.iter().any(|o| same(o, &p.out)),
+                out: p.out,
+            });
+        }
+        let n = items.len();
+        (items, n)
+    };
+    lock(&IMPORT).total = total;
+    spawn_named("sending transcripts", move || {
+        for item in items {
+            if stopping() {
+                break;
+            }
+            let files = store::gather_local(&item.out);
+            let r = if files.is_empty() {
+                Err("no transcript files were found on this PC".to_string())
+            } else {
+                crate::transcriptdb::save_clip_files(&item.out, &files).and_then(|_was_new| {
+                    if let Some(clip) = video(&item.out) {
+                        let _ = crate::transcriptdb::set_clip_video(&item.out, &clip);
+                    }
+                    Ok(())
+                })
+            };
+            match r {
+                Ok(()) => {
+                    if item.checked {
+                        let _ = crate::transcriptdb::mark_clips(&[item.out.clone()], true);
+                    } else if item.to_check {
+                        let _ = crate::transcriptdb::to_check_clip(&item.out, &file_name(&item.out));
+                    }
+                }
+                Err(e) => {
+                    let mut s = lock(&IMPORT);
+                    s.failed += 1;
+                    if s.error.is_empty() {
+                        s.error = format!("{}: {e}", file_name(&item.out));
+                    }
+                }
+            }
+            lock(&IMPORT).done += 1;
+        }
+        lock(&IMPORT).running = false;
+    });
+    Ok(json!({ "ok": true, "total": total }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -308,18 +447,64 @@ fn millis(t: SystemTime) -> u64 {
     t.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+fn server_info(enabled: bool, online: bool, error: String) -> Value {
+    json!({
+        "enabled": enabled, "online": online, "error": error,
+        "pending": crate::transcriptdb::pending_count(), "import": import_status(),
+    })
+}
+
+fn server_load() -> (Option<crate::transcriptdb::RemoteState>, Value) {
+    if crate::transcriptdb::active().is_none() {
+        return (None, server_info(false, true, String::new()));
+    }
+    match crate::transcriptdb::remote_state() {
+        Ok(Some(state)) => (Some(state), server_info(true, true, String::new())),
+        Ok(None) => (None, server_info(true, true, String::new())),
+        Err(e) => (None, server_info(true, false, e)),
+    }
+}
+
 /// Every transcript there is.
 pub fn list() -> Value {
     let _one = lock(&ONE);
-    let all = places();
+    let (remote, sinfo) = server_load();
+    let remote_outs: HashSet<String> = remote
+        .as_ref()
+        .map(|r| r.clips.iter().map(|c| c.out.to_lowercase()).collect())
+        .unwrap_or_default();
+    let all: Vec<Place> = places().into_iter().filter(|p| !remote_outs.contains(&p.out.to_lowercase())).collect();
     let index = index(&all);
     let m = lock(&MARKS);
     let checked: HashSet<String> = m.checked.iter().map(|o| o.to_lowercase()).collect();
     let nth: HashMap<String, usize> = m.to_check.iter().enumerate().map(|(i, o)| (o.to_lowercase(), i + 1)).collect();
     drop(m);
     let mut items = vec![];
-    let mut names: HashSet<&str> = HashSet::new();
+    let mut names: HashSet<String> = HashSet::new();
     let links = crate::immich::links_snapshot();
+    if let Some(r) = &remote {
+        names.extend(r.names.iter().cloned());
+        let mut pending: Vec<&crate::transcriptdb::RemoteClip> = r.clips.iter().filter(|c| c.to_check_at_ms.is_some()).collect();
+        pending.sort_by_key(|c| c.to_check_at_ms.unwrap_or(i64::MAX));
+        let rank: HashMap<String, usize> = pending.iter().enumerate().map(|(i, c)| (c.out.to_lowercase(), i + 1)).collect();
+        for c in &r.clips {
+            let low = c.out.to_lowercase();
+            let vid = if !c.local_path.trim().is_empty() { Some(c.local_path.clone()) } else { video(&c.out) };
+            let thumb_id = vid.as_deref().and_then(file_id_of).unwrap_or_default();
+            let display_name = if c.name.trim().is_empty() { file_name(&c.out) } else { c.name.clone() };
+            let immich = crate::immich::linked_in(&links, &c.out, &display_name)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| c.immich_asset_id.clone());
+            items.push(json!({
+                "out": c.out, "whole": false, "id": thumb_id, "immich": immich,
+                "name": display_name,
+                "length": c.duration, "doubts": c.doubts, "unsure": c.unsure, "lines": c.line_count,
+                "corrected": c.corrected,
+                "toCheck": rank.get(&low).copied().unwrap_or(0), "checked": c.checked,
+                "when": c.updated_ms.max(0) as u64,
+            }));
+        }
+    }
     for p in &all {
         let low = p.out.to_lowercase();
         let e = index.get(&p.out);
@@ -330,7 +515,7 @@ pub fn list() -> Value {
             },
             None => None,
         };
-        names.extend(d.iter().flat_map(|d| &d.lines).filter(|l| l.role == ROLES[1] && !l.speaker.is_empty()).map(|l| l.speaker.as_str()));
+        names.extend(d.iter().flat_map(|d| &d.lines).filter(|l| l.role == ROLES[1] && !l.speaker.is_empty()).map(|l| l.speaker.to_string()));
         let thumb_id = if p.clip.is_empty() { String::new() } else { file_id_of(&p.clip).unwrap_or_default() };
         let display_name = if p.clip.is_empty() { d.map(|d| d.clip.clone()).filter(|c| !c.is_empty()).unwrap_or(file_name(&p.out)) } else { file_name(&p.clip) };
         let immich = crate::immich::linked_in(&links, &p.out, &display_name).unwrap_or_default();
@@ -343,9 +528,9 @@ pub fn list() -> Value {
             "when": p.stamp.iter().map(|f| millis(f.2)).max().unwrap_or(0),
         }));
     }
-    let mut names: Vec<&str> = names.into_iter().collect();
+    let mut names: Vec<String> = names.into_iter().collect();
     names.sort();
-    json!({ "items": items, "names": names, "unread": UNREAD.load(Ordering::SeqCst) })
+    json!({ "items": items, "names": names, "unread": UNREAD.load(Ordering::SeqCst), "server": sinfo })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -383,15 +568,45 @@ fn wanted(q: &str) -> Vec<String> {
 pub fn search(q: &str, kind: &str, who: &str) -> Value {
     const MOST: usize = 300;
     let _one = lock(&ONE);
-    let all = places();
+    let (remote, sinfo) = server_load();
+    let remote_outs: HashSet<String> = remote
+        .as_ref()
+        .map(|r| r.clips.iter().map(|c| c.out.to_lowercase()).collect())
+        .unwrap_or_default();
+    let all: Vec<Place> = places().into_iter().filter(|p| !remote_outs.contains(&p.out.to_lowercase())).collect();
     let index = index(&all);
     let words = wanted(q);
     let mut places: Vec<&Place> = all.iter().collect();
     places.sort_by_key(|p| std::cmp::Reverse(p.stamp.iter().map(|f| f.2).max()));
-    let (mut clips, mut recordings, mut hits) = (0, 0, vec![]);
+    let (mut clips, mut recordings, mut cands): (usize, usize, Vec<(u64, Value)>) = (0, 0, vec![]);
     if !words.is_empty() || !who.is_empty() {
+        if let Some(r) = &remote {
+            let by_out: HashMap<&str, &crate::transcriptdb::RemoteClip> = r.clips.iter().map(|c| (c.out.as_str(), c)).collect();
+            for line in &r.lines {
+                let me = line.role == ROLES[0];
+                let by = who.is_empty() || (me && who == "You") || (!me && line.speaker == who);
+                if !by {
+                    continue;
+                }
+                let text = plain(&line.text);
+                if !words.iter().all(|w| text.contains(w.as_str())) {
+                    continue;
+                }
+                clips += 1;
+                if kind.is_empty() || kind == "clips" {
+                    let c = by_out.get(line.out.as_str());
+                    let when = c.map_or(0, |c| c.updated_ms.max(0) as u64);
+                    let name = c.map_or_else(|| file_name(&line.out), |c| if c.name.trim().is_empty() { file_name(&c.out) } else { c.name.clone() });
+                    cands.push((when, json!({
+                        "out": line.out, "whole": false, "name": name,
+                        "start": line.start, "role": line.role, "speaker": line.speaker, "text": line.text,
+                    })));
+                }
+            }
+        }
         for p in places {
             let Some((e, d)) = index.get(&p.out).and_then(|e| Some((e, e.digest.as_ref()?))) else { continue };
+            let when = p.stamp.iter().map(|f| millis(f.2)).max().unwrap_or(0);
             for (l, plain) in d.lines.iter().zip(&e.plain) {
                 let me = l.role == ROLES[0];
                 let by = who.is_empty() || (me && who == "You") || (!me && l.speaker == who);
@@ -399,16 +614,18 @@ pub fn search(q: &str, kind: &str, who: &str) -> Value {
                     continue;
                 }
                 *(if p.whole { &mut recordings } else { &mut clips }) += 1;
-                if hits.len() < MOST && (kind.is_empty() || (kind == "recordings") == p.whole) {
-                    hits.push(json!({
+                if kind.is_empty() || (kind == "recordings") == p.whole {
+                    cands.push((when, json!({
                         "out": p.out, "whole": p.whole, "name": if p.clip.is_empty() { d.clip.clone() } else { file_name(&p.clip) },
                         "start": l.start, "role": l.role, "speaker": l.speaker, "text": l.text,
-                    }));
+                    })));
                 }
             }
         }
     }
-    json!({ "hits": hits, "clips": clips, "recordings": recordings, "unread": UNREAD.load(Ordering::SeqCst) })
+    cands.sort_by(|a, b| b.0.cmp(&a.0));
+    let hits: Vec<Value> = cands.into_iter().take(MOST).map(|x| x.1).collect();
+    json!({ "hits": hits, "clips": clips, "recordings": recordings, "unread": UNREAD.load(Ordering::SeqCst), "server": sinfo })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -425,15 +642,21 @@ pub fn video(out: &str) -> Option<String> {
         return Some(c);
     }
     // from before there was a list: by its name, beside its transcripts or in one of the two folders
-    let name = ROLES.iter().find_map(|r| shelf::made_from(out, r))?;
-    let (output, source) = {
-        let c = lock(&st().cfg);
-        (c.output_folder.clone(), c.source_folder.clone())
-    };
-    let beside = Path::new(out).parent()?.display().to_string();
-    let found = [beside, output, source].into_iter().filter(|d| !d.is_empty()).map(|d| Path::new(&d).join(&name).display().to_string()).find(there);
-    // a clip's file name can be used again for another one, but then that has a transcript of its own
-    found.filter(|c| shelf::existing(c).is_none_or(|o| same(&o, out)))
+    if let Some(name) = ROLES.iter().find_map(|r| shelf::made_from(out, r)) {
+        let (output, source) = {
+            let c = lock(&st().cfg);
+            (c.output_folder.clone(), c.source_folder.clone())
+        };
+        if let Some(beside) = Path::new(out).parent() {
+            let beside = beside.display().to_string();
+            let found = [beside, output, source].into_iter().filter(|d| !d.is_empty()).map(|d| Path::new(&d).join(&name).display().to_string()).find(there);
+            // a clip's file name can be used again for another one, but then that has a transcript of its own
+            if let Some(c) = found.filter(|c| shelf::existing(c).is_none_or(|o| same(&o, out))) {
+                return Some(c);
+            }
+        }
+    }
+    crate::transcriptdb::video_for_out(out).filter(there)
 }
 
 /// Possible video file names for a transcript, from its `clip` field or the place it's kept.
@@ -484,7 +707,9 @@ fn remote_asset(out: &str, duration: f64) -> Option<String> {
 /// What the window needs to show one. A whole recording comes with its lines, to read and not to change.
 /// `lines` = a clip as well, for beside the video in the editor.
 pub fn open(out: &str, lines: bool) -> Value {
-    let whole = {
+    let whole = if crate::transcriptdb::is_server_clip_out(out) {
+        false
+    } else {
         let _one = lock(&ONE);
         places().iter().find(|p| same(&p.out, out)).is_some_and(|p| p.whole)
     };
@@ -559,16 +784,36 @@ pub fn drop_voices(out: &str) {
     let _ = std::fs::remove_file(voices_file(out));
 }
 
+/// Undo a server clip delete. The local mirror is fetched again when it is opened.
+pub fn restore(out: &str) -> Result<(), String> {
+    if crate::transcriptdb::active().is_none() {
+        return Err("Undo is only available while clip transcripts are stored on the server".into());
+    }
+    match crate::transcriptdb::restore_clip(out)? {
+        true => Ok(()),
+        false => Err("That transcript can't be put back".into()),
+    }
+}
+
 /// A video's transcripts go to the Recycle Bin. The video stays, and isn't transcribed again by itself.
 pub fn delete(out: &str) -> Result<(), String> {
     if crate::transcribe::in_use(out) {
         return Err("This is still being transcribed. Cancel that first".into());
     }
+    let server_clip = crate::transcriptdb::is_server_clip_out(out);
+    if server_clip {
+        match crate::transcriptdb::delete_clip(out) {
+            Ok(deleted) => {
+                let _deleted = deleted;
+            }
+            Err(e) => return Err(format!("The transcript server couldn't delete this clip. {e}")),
+        }
+    }
     let _files = lock(&crate::checker::FILES);
     let mut files: Vec<PathBuf> = store::TAILS.iter().map(|t| store::loose_for(out, t)).collect();
     files.push(store::zip_for(out));
     files.retain(|f| f.is_file());
-    if files.is_empty() {
+    if files.is_empty() && !server_clip {
         return Err("This transcript isn't there any more".into());
     }
     for f in files {

@@ -179,6 +179,7 @@
       <div class="trqitems" id="trqItems"></div>
     </div>
     <div class="muted small hidden" id="trNote"></div>
+    <div class="status warn hidden" id="svServerWarn"></div>
     <div id="svMain" class="svmain">
       <aside class="svleft" aria-label="Transcripts">
         <div class="svfilters"><div class="segctl" id="svFilter"></div><div class="segctl hidden" id="svWho"></div></div>
@@ -406,7 +407,8 @@
         </div>
         <div class="setsec" id="trDbBox">
           <h4>Transcript server</h4>
-          <div class="muted small">Optional Postgres on your own server. Connection check only for now: clip transcripts are not uploaded yet.</div>
+          <div class="muted small">Optional Postgres on your own server. Clip transcripts are stored there as the main copy and kept in this PC's Transcripts folder as a mirror. Whole recordings stay on this PC.</div>
+          <div class="field"><label class="chk"><input type="checkbox" id="trServer"><span>Store clip transcripts on the server<br><span class="muted small">Clip corrections, checking, speaker names and deletes are blocked while the server can't be reached. Cached transcripts can still be read, and caption SRT still works.</span></span></label></div>
           <div class="trtwo">
             <div class="field"><div class="lab muted small">Server address</div><input type="text" id="trDbHost" placeholder="192.168.1.50" spellcheck="false" autocomplete="off"></div>
             <div class="field"><div class="lab muted small">Port</div><input type="number" id="trDbPort" min="1" max="65535" step="1"></div>
@@ -417,6 +419,7 @@
           </div>
           <div class="field"><div class="lab muted small">Password</div><input type="password" id="trDbPass" placeholder="Database password" autocomplete="new-password"><div class="muted small" id="trDbPassNote" style="margin-top:5px"></div></div>
           <div class="field"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="pillbtn" type="button" id="trDbTest">Test connection</button><span class="muted small">Uses the saved Immich server and key to identify your account.</span></div><div class="status hidden" id="trDbResult" style="white-space:pre-line"></div></div>
+          <div class="field"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="pillbtn" type="button" id="trDbImport">Send existing clip transcripts</button><span class="muted small" id="trDbImportNote"></span></div></div>
         </div>
         <details class="setsec setmore">
           <summary>Advanced: second opinion, word list and game detection</summary>

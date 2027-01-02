@@ -104,6 +104,11 @@ pub struct Cfg {
     pub tr_db_user: String,
     /// Encrypted password; never sent to the window or written to logs.
     pub tr_db_pass: String,
+    /// Store clip transcripts on the server. Whole recordings stay local.
+    pub tr_server: bool,
+    /// Immich user id and name that own the clips sent to the server.
+    pub tr_db_owner: String,
+    pub tr_db_owner_name: String,
     /// Where the voices were last kept (see voices::root).
     pub voices_dir: String,
     /// Where Whisper was last installed (see whisper::root).
@@ -186,6 +191,9 @@ impl Default for Cfg {
             tr_db_name: "clipcreator".into(),
             tr_db_user: "clipcreator".into(),
             tr_db_pass: String::new(),
+            tr_server: false,
+            tr_db_owner: String::new(),
+            tr_db_owner_name: String::new(),
             whisper_dir: String::new(),
         }
     }
@@ -316,6 +324,12 @@ impl Cfg {
         if let Some(x) = vstr(&v["TranscriptsDbPass"]) {
             c.tr_db_pass = x;
         }
+        if let Some(x) = vstr(&v["TranscriptsDbOwner"]) {
+            c.tr_db_owner = x;
+        }
+        if let Some(x) = vstr(&v["TranscriptsDbOwnerName"]) {
+            c.tr_db_owner_name = x;
+        }
         c
     }
     /// The transcript settings, from the settings file or the window. What's missing stays.
@@ -335,6 +349,7 @@ impl Cfg {
             ("dropSource", &mut self.tr_drop_source),
             ("clearOld", &mut self.tr_clear),
             ("voices", &mut self.tr_voices),
+            ("server", &mut self.tr_server),
         ] {
             if let Some(x) = vbool(&v[k]) {
                 *to = x;
@@ -406,7 +421,8 @@ impl Cfg {
             "games": self.tr_games, "notGames": self.tr_not_games, "friends": self.tr_friends,
             "voices": self.tr_voices, "me": self.tr_me, "sure": self.tr_sure, "voiceModel": self.tr_voice_model,
             "dbHost": self.tr_db_host, "dbPort": self.tr_db_port, "dbName": self.tr_db_name, "dbUser": self.tr_db_user,
-            "dbHasPass": !self.tr_db_pass.is_empty(),
+            "dbHasPass": !self.tr_db_pass.is_empty(), "server": self.tr_server,
+            "dbOwner": self.tr_db_owner, "dbOwnerName": self.tr_db_owner_name,
         })
     }
     fn to_json(&self) -> Value {
@@ -420,6 +436,7 @@ impl Cfg {
             "LibSort": self.lib_sort, "LibFilter": self.lib_filter, "LibScroll": self.lib_scroll, "PrepBg": self.prep_bg,
             "DateOrder": self.date_order, "NameTemplate": self.name_template, "TimeZone": self.time_zone,
             "Transcripts": self.transcripts(), "TranscriptsDbPass": self.tr_db_pass,
+            "TranscriptsDbOwner": self.tr_db_owner, "TranscriptsDbOwnerName": self.tr_db_owner_name,
             "TranscriptDefaults": 2, "WhisperDir": self.whisper_dir, "VoicesDir": self.voices_dir,
         })
     }
@@ -533,5 +550,25 @@ mod tests {
         // a missing port stays usable, and values outside the valid range are corrected
         assert_eq!(Cfg::from_json(&json!({})).tr_db_port, 5433);
         assert_eq!(Cfg::from_json(&json!({ "Transcripts": { "dbPort": 70000 } })).tr_db_port, 65535);
+    }
+
+    #[test]
+    fn transcript_server_switch_and_owner_survive_a_round_trip() {
+        let mut c = Cfg::from_json(&json!({ "Transcripts": { "server": true } }));
+        assert!(c.tr_server);
+        c.tr_db_owner = "user-id".into();
+        c.tr_db_owner_name = "Sam".into();
+        let j = c.to_json();
+        assert_eq!(j["Transcripts"]["server"], true);
+        assert_eq!(j["TranscriptsDbOwner"], "user-id");
+        assert_eq!(j["TranscriptsDbOwnerName"], "Sam");
+        let back = Cfg::from_json(&j);
+        assert!(back.tr_server);
+        assert_eq!((back.tr_db_owner.as_str(), back.tr_db_owner_name.as_str()), ("user-id", "Sam"));
+        // the window's saved transcript settings cannot set or change the owner
+        let mut c2 = Cfg::from_json(&j);
+        c2.read_transcripts(&json!({ "server": false, "dbOwner": "someone-else" }));
+        assert!(!c2.tr_server);
+        assert_eq!(c2.tr_db_owner, "user-id");
     }
 }

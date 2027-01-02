@@ -74,6 +74,7 @@ fn start_background() {
     app::spawn_named("voices lane", transcribe::voices_lane);
     app::spawn_named("folder to transcribe", transcribe::on_open);
     app::spawn_named("old transcripts", shelf::keep_tidy);
+    app::spawn_named("transcript server", transcriptdb::sync_worker);
     app::spawn_named("background prep", bgprep::worker);
 }
 
